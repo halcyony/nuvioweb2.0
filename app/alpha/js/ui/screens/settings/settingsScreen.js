@@ -6980,6 +6980,9 @@ export const SettingsScreen = {
       });
     });
     if (isDesktopBrowser) {
+      this.actionMap.set("playback:webFullSubtitles", () => {
+        PlayerSettingsStore.set({ webFullSubtitles: PlayerSettingsStore.get().webFullSubtitles === false });
+      });
       this.actionMap.set("playback:webStartsByItself", () => {
         PlayerSettingsStore.set({ webStartsByItself: PlayerSettingsStore.get().webStartsByItself === false });
       });
@@ -7578,6 +7581,20 @@ export const SettingsScreen = {
 
     const generalBody = `
       <div class="settings-stack">
+        ${
+          isDesktopBrowser
+            ? this.renderToggleRow({
+                focusKey: "playback:webFullSubtitles",
+                title: t("settings.playback.webFullSubtitles.title", {}, "Always show full subtitles"),
+                subtitle: t(
+                  "settings.playback.webFullSubtitles.subtitle",
+                  {},
+                  "Every word, plus signs and songs when available. English unless you chose another language."
+                ),
+                checked: model.player.webFullSubtitles !== false
+              })
+            : ""
+        }
         ${
           isDesktopBrowser
             ? this.renderToggleRow({

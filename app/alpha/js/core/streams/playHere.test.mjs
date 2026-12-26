@@ -62,3 +62,15 @@ test("pressing Play starts 1080p with sound that plays; 4K or DTS only when noth
   assert.equal(bestStartingSource([dts]), dts);
   assert.equal(bestStartingSource([]), null);
 });
+
+test("usenet first; a link the page may not read counts as not playable where it must read", async () => {
+  const rd = source("rd", "1080p [RD] Meteor DD+");
+  const nzb = source("nzb", "FHD ⁽ⁿᶻᵇ⁾ DD+");
+  assert.equal(bestStartingSource([rd, nzb]), nzb);
+  const probe = async (url) => {
+    if (url.endsWith("rd")) throw Object.assign(new Error("cors"), { reason: "cors" });
+    return good;
+  };
+  assert.equal((await chooseSourceToPlayHere({ selected: rd, streams: [rd, nzb], probe, mustRead: true })).stream, nzb);
+  assert.equal((await chooseSourceToPlayHere({ selected: rd, streams: [rd, nzb], probe })).verdict, "unknown");
+});

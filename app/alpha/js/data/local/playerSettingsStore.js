@@ -79,6 +79,8 @@ const DEFAULTS = {
   browserExternalPlayer: isAppleTouchDevice() ? "outplayer" : "disabled",
   // iPhone: play inside the page when the file allows it, before opening an app.
   playInPageFirst: true,
+  // Full subtitles for every word, whatever the account says, in this browser only.
+  webFullSubtitles: true,
   // Pressing Play starts the best source without asking, in this browser only.
   webStartsByItself: true,
   externalPlayerProgress: "automatic",
@@ -350,6 +352,7 @@ export function normalizePlayerSettings(settings = {}) {
       persistentSettings.browserExternalPlayer ?? DEFAULTS.browserExternalPlayer
     ),
     webStartsByItself: (persistentSettings.webStartsByItself ?? DEFAULTS.webStartsByItself) !== false,
+    webFullSubtitles: (persistentSettings.webFullSubtitles ?? DEFAULTS.webFullSubtitles) !== false,
     playInPageFirst: (persistentSettings.playInPageFirst ?? DEFAULTS.playInPageFirst) !== false,
     externalPlayerProgress: normalizeExternalPlayerProgress(
       persistentSettings.externalPlayerProgress ?? DEFAULTS.externalPlayerProgress

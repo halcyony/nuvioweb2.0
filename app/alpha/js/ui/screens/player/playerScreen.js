@@ -38,6 +38,7 @@ import { StreamBadgeSettingsStore } from "../../../data/local/streamBadgeSetting
 import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
 import { selectAutoPlayStream } from "../../../core/streams/streamAutoPlaySelector.js";
+import { fullSubtitleScore, saysFullDialogue, withFullSubtitles } from "../../../core/player/fullSubtitles.js";
 import { metaRepository } from "../../../data/repository/metaRepository.js";
 import { I18n } from "../../../i18n/index.js";
 import { Environment } from "../../../platform/environment.js";
@@ -985,7 +986,8 @@ function isForcedSubtitleTrack(track = {}) {
   // Match Android TV: anime releases commonly label forced dialogue tracks as
   // "Songs & Signs" without exposing "forced" in the track name.
   const isSongsAndSigns = searchText.includes("songs") && searchText.includes("sign");
-  return hasForcedName || isSongsAndSigns;
+  // "Full (Dialogue, Signs & Songs)" has every word: not a forced track.
+  return hasForcedName || (isSongsAndSigns && !saysFullDialogue(searchText));
 }
 
 function isForcedAddonSubtitle(subtitle = {}) {
@@ -12510,7 +12512,7 @@ export const PlayerScreen = {
   },
 
   getStartupPreferredSubtitleLanguageKey() {
-    const settings = PlayerSettingsStore.get();
+    const settings = withFullSubtitles(PlayerSettingsStore.get());
     if (!settings.subtitlesEnabled) {
       return SUBTITLE_LANGUAGE_OFF_KEY;
     }
@@ -12539,7 +12541,7 @@ export const PlayerScreen = {
   },
 
   getStartupPreferredSubtitleLanguageTargets() {
-    const settings = PlayerSettingsStore.get();
+    const settings = withFullSubtitles(PlayerSettingsStore.get());
     if (!settings.subtitlesEnabled) {
       return [];
     }
@@ -12587,7 +12589,7 @@ export const PlayerScreen = {
     return this.getStartupPreferredSubtitleLanguageTargets();
   },
 
-  shouldUseStartupForcedSubtitles(settings = PlayerSettingsStore.get()) {
+  shouldUseStartupForcedSubtitles(settings = withFullSubtitles(PlayerSettingsStore.get())) {
     const preferred = extractSubtitleLanguageSetting(
       settings.subtitleStyle?.preferredLanguage || settings.subtitleLanguage || "off"
     )
@@ -12608,7 +12610,7 @@ export const PlayerScreen = {
   },
 
   getStartupForcedSubtitleLanguageTarget() {
-    const settings = PlayerSettingsStore.get();
+    const settings = withFullSubtitles(PlayerSettingsStore.get());
     if (!settings.subtitlesEnabled || !this.shouldUseStartupForcedSubtitles(settings)) {
       return null;
     }
@@ -12641,7 +12643,7 @@ export const PlayerScreen = {
   },
 
   getStartupSubtitlePreferenceMode() {
-    const settings = PlayerSettingsStore.get();
+    const settings = withFullSubtitles(PlayerSettingsStore.get());
     if (!settings.subtitlesEnabled) {
       return "off";
     }
@@ -12893,8 +12895,14 @@ export const PlayerScreen = {
       (entry) => entry.languageKey !== SUBTITLE_LANGUAGE_OFF_KEY
     );
     const matchTarget = (entry, target) => this.matchesStartupSubtitleTarget(entry, target);
+    const score = (entry) =>
+      fullSubtitleScore({
+        name: [entry.title, entry.label, entry.meta, ...getTrackMetadataStrings(entry.track || {})].filter(Boolean).join(" "),
+        hearingImpaired: Boolean(entry.isSdh || entry.track?.sdh)
+      });
+    // The first of the best-scoring matches, so the file's own order decides ties.
     const findMatch = (target, { sourceType = null, forced = null } = {}) =>
-      options.find((entry) => {
+      options.filter((entry) => {
         if (sourceType && entry.sourceType !== sourceType) {
           return false;
         }
@@ -12907,7 +12915,7 @@ export const PlayerScreen = {
         return forced === true
           ? this.matchesStartupSubtitleTargetForForced(entry, target)
           : matchTarget(entry, target);
-      });
+      }).reduce((best, entry) => (!best || score(entry) > score(best) ? entry : best), null);
 
     for (const target of normalizedTargets) {
       if (mode === "audio-forced") {

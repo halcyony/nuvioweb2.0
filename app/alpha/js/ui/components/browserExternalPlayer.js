@@ -103,8 +103,8 @@ const ANDROID_VLC_STORE_URL = "https://play.google.com/store/apps/details?id=org
 // Keep the policy beside the URL builders: a callback can mean a real progress
 // report, a return observation, or merely a best-effort manual fallback.
 const EXTERNAL_PLAYER_CAPABILITIES = Object.freeze({
-  [EXTERNAL_PLAYER_IDS.OUTPLAYER]: Object.freeze({ automaticProgress: true, resume: true, callbackMode: "progress", verified: true }),
-  [EXTERNAL_PLAYER_IDS.INFUSE]: Object.freeze({ automaticProgress: true, resume: true, callbackMode: "progress", verified: true }),
+  [EXTERNAL_PLAYER_IDS.OUTPLAYER]: Object.freeze({ automaticProgress: true, resume: true, callbackMode: "progress", verified: true, manualFallbackOnInvalid: true }),
+  [EXTERNAL_PLAYER_IDS.INFUSE]: Object.freeze({ automaticProgress: true, resume: true, callbackMode: "progress", verified: true, manualFallbackOnInvalid: true }),
   [EXTERNAL_PLAYER_IDS.LENNA]: Object.freeze({ automaticProgress: true, resume: true, callbackMode: "progress", verified: true, manualFallbackOnInvalid: true }),
   [EXTERNAL_PLAYER_IDS.VLC]: Object.freeze({ automaticProgress: false, resume: false, callbackMode: "return-only", verified: false }),
   [EXTERNAL_PLAYER_IDS.CHOOSER]: Object.freeze({ automaticProgress: false, resume: false, callbackMode: "none", verified: false })

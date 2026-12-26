@@ -14,16 +14,24 @@ const HAS_PLAYABLE_SOUND = /\b(?:aac|ddp?\+?|e-?ac-?3|ac-?3|opus|flac|web-?(?:dl
 
 function sourceText(stream) {
   const raw = stream?.raw || {};
+  // Fancy letters ("⁽nzb⁾") become plain ones.
   return [stream?.name, stream?.title, stream?.description, stream?.label, raw.name, raw.title, raw.description, raw.behaviorHints?.filename]
     .filter(Boolean)
-    .join(" ");
+    .join(" ")
+    .normalize("NFKC");
+}
+
+/** Usenet links come from the owner's own server, which lets a page read them. */
+export function isUsenetSource(stream) {
+  return /\b(?:nzb|usenet)\b/i.test(sourceText(stream));
 }
 
 export function sourceResolution(stream) {
   const text = sourceText(stream);
   if (/\b(?:2160p|4k|uhd)\b/i.test(text)) return 2160;
-  const match = /\b(1080|720|576|480)p\b/i.exec(text);
-  return match ? Number(match[1]) : 0;
+  const match = /\b(1080|720|576|480)[pi]?\b/i.exec(text);
+  if (match) return Number(match[1]);
+  return /\b(?:fhd|full ?hd)\b/i.test(text) ? 1080 : 0;
 }
 
 /** The other sources worth trying, best first: same picture size, playable sound. */
@@ -40,7 +48,7 @@ export function otherSourcesToTry(selected, streams, max = MAX_OTHER_SOURCES) {
     .map((stream, index) => {
       const resolution = sourceResolution(stream);
       const distance = resolution === wanted ? 0 : resolution && resolution < wanted ? 1 : 2;
-      return { stream, index, rank: distance * 2 + (HAS_PLAYABLE_SOUND.test(sourceText(stream)) ? 0 : 1) };
+      return { stream, index, rank: (isUsenetSource(stream) ? 0 : 20) + distance * 2 + (HAS_PLAYABLE_SOUND.test(sourceText(stream)) ? 0 : 1) };
     })
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .slice(0, max)
@@ -60,14 +68,16 @@ export function bestStartingSource(streams = []) {
       .map((stream, index) => {
         const text = sourceText(stream);
         const sound = UNPLAYABLE_SOUND.test(text) ? 20 : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;
-        return { stream, index, rank: (order[sourceResolution(stream)] ?? 2) * 2 + sound };
+        // Links from elsewhere (debrid) usually can't be read by a page.
+        const origin = isUsenetSource(stream) ? 0 : 10;
+        return { stream, index, rank: origin + (order[sourceResolution(stream)] ?? 2) * 2 + sound };
       })
       .sort((a, b) => a.rank - b.rank || a.index - b.index)[0]?.stream || null
   );
 }
 
 /** "yes", "no" or "unknown" (couldn't be read in time, or not a plain file). */
-async function look(stream, probe, timeoutMs) {
+async function look(stream, probe, timeoutMs, mustRead) {
   const url = playabilityProbeUrl(stream);
   if (!url) return "unknown";
   const controller = new AbortController();
@@ -85,6 +95,8 @@ async function look(stream, probe, timeoutMs) {
     // "Change audio track" is handled by starting on a track that plays.
     return ["plays-here", "audio-converted", "change-audio"].includes(hint.reason) ? "yes" : "no";
   } catch (error) {
+    // Safari can only play an MKV it may read, so "not allowed to read" is a no.
+    if (mustRead && ["cors", "no-range", "no-size", "no-cues"].includes(error?.reason)) return "no";
     return error?.reason === "http" ? "no" : "unknown";
   } finally {
     clearTimeout(timer);
@@ -102,14 +114,15 @@ export async function chooseSourceToPlayHere({
   probe,
   isCurrent = () => true,
   onTryOther = () => {},
+  mustRead = false,
   timeoutMs = LOOK_TIMEOUT_MS
 }) {
-  const first = await look(selected, probe, timeoutMs);
+  const first = await look(selected, probe, timeoutMs, mustRead);
   if (first !== "no") return { stream: selected, verdict: first, switched: false };
   for (const stream of otherSourcesToTry(selected, streams)) {
     if (!isCurrent()) break;
     onTryOther(stream);
-    if ((await look(stream, probe, timeoutMs)) === "yes") return { stream, verdict: "yes", switched: true };
+    if ((await look(stream, probe, timeoutMs, mustRead)) === "yes") return { stream, verdict: "yes", switched: true };
   }
   return { stream: selected, verdict: "no", switched: false };
 }

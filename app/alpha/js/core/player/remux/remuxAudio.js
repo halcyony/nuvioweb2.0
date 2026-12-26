@@ -89,6 +89,10 @@ export async function probeRemuxableAudio(url, { headers = {}, fetchImpl } = {})
   return describeRemuxSource(source);
 }
 
+function isCommentary(track) {
+  return /comment/i.test(String(track?.name || ""));
+}
+
 /**
  * Opens a file to play it from the start through Media Source Extensions, for
  * browsers that can't open its container themselves (MKV in Safari). Resolves
@@ -128,7 +132,10 @@ export async function openForPlayback(
   if (!playable.length) {
     throw new RemuxUnavailableError("audio-codec", `Audio ${tracks[0]?.codec || "missing"} can't play here`);
   }
-  const start = playable.find((track) => track.track.isDefault) || playable[0];
+  // A commentary that happens to be the only playable sound is no way to watch.
+  const film = playable.filter((track) => !isCommentary(track.track));
+  if (!film.length) throw new RemuxUnavailableError("audio-codec", "Only a commentary can play here");
+  const start = film.find((track) => track.track.isDefault) || film[0];
   // No plain file to fall back to: every track goes through this session.
   return { demuxer, container, videoTrack, audioTracks, startIndex: start.index, nativeIndex: -1, nativeNeedsConversion: false };
 }
@@ -213,7 +220,7 @@ export async function inspectSourcePlayability(source, { canTranscode = canTrans
     video: videoTrack
       ? { codec: videoTrack.codec, playable: videoRemuxable || nativeCanPlay(videoTrack, kind) }
       : null,
-    audio: audioTracks.map((track) => {
+    audio: audioTracks.filter((track, index) => index === 0 || !isCommentary(track)).map((track) => {
       const playable = audioPlayable(track) || nativeCanPlay(track, kind);
       return {
         codec: track.codec,

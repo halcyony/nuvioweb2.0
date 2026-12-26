@@ -263,7 +263,8 @@ test("Infuse, Lenna, and VLC apply their callback policy without changing Outpla
   const common = { platform: "ios", mediaUrl: "https://media.example/video.mp4", profileId: "1", progressContext: { itemId: "movie:1", itemType: "movie" }, runtime };
   const infuse = prepareBrowserExternalPlaybackLaunch({ ...common, player: "infuse", resumePositionSeconds: 2525.625, knownDurationMs: 1_440_000 });
   assert.equal(new URL(infuse.launch.href).searchParams.get("position"), "2525");
-  assert.equal(infuse.handoff.manualPromptEligible, false);
+  // Own change: leaving the player without its close button reports nothing, so ask.
+  assert.equal(infuse.handoff.manualPromptEligible, true);
   const lenna = prepareBrowserExternalPlaybackLaunch({ ...common, player: "lenna" });
   assert.equal(new URL(lenna.launch.href).searchParams.has("x-success"), true);
   assert.equal(lenna.handoff.manualPromptEligible, true);

@@ -3010,6 +3010,7 @@ export const StreamScreen = {
         selected,
         streams,
         isCurrent,
+        mustRead: Boolean(globalThis.ManagedMediaSource) || getBrowserExternalPlayerPlatform() === "ios",
         probe: async (url, options) =>
           (await import("../../../core/player/remux/remuxAudio.js")).probeStreamPlayability(url, options),
         onTryOther: () =>
@@ -3141,6 +3142,11 @@ export const StreamScreen = {
       // On iPhone a file that can't be read or played here still has the
       // player app to go to; elsewhere the page is the only player.
       if (choice.verdict === "yes") skipExternalRoute = true;
+      else if (getBrowserExternalPlayerPlatform() === "ios") {
+        this.showStreamToast(
+          t("stream_none_plays_here", {}, "None of these can play in the page, so your player app opens instead.")
+        );
+      }
     }
     // Browser Player → Sources owns its own provider filters. Preserve the
     // Stream Selection canonical list across navigation instead of passing
