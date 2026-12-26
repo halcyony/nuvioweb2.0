@@ -17991,3 +17991,28 @@ html.desktop-browser #detail .detail-morelike-card:focus-visible .detail-morelik
   padding-left: 44px;
   background: linear-gradient(to right, transparent, var(--detail-bg, var(--bg-color)) 60%);
 }
+
+/* Own addition: shown when the browser wants a tap before it starts a film. */
+.desktop-browser #player .player-tap-to-start {
+  position: absolute;
+  z-index: 60;
+  top: 50%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 28px 16px 20px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: #111;
+  cursor: pointer;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  transform: translate(-50%, -50%);
+}
+
+.desktop-browser #player .player-tap-to-start .material-icons {
+  font-size: 30px;
+}

@@ -8451,6 +8451,7 @@ export const PlayerScreen = {
     };
 
     const onPlaying = () => {
+      this.container?.querySelector(".player-tap-to-start")?.remove();
       if (this.isStartupErrorVisible()) {
         return;
       }
@@ -8516,6 +8517,27 @@ export const PlayerScreen = {
       this.updateLoadingVisibility();
       this.setControlsVisible(true, { focus: false });
       this.updateMediaSessionPlaybackState();
+      if (this.container?.querySelector(".player-tap-to-start")) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "player-tap-to-start";
+      const icon = document.createElement("span");
+      icon.className = "material-icons";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = "play_arrow";
+      const label = document.createElement("span");
+      label.textContent = t("player_tap_to_play", {}, "Tap to play");
+      button.append(icon, label);
+      // Straight from the tap: anything awaited first would lose permission.
+      button.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        button.remove();
+        this.paused = false;
+        PlayerController.resume();
+      };
+      this.container?.appendChild(button);
+      button.focus?.();
     };
 
     const onPause = () => {

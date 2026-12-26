@@ -3114,6 +3114,7 @@
     <string name="settings.playback.playInPageFirst.subtitle">Films play in this page. The player app below opens only for files that can’t.</string>
     <string name="settings.playback.webStartsByItself.title">Start playing by itself</string>
     <string name="settings.playback.webStartsByItself.subtitle">Play starts the best source. Turn off to choose from the list every time.</string>
+    <string name="player_tap_to_play">Tap to play</string>
     <string name="stream_playability_plays_here">Plays here</string>
     <string name="stream_playability_audio_converted">Audio converted</string>
     <string name="stream_playability_change_audio">Change audio track</string>
