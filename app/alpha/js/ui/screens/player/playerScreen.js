@@ -7868,7 +7868,6 @@ export const PlayerScreen = {
         nextEpisodeEpisode: following?.episode ?? null,
         nextEpisodeTitle: following?.title || "",
         nextEpisodeReleased: following?.released || "",
-        startFromBeginning: true,
         fromDetailRoute: true,
         consecutiveAutoPlayCount: userInitiated
           ? 0

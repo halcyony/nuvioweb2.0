@@ -90,7 +90,7 @@ async function openPhone(browser, { addons = [], signedIn = true, viewport = PHO
   await keeper("sync_pull_provider_credentials", () => keep.credentials);
   await keeper("sync_push_provider_credentials", (body) => { keep.credentials = body.p_credentials; return null; });
   const page = await context.newPage();
-  return { context, page, account, keep };
+  return { context, page, account, keep, setProfiles: account.setProfiles };
 }
 
 // The phone that already works, with something personal in every place a
@@ -294,6 +294,45 @@ test("an add-on that is switched off leaves no trace in the link", async ({ brow
   expect(sent).not.toContain("taste");
   expect(sent).not.toContain("Picked for me");
   await context.close();
+});
+
+test("a tile that still points at a removed add-on does not carry its address", async ({ browser }) => {
+  const old = "https://old.example.invalid/OLD-PRIVATE-KEY";
+  const stale = tiles("stale");
+  stale.folders[0].sources = [
+    { provider: "addon", addonId: "org.old", addonBaseUrl: old, type: "movie", catalogId: "top" },
+    { provider: "addon", addonBaseUrl: old, type: "movie", catalogId: "new" }
+  ];
+  const { context, page } = await openWorkingPhone(browser, { collections: [stale, tiles("mood")] });
+  await openSharePage(page);
+  const sent = unpack(await makeLink(page));
+  expect(sent).toContain("stale 0");
+  expect(sent).toContain("config-one");
+  expect(sent).not.toContain("OLD-PRIVATE-KEY");
+  await context.close();
+});
+
+test("a profile that borrows the main profile's add-ons never removes them", async ({ browser }) => {
+  test.setTimeout(60000);
+  const first = await openWorkingPhone(browser);
+  await openSharePage(first.page);
+  const link = await makeLink(first.page);
+  const second = await openPhone(browser);
+  second.setProfiles([
+    { profile_index: 1, name: "Main", is_primary: true },
+    { profile_index: 2, name: "Second", uses_primary_addons: true }
+  ]);
+  second.account.store.set("addons:1", [{ url: "https://own.example.invalid", enabled: true, sort_order: 0 }]);
+  await second.page.goto(hashOf(link));
+  await second.page.getByText("Second", { exact: true }).click();
+  await expect(second.page.locator("#phoneSetup h1")).toHaveText("Ready to set up");
+  await expect(second.page.locator("#phoneSetup")).toContainText("films.example.invalid");
+  await second.page.locator('input[value="replace"]').check();
+  await second.page.getByRole("button", { name: "Set up this phone" }).click();
+  await expect(second.page.locator("#phoneSetup h1")).toHaveText("All set");
+  expect(storedAddons(second).map((addon) => addon.url)).toEqual([FILMS, SERIES, TASTE, "https://own.example.invalid"]);
+  await first.context.close();
+  await second.context.close();
 });
 
 test("a setup too long for an easy QR code offers the link only", async ({ browser }) => {

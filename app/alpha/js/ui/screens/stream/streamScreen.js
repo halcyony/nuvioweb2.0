@@ -3192,7 +3192,10 @@ export const StreamScreen = {
       // On iPhone a file that can't be read or played here still has the
       // player app to go to; elsewhere the page is the only player.
       if (choice.verdict === "yes" || choice.verdict === "slow") skipExternalRoute = true;
-      else if (getBrowserExternalPlayerPlatform() === "ios") {
+      else if (
+        getBrowserExternalPlayerPlatform() === "ios" &&
+        getBrowserExternalPlayerPreference(PlayerSettingsStore.get().browserExternalPlayer) !== "disabled"
+      ) {
         this.showListInstead();
         this.showStreamToast(
           t("stream_none_plays_here", {}, "None of these can play in the page, so your player app opens instead.")

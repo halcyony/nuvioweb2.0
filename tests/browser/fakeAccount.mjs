@@ -235,7 +235,7 @@ export async function installFakeAccount(
     );
   }
 
-  return { unexpected, store, profiles: () => profiles };
+  return { unexpected, store, profiles: () => profiles, setProfiles: (next) => (profiles = next) };
 }
 
 // Signs in through the email form, for specs that start signed out.

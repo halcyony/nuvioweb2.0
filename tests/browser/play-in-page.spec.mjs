@@ -125,7 +125,7 @@ test("no sources at all: the list says so instead of waiting for ever", async ({
 });
 
 test("when an episode ends the next one starts by itself, and Back goes to the series", async ({ page, context }) => {
-  await installFakeAccount(context, { addons: [ADDON], startsByItself: true });
+  const account = await installFakeAccount(context, { addons: [ADDON], startsByItself: true });
   await context.addInitScript(() => {
     window.ManagedMediaSource = window.MediaSource;
   });
@@ -137,6 +137,11 @@ test("when an episode ends the next one starts by itself, and Back goes to the s
     episode,
     released: `2020-01-0${episode}T00:00:00.000Z`
   }));
+  // Part 2 was left halfway on another device.
+  account.store.set("progress:1", [{
+    content_id: show.id, content_type: "series", video_id: `${show.id}:1:2`, season: 1, episode: 2,
+    position: 3000, duration: 6000, last_watched: Date.now() - 86400000, progress_key: `${show.id}_s1e2`
+  }]);
   const asked = [];
   await context.route(`${ADDON}/**`, (route) => {
     const pathname = decodeURIComponent(new URL(route.request().url()).pathname);
@@ -163,13 +168,14 @@ test("when an episode ends the next one starts by itself, and Back goes to the s
   });
   await openSignedInHome(page, { expect });
   await page.locator('#home .home-poster-card[data-item-id="tt9000002"]').first().click();
-  await expect(page.locator('button[data-action="playDefault"]')).toContainText("Play S1E1");
-  await page.locator('button[data-action="playDefault"]').click();
+  await expect(page.locator('button[data-action="playDefault"]')).toContainText("Resume S1E2");
+  await page.locator("#detail").getByText("Part 1", { exact: true }).first().click();
   await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(0.3);
   // The film is six seconds long, so the next part follows shortly.
   await expect.poll(() => asked.includes("2"), { timeout: 20000 }).toBe(true);
   await page.evaluate(() => document.addEventListener("playing", (event) => (event.target.playbackRate = 0.1), true));
-  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(0.1);
+  // It goes on from where that device stopped, not from the start.
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(2.5);
   await expect(page.locator("#player")).toContainText(/S1\s?E2|Part 2/);
   await page.goBack();
   await expect(page.locator('button[data-action="playDefault"]')).toBeVisible();

@@ -68,7 +68,8 @@ async function resolveProfileId() {
   return Number.isFinite(candidate) && candidate > 0 ? Math.trunc(candidate) : 1;
 }
 
-async function resolveAddonProfileId() {
+/** The profile that owns the add-ons in use: a profile can borrow the main one's. */
+export async function resolveAddonProfileId() {
   const profileId = await resolveProfileId();
   if (profileId === 1) {
     return 1;

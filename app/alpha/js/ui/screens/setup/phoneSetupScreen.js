@@ -32,6 +32,15 @@ function stepLabel(step) {
   }[step];
 }
 
+// A link names its own add-ons, so the address behind each name is shown too.
+function hostName(url) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
 export const PhoneSetupScreen = {
   async mount(params = {}) {
     // Opened from Home to paste a link, rather than by opening one.
@@ -75,8 +84,7 @@ export const PhoneSetupScreen = {
     this.show("working");
     try {
       this.result = await applySetup(this.setup, {
-        // Nothing here yet means there is nothing to add to.
-        replace: this.replace || !this.account.hasOwnContent,
+        replace: this.replace,
         onStep: (step) => {
           this.activeStep = step;
           this.show("working");
@@ -116,7 +124,7 @@ export const PhoneSetupScreen = {
       <h2>${escapeHtml(t("phone_setup_ready_addons", { count: addons.length }, "Add-ons ({{count}})"))}</h2>
       <ul class="phone-setup-list">${addons
         .map(
-          (addon) => `<li>${escapeHtml(addon.label)}${
+          (addon) => `<li>${escapeHtml(addon.label)}<span class="phone-setup-row-note">${escapeHtml(hostName(addon.url))}</span>${
             isPersonalRecommendationAddon(`${addon.name} ${addon.label}`)
               ? `<span class="phone-setup-row-note">${escapeHtml(
                   t(
@@ -129,6 +137,7 @@ export const PhoneSetupScreen = {
           }</li>`
         )
         .join("")}</ul>
+      <p class="phone-setup-small">${escapeHtml(this.describeRest())}</p>
       ${
         this.account.hasOwnContent
           ? `<h2>${escapeHtml(t("phone_setup_ready_existing", {}, "This account already has things in it"))}</h2>
@@ -153,6 +162,12 @@ export const PhoneSetupScreen = {
         t("phone_setup_ready_apply", {}, "Set up this phone")
       )}</button>
       ${this.renderDecline()}`;
+  },
+
+  describeRest() {
+    return this.setup.tmdbKey
+      ? t("phone_setup_ready_rest_key", {}, "Also copied: tiles, home rows, look, language and playback settings, and the TMDB key if this account has none.")
+      : t("phone_setup_ready_rest", {}, "Also copied: tiles, home rows, look, language and playback settings.");
   },
 
   renderDecline() {

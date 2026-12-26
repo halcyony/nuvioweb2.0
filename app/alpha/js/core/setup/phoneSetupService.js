@@ -19,7 +19,7 @@ import {
 } from "../addons/homeCatalogs.js";
 import { CollectionSyncService } from "../profile/collectionSyncService.js";
 import { HomeCatalogSettingsSyncService } from "../profile/homeCatalogSettingsSyncService.js";
-import { LibrarySyncService } from "../profile/librarySyncService.js";
+import { LibrarySyncService, resolveAddonProfileId } from "../profile/librarySyncService.js";
 import { ProfileManager } from "../profile/profileManager.js";
 import {
   exportProfileSettingsFeatures,
@@ -155,13 +155,20 @@ export async function collectSetup({ includedUrls }) {
     (name) => !excluded.some((addon) => addon.name === name)
   );
 
-  const excludedUrls = new Set(excluded.map((addon) => addon.url));
+  // An add-on's address can hold its owner's keys, so only the addresses of
+  // the add-ons being shared may leave: not those of tiles that still point at
+  // an add-on removed or changed since.
+  const includedUrlSet = new Set(included.map((addon) => addon.url));
+  const isSharedUrl = (url) => includedUrlSet.has(addonRepository.canonicalizeUrl(url));
+  const isUrl = (value) => /^[a-z][a-z0-9+.-]*:\/\//i.test(String(value || ""));
+  const hasPrivateAddress = (key) =>
+    String(key).includes("://") && !included.some((addon) => key.includes(addon.url));
   collections.forEach((collection) =>
     collection.folders.forEach((folder) =>
       [...folder.sources, ...folder.catalogSources].forEach((source) => {
-        if (source.addonBaseUrl && excludedUrls.has(addonRepository.canonicalizeUrl(source.addonBaseUrl))) {
-          source.addonBaseUrl = null;
-        }
+        if (source.addonBaseUrl && !isSharedUrl(source.addonBaseUrl)) source.addonBaseUrl = null;
+        // A source saved without an id carries the address there as well.
+        if (isUrl(source.addonId) && !isSharedUrl(source.addonId)) source.addonId = "";
       })
     )
   );
@@ -171,9 +178,11 @@ export async function collectSetup({ includedUrls }) {
     collections,
     collectionsUrl,
     home: {
-      order: order.filter((key) => !isExcludedRow(key)),
-      disabled: [...hidden],
-      customTitles: prefs.customTitles
+      order: order.filter((key) => !isExcludedRow(key) && !hasPrivateAddress(key)),
+      disabled: [...hidden].filter((key) => !hasPrivateAddress(key)),
+      customTitles: Object.fromEntries(
+        Object.entries(prefs.customTitles || {}).filter(([key]) => !hasPrivateAddress(key))
+      )
     },
     settings,
     tmdbKey: TmdbSettingsStore.getForProfile(profileId).apiKey
@@ -247,6 +256,10 @@ async function pullAccount(profileId) {
 export async function inspectAccount(setup) {
   const profileId = activeProfileId();
   await step("read", () => pullAccount(profileId));
+  return describeAccount(setup, profileId);
+}
+
+function describeAccount(setup, profileId) {
   const known = new Set([...DEFAULT_ADDON_URLS, ...setup.addons.map((addon) => addon.url)]);
   const ownAddons = addonRepository.getInstalledAddonUrls().filter((url) => !known.has(url));
   return {
@@ -379,20 +392,24 @@ export async function applySetup(setup, { replace = false, onStep = () => {} } =
   const profileId = activeProfileId();
   onStep("read");
   await step("read", () => pullAccount(profileId));
+  // Judged on what was just read: the account may have changed since the
+  // question was shown. With nothing of its own there is nothing to add to.
+  const startsFresh = replace || !describeAccount(setup, profileId).hasOwnContent;
+  const ownsAddons = Number(await resolveAddonProfileId()) === profileId;
   const collections = await step("tiles-download", () =>
     setup.collectionsUrl
       ? fetchPublishedCollections(setup.collectionsUrl, { timeoutMs: 15000 })
       : setup.collections
   );
   onStep("addons");
-  await step("addons", () => saveAddons(setup, replace));
+  await step("addons", () => saveAddons(setup, startsFresh && ownsAddons));
   onStep("tiles");
-  await step("tiles", () => saveCollections(profileId, collections, replace));
+  await step("tiles", () => saveCollections(profileId, collections, startsFresh));
   onStep("look");
   await step("look", () => saveSettings(profileId, setup.settings));
   await step("look", () => saveTmdbKey(profileId, setup.tmdbKey, replace));
   // Last: the rows it saves are the ones the add-ons and tiles above provide.
-  await step("look", () => saveHome(profileId, setup.home, replace));
+  await step("look", () => saveHome(profileId, setup.home, startsFresh));
   onStep("check");
   await step("check", () => verifySaved(profileId));
 
