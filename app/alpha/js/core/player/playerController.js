@@ -485,6 +485,7 @@ export const PlayerController = {
 
   teardownRemuxAudio() {
     const state = this.remuxAudio;
+    clearTimeout(state?.waitTimer);
     this.remuxAudio = null;
     try {
       state?.session?.destroy();
@@ -692,6 +693,12 @@ export const PlayerController = {
   },
 
   getCurrentTimeSeconds() {
+    // Between two starts of the same film the element says 0: the viewer's
+    // place is where the film goes on, and that is what gets saved.
+    const remux = this.remuxAudio;
+    if (remux?.fromStart && remux.startTime > 0 && Number(this.video?.readyState || 0) === 0) {
+      return remux.startTime;
+    }
     return Math.max(0, Number(this.video?.currentTime || 0));
   },
 
@@ -976,9 +983,9 @@ export const PlayerController = {
   },
 
   /** Plays an MKV inside the page: read, repackaged and fed to the browser. */
-  startRemuxPlayback(url, { mimeType = null, playToken = null, startTime = 0, restarts = 0 } = {}) {
+  startRemuxPlayback(url, { mimeType = null, playToken = null, startTime = 0, restarts = 0, waits = 0 } = {}) {
     this.teardownRemuxAudio();
-    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, fromStart: true };
+    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, fromStart: true, startTime };
     this.remuxAudio = state;
     this.playbackEngine = "remux";
     const current = () => this.remuxAudio === state && (playToken === null || this.isPlaybackRequestActive(playToken, url));
@@ -1039,6 +1046,18 @@ export const PlayerController = {
       })
       .catch((error) => {
         if (!current()) return;
+        // It was playing a moment ago, so it is the connection: wait for it to
+        // come back (about two minutes), then go on from the same place.
+        if (restarts > 0 && !["audio-codec", "video-codec"].includes(error?.reason)) {
+          if (waits >= 24) {
+            failed(error);
+            return;
+          }
+          state.waitTimer = setTimeout(() => {
+            if (current()) this.startRemuxPlayback(url, { mimeType, playToken, startTime, restarts, waits: waits + 1 });
+          }, 5000);
+          return;
+        }
         // Not readable from a page: the browser may still open it by itself.
         if (["cors", "no-range", "no-size"].includes(error?.reason)) plainFile();
         else failed(error);
