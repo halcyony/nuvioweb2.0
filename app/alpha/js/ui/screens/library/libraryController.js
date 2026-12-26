@@ -960,6 +960,9 @@ export class LibraryController {
     if (this.state.sourceMode === LibrarySourceMode.SIMKL) {
       return `No ${selectedTypeLabel} in this Simkl status`;
     }
+    if (selectedTypeLabel === "all") {
+      return t("library_empty_all_title", {}, "Nothing saved yet");
+    }
     return t("library_empty_local_title", [selectedTypeLabel], `No ${selectedTypeLabel} yet`);
   }
 

@@ -1785,6 +1785,14 @@
     <string name="library_type_all">All</string>
     <string name="library_type_items">items</string>
     <string name="library_empty_local_title">No %1$s yet</string>
+    <string name="library_empty_all_title">Nothing saved yet</string>
+    <string name="home_notice_no_addons_title">Nothing to watch yet</string>
+    <string name="home_notice_no_addons_text">Add-ons bring films and series to this page. Add one to get started.</string>
+    <string name="home_notice_add">Add an add-on</string>
+    <string name="home_notice_failed_title">Something did not load</string>
+    <string name="home_notice_failed_text">An add-on did not answer. Check your internet, then try again.</string>
+    <string name="home_notice_retry">Try again</string>
+    <string name="home_notice_dismiss">Close</string>
     <string name="library_empty_trakt_title">No %1$s in this list</string>
     <string name="library_empty_local_subtitle">Start saving your favorites to see them here</string>
     <string name="library_empty_trakt_subtitle">Use + in details to add items to watchlist or lists</string>

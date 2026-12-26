@@ -6,6 +6,7 @@ import { watchProgressCardKey } from "../../../domain/model/watchProgress.js";
 import { Router } from "../../navigation/router.js";
 import { ensureSpatialFocusVisible, ScreenUtils } from "../../navigation/screen.js";
 import { addonRepository } from "../../../data/repository/addonRepository.js";
+import { renderHomeNotice, resolveHomeNotice } from "./homeNotice.js";
 import { catalogRepository } from "../../../data/repository/catalogRepository.js";
 import { watchProgressRepository } from "../../../data/repository/watchProgressRepository.js";
 import { watchedItemsRepository } from "../../../data/repository/watchedItemsRepository.js";
@@ -8650,6 +8651,7 @@ export const HomeScreen = {
           Router.navigate("library", { initialTab: "downloaded" });
           return;
         }
+        this.runHomeNoticeAction(action);
         if (action === "openDetail" || action === "openCollectionFolder") {
           this.openDetailFromNode(target);
           return;
@@ -9696,6 +9698,14 @@ export const HomeScreen = {
     // instantly from the snapshot hydrated in mount().
 
     const addons = await addonRepository.getInstalledAddons();
+    this.homeAddonCounts = {
+      configured: addonRepository
+        .getInstalledAddonUrls()
+        .filter((url) => addonRepository.isAddonEnabled(url)).length,
+      loaded: addons.length
+    };
+    this.failedCatalogKeys = new Set();
+    this.homeNoticeDismissed = false;
     this.collections = CollectionsStore.get();
     const catalogDescriptors = [];
 
@@ -10260,6 +10270,7 @@ export const HomeScreen = {
     this.browserOfflineHome = false;
     this.browserOfflineHomeRecoverable = false;
     this.catalogRetryInFlight = false;
+    this.homeAddonCounts = null;
     this.rows = [];
     this.heroCandidates = [];
     this.heroItem = null;
@@ -10273,6 +10284,18 @@ export const HomeScreen = {
     // pull within that minute did nothing at all and the gesture looked dead.
     await watchProgressRepository.forceRefreshSelectedSource?.().catch(() => false);
     await this.loadData({ background: false, preserveReturnState: false, reason });
+  },
+
+  runHomeNoticeAction(action) {
+    if (action === "openAddonSettings") {
+      // The add-on address box. The "plugin" screen is the television's QR page.
+      Router.navigate("settingsSection", { section: "contentDiscovery" });
+    } else if (action === "retryHomeLoad") {
+      this.reloadHomeContent({ reason: "retry" });
+    } else if (action === "dismissHomeNotice") {
+      this.homeNoticeDismissed = true;
+      this.render();
+    }
   },
 
   filterUnreleasedResult(result) {
@@ -10474,6 +10497,15 @@ export const HomeScreen = {
         const updatedRows = settled
           .filter((entry) => entry?.status === "fulfilled" && entry.value)
           .map((entry) => entry.value);
+        const failedRows = batch.filter(
+          (row, rowIndex) => !(settled[rowIndex]?.status === "fulfilled" && settled[rowIndex].value)
+        );
+        if (failedRows.length) {
+          // Stop showing grey cards for rows that will not arrive.
+          this.failedCatalogKeys ||= new Set();
+          failedRows.forEach((row) => this.failedCatalogKeys.add(row.homeCatalogKey));
+          this.requestBackgroundRender();
+        }
         settled
           .filter((entry) => entry?.status === "rejected")
           .forEach((entry) => console.warn("Retry catalog row load failed", entry.reason));
@@ -10544,6 +10576,11 @@ export const HomeScreen = {
       Boolean(this.continueWatchingLoading) &&
       !this.continueWatchingDisplay?.length &&
       !this.heroItem;
+    // A failed row that a later retry filled is shown again.
+    const visibleRows = (this.rows || []).filter(
+      (row) =>
+        !(row?.result?.status === "loading" && this.failedCatalogKeys?.has(row.homeCatalogKey))
+    );
     let heroItem = null;
     if (!shouldHoldHeroForContinueWatching) {
       const browserHasNoHeroCandidates =
@@ -10681,7 +10718,7 @@ export const HomeScreen = {
       this.catalogSeeAllMap = new Map();
     } else if (this.layoutMode === "modern") {
       modernLayoutPayload = renderModernHomeLayout({
-        rows: this.rows,
+        rows: visibleRows,
         heroItem,
         heroCandidates: this.heroCandidates,
         continueWatchingItems: continueWatchingRows.main,
@@ -10734,7 +10771,7 @@ export const HomeScreen = {
         blurNextUp: resolveContinueWatchingBlurNextUp(this.layoutPrefs),
         cardStyle: this.layoutPrefs?.continueWatchingCardStyle || "card"
       });
-      const legacyRowsPayload = renderLegacyCatalogRowsMarkup(this.rows, {
+      const legacyRowsPayload = renderLegacyCatalogRowsMarkup(visibleRows, {
         layoutMode: this.layoutMode,
         showPosterLabels,
         showCatalogAddonName,
@@ -10754,6 +10791,22 @@ export const HomeScreen = {
         <section class="home-catalogs${this.layoutMode === "grid" ? " home-grid-catalogs" : ""}" id="homeCatalogRows">${legacyRowsPayload.markup}</section>
       `;
     }
+
+    const homeNotice =
+      Platform.isBrowser() && !this.homeNoticeDismissed
+        ? resolveHomeNotice({
+            configuredAddons: this.homeAddonCounts?.configured ?? null,
+            loadedAddons: this.homeAddonCounts?.loaded,
+            failedRows: (this.rows || []).length - visibleRows.length,
+            hasContent: Boolean(
+              visibleRows.length ||
+                continueWatchingRows.main.length ||
+                continueWatchingRows.upcoming.length ||
+                this.continueWatchingLoading
+            )
+          })
+        : null;
+    const homeNoticeMarkup = renderHomeNotice(homeNotice, { t, escapeHtml });
 
     const routeEnterClass = this.homeRouteEnterPending
       ? this.pendingCollectionRouteReturnAnimation
@@ -10788,6 +10841,7 @@ export const HomeScreen = {
           <div class="home-route-content${routeEnterClass}">
             ${mainContentMarkup}
           </div>
+          ${homeNoticeMarkup}
         </main>
       </div>
       ${this.renderActiveHoldMenu()}
@@ -12600,6 +12654,7 @@ export const HomeScreen = {
       Router.navigate("library", { initialTab: "downloaded" });
       return;
     }
+    this.runHomeNoticeAction(action);
     if (action === "openDetail" || action === "openCollectionFolder")
       this.openDetailFromNode(current);
     if (action === "openCatalogSeeAll") this.openCatalogSeeAllFromNode(current);

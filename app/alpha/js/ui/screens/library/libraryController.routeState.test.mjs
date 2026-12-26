@@ -248,3 +248,8 @@ test("LibraryController clears active facets without changing ordinary filter st
     controller.dispose();
   }
 });
+
+test("an empty library with no type filter does not say 'No all yet'", () => {
+  const controller = new LibraryController();
+  assert.equal(controller.getEmptyStateTitle(), "Nothing saved yet");
+});
