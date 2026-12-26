@@ -18514,6 +18514,8 @@ html.nuvio-tv-browser .desktop-navigation-item:focus {
 
 .desktop-browser .route-handoff-choice:focus-visible {
   outline: 3px solid #fff;
+  outline-offset: 3px;
+}
 
 /* The focused player control on a TV, readable from across the room. */
 html.nuvio-tv-browser #player .player-control-btn.focused,
