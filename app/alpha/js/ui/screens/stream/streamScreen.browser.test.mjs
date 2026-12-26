@@ -206,10 +206,11 @@ test("Continue Watching movie and episode use the shared auto stream selector", 
   }
 });
 
-test("manual auto-stream mode leaves Continue Watching Stream Selection open", async () => {
+test("manual mode leaves the list open, unless this browser starts by itself", async () => {
   const { StreamScreen } = await loadStreamScreen();
   const originalGetFilteredStreams = StreamScreen.getFilteredStreams;
   const originalPlayStream = StreamScreen.playStream;
+  const originalToast = StreamScreen.showStreamToast;
   let selected = false;
   StreamScreen.playStream = async () => {
     selected = true;
@@ -219,14 +220,24 @@ test("manual auto-stream mode leaves Continue Watching Stream Selection open", a
     configureAutoPlayScreen(StreamScreen, {
       params: { itemId: "movie-1", itemType: "movie", continueWatchingBackHome: true },
       streams: [{ id: "movie-stream", url: "https://example.com/movie.m3u8" }],
-      settings: { streamAutoPlayMode: "MANUAL" }
+      settings: { streamAutoPlayMode: "MANUAL", webStartsByItself: false }
     });
     StreamScreen.maybeAutoPlayStream({ allLoaded: true });
 
     assert.equal(selected, false);
     assert.equal(StreamScreen.autoPlayAttempted, false);
+
+    configureAutoPlayScreen(StreamScreen, {
+      params: { itemId: "movie-1", itemType: "movie" },
+      streams: [{ id: "movie-stream", url: "https://example.com/movie.m3u8" }],
+      settings: { streamAutoPlayMode: "MANUAL", webStartsByItself: true }
+    });
+    StreamScreen.showStreamToast = () => {};
+    StreamScreen.maybeAutoPlayStream({ allLoaded: true });
+    assert.equal(selected, true);
   } finally {
     StreamScreen.getFilteredStreams = originalGetFilteredStreams;
+    StreamScreen.showStreamToast = originalToast;
     StreamScreen.playStream = originalPlayStream;
     delete globalThis.__NUVIO_TEST_PLAYER_SETTINGS__;
   }

@@ -56,7 +56,7 @@ export function bestStartingSource(streams = []) {
   const order = { 1080: 0, 720: 1, 0: 2, 2160: 3, 576: 4, 480: 5 };
   return (
     streams
-      .filter((stream) => playabilityProbeUrl(stream))
+      .filter((stream) => /^https?:\/\//i.test(String(stream?.url || stream?.raw?.url || "")))
       .map((stream, index) => {
         const text = sourceText(stream);
         const sound = UNPLAYABLE_SOUND.test(text) ? 20 : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;

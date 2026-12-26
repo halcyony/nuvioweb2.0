@@ -18016,3 +18016,95 @@ html.desktop-browser #detail .detail-morelike-card:focus-visible .detail-morelik
 .desktop-browser #player .player-tap-to-start .material-icons {
   font-size: 30px;
 }
+
+/* Own additions: phone audit */
+
+/* Home: no add-ons yet, or an add-on that did not answer. */
+.desktop-browser .home-notice {
+  position: fixed;
+  z-index: 5;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  border-radius: 18px;
+  background: #1c1c1e;
+  color: #fff;
+  text-align: center;
+}
+
+.desktop-browser .home-notice.is-compact {
+  top: auto;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
+  transform: translateX(-50%);
+  padding: 12px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.desktop-browser .home-notice h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+.desktop-browser .home-notice p {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.desktop-browser .home-notice-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.desktop-browser .home-notice-button {
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: 22px;
+  background: #fff;
+  color: #000;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.desktop-browser .home-notice-button + .home-notice-button {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.desktop-browser .home-notice-button:focus-visible {
+  outline: 3px solid #8ab4ff;
+  outline-offset: 2px;
+}
+
+@media (any-pointer: coarse) {
+  /* Small controls get a finger-sized target without growing on screen. */
+  .desktop-browser #detail .detail-description-toggle::after,
+  .desktop-browser #detail .series-episode-watch-toggle::after,
+  .desktop-browser #account .browser-install-banner-close::after,
+  .desktop-browser #account .browser-install-banner-action::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+
+  .desktop-browser #account .browser-install-banner-close,
+  .desktop-browser #account .browser-install-banner-action {
+    position: relative;
+  }
+
+}
+
+/* A phone on its side has no room for the synopsis: it was cut to a lone "more". */
+@media (orientation: landscape) and (max-height: 500px) and (any-pointer: coarse) {
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .home-modern-hero-copy .home-hero-description {
+    /* components.css forces the display on slower devices. */
+    display: none !important;
+  }
+}
