@@ -10979,6 +10979,9 @@ export const PlayerScreen = {
   },
 
   getPlaybackStallTimeoutMs({ startup = false } = {}) {
+    // Played inside the page, the film waits for a lost connection by itself
+    // (about two minutes) and reports its own failure when that is over.
+    if (PlayerController.playbackEngine === "remux") return 150000;
     return startup ? 18000 : 9000;
   },
 

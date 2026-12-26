@@ -76,25 +76,29 @@ export function bestStartingSource(streams = []) {
   );
 }
 
-/** "yes", "no" or "unknown" (couldn't be read in time, or not a plain file). */
+/** "yes", "no", "slow" (no answer in time) or "unknown" (not a plain file, or not readable). */
 async function look(stream, probe, timeoutMs, mustRead) {
   const url = playabilityProbeUrl(stream);
   if (!url) return "unknown";
   const controller = new AbortController();
   let timer;
+  let timedOut = false;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => {
+      timedOut = true;
       controller.abort();
       resolve(null);
     }, timeoutMs);
   });
   try {
     const report = await Promise.race([probe(url, { signal: controller.signal }), timeout]);
+    if (timedOut) return "slow";
     const hint = classifyStreamProbe(report);
     if (!hint) return "unknown";
     // "Change audio track" is handled by starting on a track that plays.
     return ["plays-here", "audio-converted", "change-audio"].includes(hint.reason) ? "yes" : "no";
   } catch (error) {
+    if (timedOut) return "slow";
     // Safari can only play an MKV it may read, so "not allowed to read" is a no.
     if (mustRead && ["cors", "no-range", "no-size", "no-cues"].includes(error?.reason)) return "no";
     return error?.reason === "http" ? "no" : "unknown";
@@ -105,7 +109,8 @@ async function look(stream, probe, timeoutMs, mustRead) {
 
 /**
  * Resolves with { stream, verdict, switched }. `verdict` is "yes" when the
- * header says it plays, "unknown" when the tapped source couldn't be checked,
+ * header says it plays, "slow" when a Usenet file is still being fetched (the
+ * player waits for it better than this check does), "unknown" when the tapped source couldn't be checked,
  * and "no" when neither it nor the others play here.
  */
 export async function chooseSourceToPlayHere({

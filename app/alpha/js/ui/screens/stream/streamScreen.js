@@ -3193,7 +3193,7 @@ export const StreamScreen = {
       selected = choice.stream;
       // On iPhone a file that can't be read or played here still has the
       // player app to go to; elsewhere the page is the only player.
-      if (choice.verdict === "yes") skipExternalRoute = true;
+      if (choice.verdict === "yes" || choice.verdict === "slow") skipExternalRoute = true;
       else if (getBrowserExternalPlayerPlatform() === "ios") {
         this.showListInstead();
         this.showStreamToast(

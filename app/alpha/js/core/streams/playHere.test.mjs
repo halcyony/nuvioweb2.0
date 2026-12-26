@@ -44,7 +44,7 @@ test("a source that can't be checked is still played", async () => {
   const cors = async () => { throw Object.assign(new Error("cors"), { reason: "cors" }); };
   assert.equal((await chooseSourceToPlayHere({ selected: web, streams: [plain], probe: cors })).verdict, "unknown");
   const never = () => new Promise(() => {});
-  assert.equal((await chooseSourceToPlayHere({ selected: web, probe: never, timeoutMs: 20 })).verdict, "unknown");
+  assert.equal((await chooseSourceToPlayHere({ selected: web, probe: never, timeoutMs: 20 })).verdict, "slow");
 });
 
 test("a dead link (404) moves on to another source", async () => {
