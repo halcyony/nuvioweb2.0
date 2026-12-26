@@ -13,7 +13,8 @@ const DEFAULT_STREAM_BADGE_SETTINGS = {
   showFileSizeBadges: true,
   showAddonLogo: true,
   badgePlacement: "BOTTOM",
-  checkPlayability: true
+  // Off unless asked for: each look can cost a download at a Usenet indexer.
+  checkPlayability: false
 };
 
 function normalizeBadgePlacement(value = "") {
@@ -45,7 +46,7 @@ function normalizeStreamBadgeSettings(value = {}) {
     showFileSizeBadges: showFileSizeBadges !== false,
     showAddonLogo: showAddonLogo !== false,
     badgePlacement: normalizeBadgePlacement(badgePlacement),
-    checkPlayability: checkPlayability !== false
+    checkPlayability: checkPlayability === true
   };
 }
 

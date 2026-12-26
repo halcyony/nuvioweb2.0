@@ -448,6 +448,16 @@ export const PlayerController = {
   leaveRemuxAudio({ error = null } = {}) {
     const state = this.remuxAudio;
     if (!state?.session || !this.video) return;
+    if (state.fromStart) {
+      // A track switch failed and there is no plain file to go back to.
+      const failedAt = this.getCurrentTimeSeconds();
+      state.session.destroy();
+      state.session = null;
+      if (error) {
+        this.startRemuxPlayback(state.url, { mimeType: state.mimeType, startTime: failedAt, retried: true });
+      }
+      return;
+    }
     const session = state.session;
     const time = this.getCurrentTimeSeconds();
     const resume = !this.video.paused;
@@ -639,6 +649,10 @@ export const PlayerController = {
       }
       this.isPlaying = false;
       console.warn(warningLabel, error);
+      if (error?.name === "NotAllowedError") {
+        // The browser wants a tap first (iPhone, after a long search for sources).
+        this.emitVideoEvent("playbackneedstap", { playbackEngine: this.playbackEngine });
+      }
       return false;
     };
 
@@ -940,7 +954,92 @@ export const PlayerController = {
       return candidates;
     }
 
-    return ["native-file"];
+    if (!this.canPlayByRemux(url)) return ["native-file"];
+    // Safari can't open MKV files, so there the file is looked at first.
+    // Elsewhere the browser tries it, and repackaging is the second chance.
+    return this.isSafariFamily() ? ["remux", "native-file"] : ["native-file", "remux"];
+  },
+
+  isSafariFamily() {
+    return Boolean(globalThis.ManagedMediaSource || this.video?.audioTracks || this.video?.webkitAudioTracks);
+  },
+
+  canPlayByRemux(url) {
+    const MediaSourceCtor = globalThis.ManagedMediaSource || globalThis.MediaSource;
+    return (
+      !this.currentPlaybackIsOffline &&
+      /^https?:\/\//i.test(String(url || "")) &&
+      !/\.(?:mp4|m4v|mov)(?:$|[?#])/i.test(String(url || "")) &&
+      !Object.keys(this.currentPlaybackHeaders || {}).length &&
+      typeof MediaSourceCtor?.isTypeSupported === "function"
+    );
+  },
+
+  /** Plays an MKV inside the page: read, repackaged and fed to the browser. */
+  startRemuxPlayback(url, { mimeType = null, playToken = null, startTime = 0, retried = false } = {}) {
+    this.teardownRemuxAudio();
+    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, fromStart: true };
+    this.remuxAudio = state;
+    this.playbackEngine = "remux";
+    const current = () => this.remuxAudio === state && (playToken === null || this.isPlaybackRequestActive(playToken, url));
+    const plainFile = () => {
+      this.remuxAudio = null;
+      this.applyNativeSource(url, mimeType, "native-file");
+      this.rememberPlaybackEngineAttempt(url, "native-file");
+      this.attemptBrowserVideoPlay({ warningLabel: "Playback start rejected", playToken });
+    };
+    const failed = (error) => {
+      if (!current()) return;
+      state.status = "unavailable";
+      state.reason = String(error?.reason || "remux-error");
+      console.warn("[Nuvio playback] This file can't be played inside the page", state.reason);
+      // Nothing the plain file could do better: report it now.
+      this.rememberPlaybackEngineAttempt(url, "native-file");
+      this.lastPlaybackErrorCode = 4;
+      this.emitVideoEvent("error", { playbackEngine: "remux", mediaErrorCode: 4, remuxReason: state.reason });
+    };
+    return import("./remux/remuxAudio.js")
+      .then((module) => {
+        state.module = module;
+        return module.openForPlayback(url);
+      })
+      .then((probe) => {
+        if (!current()) return null;
+        if (probe.native) {
+          plainFile();
+          return null;
+        }
+        this.noteEmbeddedSubtitles(state, probe.demuxer);
+        state.probe = probe;
+        state.status = "ready";
+        state.activeIndex = probe.startIndex;
+        const session = new state.module.RemuxSession({
+          video: this.video,
+          demuxer: probe.demuxer,
+          videoTrack: probe.videoTrack,
+          audioTrack: probe.audioTracks[probe.startIndex].track,
+          onFatal: (error) => {
+            if (!current() || state.session !== session) return;
+            const time = this.getCurrentTimeSeconds();
+            session.destroy();
+            state.session = null;
+            // One fresh start covers a dropped connection or a decoder reset.
+            if (retried) failed(error);
+            else this.startRemuxPlayback(url, { mimeType, playToken, startTime: time, retried: true });
+          }
+        });
+        state.session = session;
+        this.emitVideoEvent("audiotrackschanged", { playbackEngine: "remux" });
+        return session.start({ startTime }).then(() => {
+          if (current()) this.attemptBrowserVideoPlay({ warningLabel: "Playback start rejected", playToken });
+        });
+      })
+      .catch((error) => {
+        if (!current()) return;
+        // Not readable from a page: the browser may still open it by itself.
+        if (["cors", "no-range", "no-size"].includes(error?.reason)) plainFile();
+        else failed(error);
+      });
   },
 
   getAlternativePlaybackEngine(
@@ -2012,6 +2111,8 @@ export const PlayerController = {
           return fallbackStarted;
         }
       });
+    } else if (preferredEngine === "remux") {
+      void this.startRemuxPlayback(url, { mimeType: sourceType || null, playToken });
     } else {
       this.applyNativeSource(url, sourceType || null, "native-file");
       this.attemptBrowserVideoPlay({

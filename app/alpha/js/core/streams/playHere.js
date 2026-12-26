@@ -1,0 +1,115 @@
+// Picks a source that plays inside the page. The tapped source is looked at
+// first; when its header says this browser can't play it, a few others are
+// tried one at a time. Each look can cost a download at a Usenet indexer, so
+// there are few of them, one after another, and only after a tap.
+
+import { classifyStreamProbe, playabilityProbeUrl } from "./streamPlayability.js";
+
+export const MAX_OTHER_SOURCES = 3;
+const LOOK_TIMEOUT_MS = 20000;
+
+// Sound formats no browser plays. Only used to choose which others to try.
+const UNPLAYABLE_SOUND = /\b(?:dts(?:[-. ]?(?:hd|x|es))?|truehd)\b/i;
+const HAS_PLAYABLE_SOUND = /\b(?:aac|ddp?\+?|e-?ac-?3|ac-?3|opus|flac|web-?(?:dl|rip)?)/i;
+
+function sourceText(stream) {
+  const raw = stream?.raw || {};
+  return [stream?.name, stream?.title, stream?.description, stream?.label, raw.name, raw.title, raw.description, raw.behaviorHints?.filename]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function sourceResolution(stream) {
+  const text = sourceText(stream);
+  if (/\b(?:2160p|4k|uhd)\b/i.test(text)) return 2160;
+  const match = /\b(1080|720|576|480)p\b/i.exec(text);
+  return match ? Number(match[1]) : 0;
+}
+
+/** The other sources worth trying, best first: same picture size, playable sound. */
+export function otherSourcesToTry(selected, streams, max = MAX_OTHER_SOURCES) {
+  const wanted = sourceResolution(selected);
+  const seen = new Set([playabilityProbeUrl(selected)]);
+  return streams
+    .filter((stream) => {
+      const url = playabilityProbeUrl(stream);
+      if (!url || seen.has(url)) return false;
+      seen.add(url);
+      return !UNPLAYABLE_SOUND.test(sourceText(stream));
+    })
+    .map((stream, index) => {
+      const resolution = sourceResolution(stream);
+      const distance = resolution === wanted ? 0 : resolution && resolution < wanted ? 1 : 2;
+      return { stream, index, rank: distance * 2 + (HAS_PLAYABLE_SOUND.test(sourceText(stream)) ? 0 : 1) };
+    })
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .slice(0, max)
+    .map((entry) => entry.stream);
+}
+
+/**
+ * The source to start with when the viewer just pressed Play: 1080p first
+ * (it starts quickly and every device shows it), then smaller, then 4K, and
+ * never sound a browser can't play while there is something else.
+ */
+export function bestStartingSource(streams = []) {
+  const order = { 1080: 0, 720: 1, 0: 2, 2160: 3, 576: 4, 480: 5 };
+  return (
+    streams
+      .filter((stream) => playabilityProbeUrl(stream))
+      .map((stream, index) => {
+        const text = sourceText(stream);
+        const sound = UNPLAYABLE_SOUND.test(text) ? 20 : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;
+        return { stream, index, rank: (order[sourceResolution(stream)] ?? 2) * 2 + sound };
+      })
+      .sort((a, b) => a.rank - b.rank || a.index - b.index)[0]?.stream || null
+  );
+}
+
+/** "yes", "no" or "unknown" (couldn't be read in time, or not a plain file). */
+async function look(stream, probe, timeoutMs) {
+  const url = playabilityProbeUrl(stream);
+  if (!url) return "unknown";
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, timeoutMs);
+  });
+  try {
+    const report = await Promise.race([probe(url, { signal: controller.signal }), timeout]);
+    const hint = classifyStreamProbe(report);
+    if (!hint) return "unknown";
+    // "Change audio track" is handled by starting on a track that plays.
+    return ["plays-here", "audio-converted", "change-audio"].includes(hint.reason) ? "yes" : "no";
+  } catch (error) {
+    return error?.reason === "http" ? "no" : "unknown";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Resolves with { stream, verdict, switched }. `verdict` is "yes" when the
+ * header says it plays, "unknown" when the tapped source couldn't be checked,
+ * and "no" when neither it nor the others play here.
+ */
+export async function chooseSourceToPlayHere({
+  selected,
+  streams = [],
+  probe,
+  isCurrent = () => true,
+  onTryOther = () => {},
+  timeoutMs = LOOK_TIMEOUT_MS
+}) {
+  const first = await look(selected, probe, timeoutMs);
+  if (first !== "no") return { stream: selected, verdict: first, switched: false };
+  for (const stream of otherSourcesToTry(selected, streams)) {
+    if (!isCurrent()) break;
+    onTryOther(stream);
+    if ((await look(stream, probe, timeoutMs)) === "yes") return { stream, verdict: "yes", switched: true };
+  }
+  return { stream: selected, verdict: "no", switched: false };
+}

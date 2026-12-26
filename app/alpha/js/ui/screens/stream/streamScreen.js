@@ -84,6 +84,7 @@ import {
 import { resolveExternalHandoffMediaUrl } from "../../components/externalHandoffMediaUrl.js";
 import { resolveExternalResumeSeconds } from "../../components/externalPlayerResume.js";
 import { showBrowserExternalPlayerDialog } from "../../components/browserExternalPlayerDialog.js";
+import { bestStartingSource, chooseSourceToPlayHere } from "../../../core/streams/playHere.js";
 import { showDialogUnlessPageLeft } from "../../components/directPlayerLaunch.js";
 import { clearExternalPlaybackHandoff } from "../../components/browserExternalPlaybackHandoff.js";
 import { normalizeSubtitleForDisplay } from "../../components/browserSubtitleDisplay.js";
@@ -1359,6 +1360,21 @@ export const StreamScreen = {
     // next-episode player flow, but must not turn Continue Watching or Details
     // into an implicit auto-play entry point.
     const autoPlayMode = String(settings.streamAutoPlayMode || "MANUAL").toUpperCase();
+    if (autoPlayMode === "MANUAL" && this.playsInPageFirst() && settings.webStartsByItself !== false) {
+      // This browser's own habit, not the account's synced setting.
+      const best = bestStartingSource(this.getFilteredStreams());
+      if (best) {
+        this.autoPlayAttempted = true;
+        this.cancelAutoPlaySelectionWait();
+        this.showStreamToast(
+          t("stream_starting_best_source", {}, "Starting the best source. Tap another one to choose yourself.")
+        );
+        void this.playStream(best.id);
+      } else if (allLoaded) {
+        this.autoPlayAttempted = true;
+      }
+      return;
+    }
     if (autoPlayMode === "MANUAL" || !isAutoPlayEffectivelyEnabled(settings)) {
       return;
     }
@@ -2972,6 +2988,41 @@ export const StreamScreen = {
     if (action === "deleteOffline") return deleteBrowserOfflineDownload(downloadId);
   },
 
+  /** The page is the player unless someone chose a desktop player app, or turned this off. */
+  playsInPageFirst() {
+    if (!Environment.isBrowser()) return false;
+    const settings = PlayerSettingsStore.get();
+    if (getBrowserExternalPlayerPlatform() === "ios") return settings.playInPageFirst !== false;
+    return getBrowserExternalPlayerPreference(settings.browserExternalPlayer) === "disabled";
+  },
+
+  /** Null when the viewer left or tapped something else meanwhile. */
+  async chooseSourceForPage(selected, streams) {
+    const loadToken = this.loadToken;
+    const token = (this.sourceChoiceToken || 0) + 1;
+    this.sourceChoiceToken = token;
+    const isCurrent = () => this.loadToken === loadToken && this.sourceChoiceToken === token;
+    const slow = setTimeout(() => {
+      if (isCurrent()) this.showStreamToast(t("stream_checking_source", {}, "Checking this source…"));
+    }, 700);
+    try {
+      const choice = await chooseSourceToPlayHere({
+        selected,
+        streams,
+        isCurrent,
+        probe: async (url, options) =>
+          (await import("../../../core/player/remux/remuxAudio.js")).probeStreamPlayability(url, options),
+        onTryOther: () =>
+          this.showStreamToast(
+            t("stream_trying_other_source", {}, "That one can't play here. Trying another source…")
+          )
+      });
+      return isCurrent() ? choice : null;
+    } finally {
+      clearTimeout(slow);
+    }
+  },
+
   async routeSelectedStream(selected, context = {}) {
     if (!Environment.isBrowser() || context.offlineObjectUrl) return false;
     const preferred = getBrowserExternalPlayerPreference(PlayerSettingsStore.get().browserExternalPlayer);
@@ -3078,10 +3129,18 @@ export const StreamScreen = {
     this.cancelAutoPlayCountdown();
     this.cancelAutoPlaySelectionWait();
     const filtered = this.getFilteredStreams();
-    const selected =
+    let selected =
       offlineStream || filtered.find((stream) => stream.id === streamId) || filtered[0];
     if (!selected) {
       return;
+    }
+    if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
+      const choice = await this.chooseSourceForPage(selected, filtered);
+      if (!choice) return;
+      selected = choice.stream;
+      // On iPhone a file that can't be read or played here still has the
+      // player app to go to; elsewhere the page is the only player.
+      if (choice.verdict === "yes") skipExternalRoute = true;
     }
     // Browser Player → Sources owns its own provider filters. Preserve the
     // Stream Selection canonical list across navigation instead of passing

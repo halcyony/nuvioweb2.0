@@ -33,10 +33,29 @@ const APP_SHELL = `
   </div>
 `;
 
+// iPhone lets a video start with sound only right after a tap, and finding a
+// source takes longer than that. Loading the empty player during the first tap
+// is what WebKit counts as permission for the starts that follow.
+function allowPlayerAfterFirstTap() {
+  const media = globalThis.HTMLMediaElement?.prototype;
+  if (!media || !("audioTracks" in media || "webkitAudioTracks" in media)) return;
+  const allow = () => {
+    const video = document.getElementById("videoPlayer");
+    if (video && !video.currentSrc && !video.src) video.load();
+    document.removeEventListener("click", allow, true);
+    document.removeEventListener("keydown", allow, true);
+  };
+  document.addEventListener("click", allow, true);
+  document.addEventListener("keydown", allow, true);
+}
+
 export function renderAppShell() {
   if (document.getElementById("app")) {
     return;
   }
   document.body.insertAdjacentHTML("afterbegin", APP_SHELL);
-  if (Platform.isBrowser()) installOfflineNotice();
+  if (Platform.isBrowser()) {
+    installOfflineNotice();
+    allowPlayerAfterFirstTap();
+  }
 }

@@ -6980,6 +6980,12 @@ export const SettingsScreen = {
       });
     });
     if (isDesktopBrowser) {
+      this.actionMap.set("playback:webStartsByItself", () => {
+        PlayerSettingsStore.set({ webStartsByItself: PlayerSettingsStore.get().webStartsByItself === false });
+      });
+      this.actionMap.set("playback:playInPageFirst", () => {
+        PlayerSettingsStore.set({ playInPageFirst: PlayerSettingsStore.get().playInPageFirst === false });
+      });
       this.actionMap.set("playback:externalPlayer", () => {
         const options = getBrowserExternalPlayerOptions().map((id) => ({
           id,
@@ -7572,6 +7578,34 @@ export const SettingsScreen = {
 
     const generalBody = `
       <div class="settings-stack">
+        ${
+          isDesktopBrowser
+            ? this.renderToggleRow({
+                focusKey: "playback:webStartsByItself",
+                title: t("settings.playback.webStartsByItself.title", {}, "Start playing by itself"),
+                subtitle: t(
+                  "settings.playback.webStartsByItself.subtitle",
+                  {},
+                  "Play starts the best source. Turn off to choose from the list every time."
+                ),
+                checked: model.player.webStartsByItself !== false
+              })
+            : ""
+        }
+        ${
+          isDesktopBrowser && getBrowserExternalPlayerPlatform() === "ios"
+            ? this.renderToggleRow({
+                focusKey: "playback:playInPageFirst",
+                title: t("settings.playback.playInPageFirst.title", {}, "Play here when possible"),
+                subtitle: t(
+                  "settings.playback.playInPageFirst.subtitle",
+                  {},
+                  "Films play in this page. The player app below opens only for files that can't."
+                ),
+                checked: model.player.playInPageFirst !== false
+              })
+            : ""
+        }
         ${
           isDesktopBrowser
             ? this.renderActionRow({

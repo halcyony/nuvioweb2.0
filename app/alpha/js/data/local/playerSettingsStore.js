@@ -77,6 +77,10 @@ const DEFAULTS = {
   // Safari cannot play MKV, so an iPhone that never chose a player gets
   // Outplayer, which can report back where the viewer stopped.
   browserExternalPlayer: isAppleTouchDevice() ? "outplayer" : "disabled",
+  // iPhone: play inside the page when the file allows it, before opening an app.
+  playInPageFirst: true,
+  // Pressing Play starts the best source without asking, in this browser only.
+  webStartsByItself: true,
   externalPlayerProgress: "automatic",
   // A downloaded file can be played in Nuvio or handed to another app, and the
   // handoff costs a second copy of the file, so the choice is never assumed.
@@ -345,6 +349,8 @@ export function normalizePlayerSettings(settings = {}) {
     browserExternalPlayer: normalizeBrowserExternalPlayer(
       persistentSettings.browserExternalPlayer ?? DEFAULTS.browserExternalPlayer
     ),
+    webStartsByItself: (persistentSettings.webStartsByItself ?? DEFAULTS.webStartsByItself) !== false,
+    playInPageFirst: (persistentSettings.playInPageFirst ?? DEFAULTS.playInPageFirst) !== false,
     externalPlayerProgress: normalizeExternalPlayerProgress(
       persistentSettings.externalPlayerProgress ?? DEFAULTS.externalPlayerProgress
     ),

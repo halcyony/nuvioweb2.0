@@ -27,8 +27,11 @@ export async function openHttpSource(url, { fetchImpl = globalThis.fetch, header
   if (typeof fetchImpl !== "function") {
     throw new RemuxUnavailableError("no-fetch");
   }
+  // After the first answer, read from where the link led: a link that only
+  // redirects should not have to work out the file again for every read.
+  let address = url;
   const request = (start, end, signal, method = "GET") =>
-    fetchImpl(url, {
+    fetchImpl(address, {
       method,
       mode: "cors",
       credentials: "omit",
@@ -52,6 +55,7 @@ export async function openHttpSource(url, { fetchImpl = globalThis.fetch, header
   if (response.status !== 206) {
     throw new RemuxUnavailableError("http", `HTTP ${response.status}`);
   }
+  if (response.redirected && /^https?:\/\//i.test(String(response.url || ""))) address = response.url;
   let size = parseTotalSize(response.headers.get("content-range"));
   const head = new Uint8Array(await response.arrayBuffer());
   if (!Number.isFinite(size)) {
@@ -87,7 +91,13 @@ export async function openHttpSource(url, { fetchImpl = globalThis.fetch, header
           return entry.bytes.subarray(from - entry.start, to - entry.start);
         }
       }
-      const result = await request(from, to - 1, signal);
+      let result = await request(from, to - 1, signal);
+      if (address !== url && [401, 403, 404, 410].includes(result.status)) {
+        // The redirect target has expired: ask the original link again.
+        address = url;
+        result = await request(from, to - 1, signal);
+        if (result.redirected && result.url) address = result.url;
+      }
       if (result.status !== 206 && !(result.status === 200 && from === 0 && to === size)) {
         throw new Error(`Range read failed with HTTP ${result.status}`);
       }

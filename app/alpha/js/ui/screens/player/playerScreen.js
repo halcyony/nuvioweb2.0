@@ -8505,6 +8505,19 @@ export const PlayerScreen = {
       }, 700);
     };
 
+    // The browser refused to start without a fresh tap: show the Play button
+    // instead of a spinner that never ends.
+    const onNeedsTap = () => {
+      if (this.isStartupErrorVisible()) return;
+      this.releaseStartupAudioGate({ resume: false });
+      this.clearPlaybackStallGuard();
+      this.paused = true;
+      this.loadingVisible = false;
+      this.updateLoadingVisibility();
+      this.setControlsVisible(true, { focus: false });
+      this.updateMediaSessionPlaybackState();
+    };
+
     const onPause = () => {
       if (this.startupAudioGateActive) {
         this.paused = false;
@@ -8745,6 +8758,7 @@ export const PlayerScreen = {
       ["playing", onPlaying],
       ["error", onError],
       ["pause", onPause],
+      ["playbackneedstap", onNeedsTap],
       ["progress", onProgress],
       ["timeupdate", onTimeUpdate],
       ["loadedmetadata", onLoadedMetadata],

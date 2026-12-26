@@ -89,6 +89,50 @@ export async function probeRemuxableAudio(url, { headers = {}, fetchImpl } = {})
   return describeRemuxSource(source);
 }
 
+/**
+ * Opens a file to play it from the start through Media Source Extensions, for
+ * browsers that can't open its container themselves (MKV in Safari). Resolves
+ * with { container, native: true } when the plain file is the better way in.
+ */
+export async function openForPlayback(
+  url,
+  { fetchImpl, openSource = openHttpSource, canTranscode = canTranscodeInThisBrowser } = {}
+) {
+  if (!canRemuxInThisBrowser()) throw new RemuxUnavailableError("no-mse");
+  const source = await openSource(url, { fetchImpl });
+  const container = sniffContainer(await source.read(0, Math.min(source.size, 64)));
+  if (container !== "matroska") return { container, native: true };
+  const demuxer = await openMatroska(source);
+  if (!demuxer.seekable) throw new RemuxUnavailableError("no-cues");
+  await demuxer.resolveFrameDependentTracks();
+  const videoTrack = demuxer.tracks.find((track) => track.kind === "video") || null;
+  if (videoTrack && !isRemuxTrackPlayable(videoTrack)) {
+    throw new RemuxUnavailableError("video-codec", `Video ${videoTrack.codec} can't play here`);
+  }
+  const tracks = demuxer.tracks.filter((track) => track.kind === "audio");
+  for (const track of tracks) {
+    track.transcode = !isRemuxTrackPlayable(track) && isTranscodeCandidate(track) && (await canTranscode());
+  }
+  const audioTracks = tracks.map((track, index) => ({
+    index,
+    id: String(track.id),
+    label: track.name || "",
+    language: track.language || "",
+    codec: track.codec,
+    channels: track.channels || 0,
+    playable: track.transcode || isRemuxTrackPlayable(track),
+    converted: track.transcode,
+    track
+  }));
+  const playable = audioTracks.filter((track) => track.playable);
+  if (!playable.length) {
+    throw new RemuxUnavailableError("audio-codec", `Audio ${tracks[0]?.codec || "missing"} can't play here`);
+  }
+  const start = playable.find((track) => track.track.isDefault) || playable[0];
+  // No plain file to fall back to: every track goes through this session.
+  return { demuxer, container, videoTrack, audioTracks, startIndex: start.index, nativeIndex: -1, nativeNeedsConversion: false };
+}
+
 // Codecs that fragmented MP4 can't carry but a plain <video src> may still
 // play (WebM). Asked of the browser directly, never assumed.
 const NATIVE_ONLY_CODECS = { v_vp8: "vp8", a_vorbis: "vorbis" };
