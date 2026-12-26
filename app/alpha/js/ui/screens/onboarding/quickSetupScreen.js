@@ -31,6 +31,9 @@ import {
   enableBrowserPushReturn,
   getBrowserPushReturnState
 } from "../../components/browserPushReturn.js";
+import { StartupSyncService } from "../../../core/profile/startupSyncService.js";
+import { addonRepository, DEFAULT_ADDON_URLS } from "../../../data/repository/addonRepository.js";
+import { bindSetupLinkBox, renderSetupLinkBox } from "../setup/setupLinkBox.js";
 import { selectQuickSetupSteps, selectReturnMethodsOffered } from "./quickSetupSteps.js";
 
 function t(key, params = {}, fallback = key) {
@@ -97,7 +100,42 @@ export const QuickSetupScreen = {
     ScreenUtils.show(this.container);
     this.onClickBound = this.onClick.bind(this);
     this.container.addEventListener("click", this.onClickBound);
+    this.offersSetupLink = false;
     this.render();
+    void this.followAccount();
+  },
+
+  // What only the account can say, once it has answered. The first question is
+  // on screen meanwhile, so a slow connection holds nobody up.
+  async followAccount() {
+    const profileId = ProfileManager.getActiveProfileId();
+    const hydration = await StartupSyncService.hydrateCriticalHome(profileId).catch(() => null);
+    if (!hydration?.current || Router.getCurrent() !== "quickSetup") return;
+    // Quick Setup is remembered per device, and the Home Screen app counts as
+    // another device than Safari. An account that was set up from a link says
+    // so in its settings.
+    if (this.stepIndex === 0 && ExperienceModeStore.getForProfile(profileId).addonSetupSkipped) {
+      await this.finish();
+      return;
+    }
+    // Someone with nothing in their account yet may have a phone that is
+    // already set up.
+    const isEmpty = addonRepository
+      .getInstalledAddonUrls()
+      .every((url) => DEFAULT_ADDON_URLS.includes(url));
+    if (!isEmpty) return;
+    this.offersSetupLink = true;
+    this.renderSetupLinkOffer();
+  },
+
+  // Added beside what is on screen, so an answer being chosen is not redrawn.
+  renderSetupLinkOffer() {
+    if (!this.offersSetupLink || this.currentStep() !== "player") return;
+    const body = this.container.querySelector(".quick-setup-body");
+    if (!body || body.querySelector(".setup-link-box")) return;
+    body.insertAdjacentHTML("afterbegin", renderSetupLinkBox());
+    bindSetupLinkBox(body);
+    ScreenUtils.indexFocusables(this.container);
   },
 
   // Which steps this profile actually gets. The progress question only makes
@@ -173,8 +211,9 @@ export const QuickSetupScreen = {
         </footer>
       </main>`;
 
+    this.renderSetupLinkOffer();
     ScreenUtils.indexFocusables(this.container);
-    ScreenUtils.setInitialFocus(this.container);
+    ScreenUtils.setInitialFocus(this.container, ".quick-setup-option-choose, .quick-setup-actions .focusable");
   },
 
   renderStep(step) {

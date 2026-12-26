@@ -2,6 +2,7 @@ import { Router } from "../../navigation/router.js";
 import { ScreenUtils } from "../../navigation/screen.js";
 import { AuthManager } from "../../../core/auth/authManager.js";
 import { I18n } from "../../../i18n/index.js";
+import { getPendingSetupStatus } from "../../../core/setup/pendingSetup.js";
 import { Platform } from "../../../platform/index.js";
 import {
   dismissInstallOffer,
@@ -93,12 +94,24 @@ export const AuthSignInScreen = {
     const errorMessage = this.desktopError
       ? `<p class="desktop-auth-error" role="alert">${escapeHtml(this.desktopError)}</p>`
       : "";
+    const setupStatus = getPendingSetupStatus();
+    const setupMessage = setupStatus
+      ? `<p class="desktop-auth-setup-note" role="status">${escapeHtml(
+          setupStatus === "ready"
+            ? t("phone_setup_sign_in", "Sign in or create a Nuvio account to finish setting up this phone.")
+            : t(
+                "phone_setup_sign_in_broken",
+                "That setup link did not come through whole. Open it again, or sign in to carry on without it."
+              )
+        )}</p>`
+      : "";
     const submitting = Boolean(this.isDesktopSubmitting);
     const passwordVisible = Boolean(this.desktopPasswordVisible);
 
     this.container.innerHTML = `
       <main class="desktop-auth-shell">
         <section class="desktop-auth-card" aria-labelledby="desktop-auth-title">
+          ${setupMessage}
           <img class="desktop-auth-logo" src="assets/brand/app_logo_wordmark.png" alt="Nuvio" />
           <h1 id="desktop-auth-title" class="desktop-auth-title">${escapeHtml(
             t("account_signin_welcome", "Welcome back")

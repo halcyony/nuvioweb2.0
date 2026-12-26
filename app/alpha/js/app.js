@@ -28,6 +28,7 @@ import { watchBrowserInstallAvailability } from "./ui/components/browserInstallP
 import { installBrowserFocusModality } from "./ui/navigation/browserFocusModality.js";
 import { installWatchProgressReconnectSync } from "./core/profile/watchProgressReconnect.js";
 import { dispatchOutplayerExplicitFinish } from "./ui/components/browserOutplayerFinishDispatch.js";
+import { capturePendingSetup, watchForSetupLinks } from "./core/setup/pendingSetup.js";
 import { installImageFallbacks } from "./ui/imageFallback.js";
 
 (function applyLegacyPatches() {
@@ -330,6 +331,10 @@ async function bootstrapApp() {
   await I18n.init();
 
   markBootStage("Initializing navigation");
+  // Before the router reads the address: a setup link is taken out of the
+  // address bar here and kept until someone has signed in.
+  await capturePendingSetup();
+  watchForSetupLinks();
   Router.init();
   Router.setAccessGuard(guardSignedOutRoute);
   PlayerController.init();

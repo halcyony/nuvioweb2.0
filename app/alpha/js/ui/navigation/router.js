@@ -36,6 +36,11 @@ const LAZY_ROUTES = {
     ),
   quickSetup: () =>
     import("../screens/onboarding/quickSetupScreen.js").then((m) => m.QuickSetupScreen),
+  // "Set up another phone": making a setup link, and using one.
+  phoneSetupShare: () =>
+    import("../screens/setup/phoneSetupShareScreen.js").then((m) => m.PhoneSetupShareScreen),
+  phoneSetup: () =>
+    import("../screens/setup/phoneSetupScreen.js").then((m) => m.PhoneSetupScreen),
   detail: () => import("../screens/detail/metaDetailsScreen.js").then((m) => m.MetaDetailsScreen),
   library: () => import("../screens/library/libraryScreen.js").then((m) => m.LibraryScreen),
   search: () => import("../screens/search/searchScreen.js").then((m) => m.SearchScreen),
@@ -133,7 +138,8 @@ const NON_BACKSTACK_ROUTES = new Set([
   "authSignIn",
   "syncCode",
   "essentialAddonSetup",
-  "quickSetup"
+  "quickSetup",
+  "phoneSetup"
 ]);
 
 const NUVIO_HISTORY_STATE_KEY = "__nuvioHistory";

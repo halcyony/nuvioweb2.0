@@ -16080,6 +16080,305 @@ html[data-nav-placement="sidebar"].desktop-browser .settings-shell[data-settings
   font-weight: 700;
 }
 
+/* "Set up another phone": making a setup link, and the page that uses one.
+   A single narrow column on every screen, like Quick Setup. */
+.phone-setup-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(100%, 560px);
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: max(28px, env(safe-area-inset-top)) var(--browser-page-gutter, 20px)
+    max(32px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  color: var(--text-color, #fff);
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.desktop-browser #phoneSetupShare .phone-setup-screen {
+  padding-top: calc(
+    var(--browser-floating-nav-top) + var(--browser-floating-nav-height) + 16px
+  );
+}
+
+.phone-setup-screen h1,
+.phone-setup-screen h2,
+.phone-setup-screen p,
+.phone-setup-screen ol,
+.phone-setup-screen ul {
+  margin: 0;
+}
+
+.phone-setup-screen h1 {
+  font-size: 28px;
+  line-height: 1.2;
+}
+
+.phone-setup-screen h2 {
+  margin-top: 8px;
+  font-size: 17px;
+}
+
+.phone-setup-logo {
+  align-self: center;
+  max-width: 150px;
+  max-height: 34px;
+  margin-bottom: 10px;
+  object-fit: contain;
+}
+
+.phone-setup-card {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+
+.phone-setup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 52px;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+.phone-setup-row + .phone-setup-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.phone-setup-row-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.phone-setup-row-title {
+  font-weight: 600;
+}
+
+.phone-setup-row-note {
+  display: block;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 14px;
+}
+
+.phone-setup-row input[type="radio"] {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  accent-color: var(--secondary-color);
+}
+
+.phone-setup-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 50px;
+  height: 30px;
+  margin: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  appearance: none;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.phone-setup-switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.phone-setup-switch:checked {
+  background: #30a46c;
+}
+
+.phone-setup-switch:checked::before {
+  transform: translateX(20px);
+}
+
+.phone-setup-switch:disabled {
+  opacity: 0.45;
+}
+
+.phone-setup-list,
+.phone-setup-steps {
+  display: grid;
+  gap: 6px;
+  padding-left: 22px;
+}
+
+.phone-setup-small {
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 14px;
+}
+
+.phone-setup-warning,
+.phone-setup-note {
+  padding: 12px 14px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.phone-setup-note {
+  border-color: rgb(var(--secondary-color-rgb) / 0.3);
+  background: rgb(var(--secondary-color-rgb) / 0.1);
+}
+
+.phone-setup-problem,
+.setup-link-box-problem {
+  color: #ffaaa6;
+}
+
+.phone-setup-status {
+  min-height: 1.4em;
+  overflow-wrap: anywhere;
+}
+
+/* As large as the phone allows: every dot of the code counts when another
+   phone has to read it. */
+.phone-setup-qr {
+  align-self: center;
+  width: min(100%, 460px);
+  height: auto;
+  border-radius: 14px;
+}
+
+.phone-setup-actions {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 10px;
+}
+
+.phone-setup-button {
+  min-height: 50px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--secondary-color);
+  color: var(--on-secondary, #111);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.phone-setup-button.is-secondary {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-color, #fff);
+}
+
+.phone-setup-button.is-quiet {
+  background: none;
+  color: rgba(255, 255, 255, 0.75);
+  font-weight: 500;
+}
+
+.phone-setup-button:disabled {
+  opacity: 0.6;
+}
+
+.phone-setup-screen .focusable:focus-visible,
+.setup-link-box .focusable:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.phone-setup-progress {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.phone-setup-progress li {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.phone-setup-progress li::before {
+  content: "\25CB";
+  display: inline-block;
+  width: 28px;
+}
+
+.phone-setup-progress .is-active {
+  color: var(--text-color, #fff);
+  font-weight: 600;
+}
+
+.phone-setup-progress .is-done {
+  color: var(--text-color, #fff);
+}
+
+.phone-setup-progress .is-done::before {
+  content: "\2713";
+}
+
+.setup-link-box {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 18px;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  text-align: left;
+}
+
+.setup-link-box label {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.setup-link-box-row {
+  display: flex;
+  gap: 8px;
+}
+
+.setup-link-box input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--text-color, #fff);
+  font: inherit;
+  font-size: 16px;
+}
+
+.setup-link-box .phone-setup-button {
+  min-height: 46px;
+}
+
+.setup-link-box-problem {
+  margin: 0;
+  font-size: 14px;
+}
+
+.desktop-browser #account .desktop-auth-setup-note {
+  margin: 0 0 22px;
+  padding: 12px 14px;
+  border: 1px solid rgb(var(--secondary-color-rgb) / 0.35);
+  border-radius: 12px;
+  background: rgb(var(--secondary-color-rgb) / 0.12);
+  color: #fff;
+  font-size: 15px;
+  line-height: 1.45;
+  text-align: center;
+}
+
 /* The collection header centres on a phone and was left alone everywhere else,
    which left a tablet with a heading hugging the left edge under a centred
    navigation. The rule was gated on width, and a tablet is not narrow -- so it

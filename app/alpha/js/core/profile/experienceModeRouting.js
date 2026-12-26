@@ -2,6 +2,7 @@ import { addonRepository } from "../../data/repository/addonRepository.js";
 import { ExperienceModeStore } from "../../data/local/experienceModeStore.js";
 import { LayoutPreferences } from "../../data/local/layoutPreferences.js";
 import { ProfileSettingsSyncService } from "./profileSettingsSyncService.js";
+import { getPendingSetupStatus } from "../setup/pendingSetup.js";
 import { Platform } from "../../platform/index.js";
 
 export async function resolveExperienceRoute(profileId, { pullRemoteSettings = true } = {}) {
@@ -30,6 +31,10 @@ export async function resolveExperienceRoute(profileId, { pullRemoteSettings = t
       { syncSource: "bootstrap" }
     );
   }
+
+  // A setup link opened on this phone comes before every other question,
+  // because it answers them.
+  if (Platform.isBrowser() && getPendingSetupStatus()) return "phoneSetup";
 
   // Every path above leaves a mode behind, so there is nothing left to ask:
   // the screen that used to ask has gone with the question.
