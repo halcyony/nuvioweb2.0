@@ -18,12 +18,13 @@ test("failure overlay renders bounded reason, next action and redacted downloada
     // No message from the caller: the diagnostic explanation is the fallback.
     screen.showStartupError("", { detail: "SECRET_SENTINEL" });
   });
-  await expect(page.locator(".player-startup-error-message")).toContainText("did not expose why");
+  await expect(page.locator(".player-startup-error-message")).toContainText("did not say why");
   await expect(page.locator(".player-startup-error-details")).toContainText("Reason: unknown-at-transport/startup");
   await expect(page.locator(".player-startup-error-details")).toContainText("Confidence: unknown");
-  await expect(page.locator(".player-startup-error-next-action")).toContainText("Go Back to refresh sources");
+  await expect(page.locator(".player-startup-error-next-action")).toContainText("Go Back and choose another source");
   await expect(page.locator("body")).not.toContainText("SECRET_SENTINEL");
   await expect(page.locator('[data-player-error-action="external-player"]')).toHaveCount(0);
+  await page.getByText("Technical details").click();
   const link = page.getByRole("link", { name: "Export redacted diagnostics" });
   const report = JSON.parse(decodeURIComponent((await link.getAttribute("href")).split(",").slice(1).join(",")));
   expect(report.cause).toBe("unknown-at-transport/startup");
@@ -58,6 +59,7 @@ test("header diagnosis coexists with the real blocked-handoff dialog and export 
   await expect(overlay).toContainText("Reason: header-required");
   await expect(overlay.locator(".player-startup-error-next-action")).toContainText("own header-capable proxy");
   const external = overlay.getByRole("button", { name: "Open in another player", exact: true });
+  await overlay.getByText("Technical details").click();
   const exported = overlay.getByRole("link", { name: "Export redacted diagnostics" });
   await overlay.getByRole("button", { name: "Go Back", exact: true }).focus();
   await page.keyboard.press("Tab");
@@ -75,6 +77,7 @@ test("header diagnosis coexists with the real blocked-handoff dialog and export 
   await expect(dialog).toHaveCount(0);
   await expect(overlay).toHaveAttribute("aria-hidden", "false");
   await external.focus();
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(exported).toBeFocused();
   const download = page.waitForEvent("download");

@@ -7,6 +7,7 @@
 // app can do no more than say where it is.
 
 import { I18n } from "../../i18n/index.js";
+import { getPendingSetupStatus } from "../../core/setup/pendingSetup.js";
 import { openTouchActionSheet } from "./touchActionSheet.js";
 
 function t(key, params = {}, fallback = key) {
@@ -91,6 +92,9 @@ export function watchBrowserInstallAvailability() {
 
 export function renderInstallBanner() {
   if (!isInstallOffered()) return "";
+  // An installed copy starts empty, so a setup link still waiting here would be
+  // left behind. The setup's last page offers the Home Screen instead.
+  if (getPendingSetupStatus()) return "";
   return `
     <aside class="browser-install-banner" aria-label="${escapeAttribute(t("pwa_install_title", {}, "Install Nuvio"))}">
       <img class="browser-install-banner-icon" src="${APP_ICON}" alt="" />

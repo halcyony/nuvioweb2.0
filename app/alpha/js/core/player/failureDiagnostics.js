@@ -37,9 +37,9 @@ export function diagnosePlaybackFailure(input = {}) {
   let cause = "unknown-at-" + (observed.phase === "seek" ? "seek" : "transport/startup");
   let confidence = "unknown";
   let evidence = ["observed.readyState", "observed.networkState"];
-  let explanation = "The browser did not expose why playback failed. Access, transport or media configuration may be responsible; no provider or codec fault is proven.";
+  let explanation = "The browser did not say why. The file may be gone, or in a format it can't play.";
   let nextAction = "choose-source";
-  let actionLabel = "Go Back to refresh sources or choose another original source. Compare the same source in another engine if it still fails.";
+  let actionLabel = "Go Back and choose another source from the list. Often the next one plays.";
   const set = (reason, level, fields, message) => { cause = reason; confidence = level; evidence = fields; explanation = message; };
   const status = observed.httpStatus;
   if (observed.requiredHeaders) {

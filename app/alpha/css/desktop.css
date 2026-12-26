@@ -18538,3 +18538,15 @@ html.nuvio-tv-browser.desktop-browser .home-notice-button.focused {
   outline: 4px solid rgb(var(--secondary-color-rgb)) !important;
   outline-offset: 3px;
 }
+
+/* The technical lines of a failed film, folded away under the buttons. */
+.player-startup-error-more { margin-top: 24px; opacity: 0.75; font-size: 14px; }
+.player-startup-error-more summary { cursor: pointer; padding: 12px; }
+.player-startup-error-more .player-startup-error-export { color: inherit; display: inline-block; padding: 12px; }
+
+.player-source-file { margin-top: 4px; font-size: 12px; opacity: 0.6; overflow-wrap: anywhere; }
+
+@media (max-width: 767px) {
+  /* The floating Back button sits over the panel's top left corner. */
+  .desktop-browser #player .player-sources-header { padding-left: 48px; }
+}

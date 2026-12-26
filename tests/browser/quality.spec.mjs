@@ -102,7 +102,7 @@ for (const [scenario, width, height, file] of [
       await expect(overlay).toHaveAttribute("aria-hidden", "false");
       await expect(overlay).toBeVisible();
       await expect(overlay.locator(".player-startup-error-title")).toHaveText(
-        "Playback Error",
+        "This didn't play",
       );
       await expect(
         overlay.locator(".player-startup-error-message"),
@@ -288,7 +288,7 @@ for (const [scenario, status] of [
     await expect(overlay).toHaveAttribute("aria-hidden", "false");
     await expect(overlay).toBeVisible();
     await expect(overlay.locator(".player-startup-error-title")).toHaveText(
-      "Playback Error",
+      "This didn't play",
     );
     await expect(
       overlay.locator(".player-startup-error-message"),

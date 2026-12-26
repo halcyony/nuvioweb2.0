@@ -76,6 +76,7 @@ import {
   getBrowserExternalPlayerOptions,
   getBrowserExternalPlayerPlatform,
   getBrowserExternalPlayerPreference,
+  playsInPageFirst,
   getManualBrowserExternalPlayerOptions,
   launchBrowserExternalPlayer,
   prepareBrowserExternalPlaybackLaunch,
@@ -3041,10 +3042,7 @@ export const StreamScreen = {
 
   /** The page is the player unless someone chose a desktop player app, or turned this off. */
   playsInPageFirst() {
-    if (!Environment.isBrowser()) return false;
-    const settings = PlayerSettingsStore.get();
-    if (getBrowserExternalPlayerPlatform() === "ios") return settings.playInPageFirst !== false;
-    return getBrowserExternalPlayerPreference(settings.browserExternalPlayer) === "disabled";
+    return playsInPageFirst(PlayerSettingsStore.get());
   },
 
   /** Null when the viewer left or tapped something else meanwhile. */
@@ -3341,6 +3339,7 @@ export const StreamScreen = {
       nextEpisodeEpisode: this.params?.nextEpisodeEpisode ?? null,
       nextEpisodeTitle: this.params?.nextEpisodeTitle || "",
       nextEpisodeReleased: this.params?.nextEpisodeReleased || "",
+      consecutiveAutoPlayCount: Number(this.params?.consecutiveAutoPlayCount || 0),
       offlineObjectUrl: offlineObjectUrl || null,
       offlineDownloadId: offlineDownload?.downloadId || null
     });

@@ -1,3 +1,4 @@
+import { Environment } from "../../platform/environment.js";
 import { createExternalPlaybackCallbacks, createOutplayerReturnCallbacks } from "./browserExternalPlaybackHandoff.js";
 import { getSidecarCapabilities } from "../../core/platform/sidecarCapabilities.js";
 import { assessBrowserExternalHandoff, isTransferableExternalMediaUrl } from "../../core/player/externalHandoff.js";
@@ -495,3 +496,10 @@ export async function copyBrowserExternalStreamLink({ runtime = globalThis, ...c
 }
 
 export { EXTERNAL_PLAYER_IDS };
+
+/** Whether a film is tried in this page before any player app. */
+export function playsInPageFirst(settings = {}) {
+  if (!Environment.isBrowser()) return false;
+  if (getBrowserExternalPlayerPlatform() === "ios") return settings.playInPageFirst !== false;
+  return getBrowserExternalPlayerPreference(settings.browserExternalPlayer) === "disabled";
+}

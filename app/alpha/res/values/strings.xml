@@ -1544,8 +1544,8 @@
     <string name="season_episode_format">S%1$d E%2$d</string>
     <string name="player_subtitle_delay">Subtitles Delay</string>
     <string name="subtitle_delay_reset">Reset Delay</string>
-    <string name="player_error_title">Playback Error</string>
-    <string name="player_error_details">Playback error details</string>
+    <string name="player_error_title">This didn\'t play</string>
+    <string name="player_error_details">Technical details</string>
     <string name="player_go_back">Go Back</string>
     <string name="player_speed_title">Playback Speed</string>
     <string name="player_more_actions_title">More Actions</string>
@@ -2728,6 +2728,9 @@
     <string name="common.markWatched">Mark Watched</string>
     <string name="common.markUnwatched">Mark Unwatched</string>
     <string name="common.back">Back</string>
+    <string name="detail.playFirstEpisode">Play S1E1</string>
+    <string name="settings.playback.webStartsByItself.wins">"Start playing by itself" is on, so Play starts the best source.</string>
+    <string name="settings.playback.webStartsByItself.best">Best source</string>
     <string name="detail.nextEpisodeShort">Next S{{season}}E{{episode}}</string>
     <string name="detail.creator">Creator</string>
     <string name="detail.writer">Writer</string>
@@ -3093,7 +3096,7 @@
     <string name="home_offline_reconnect">Reconnect to the internet and pull down to refresh to restore online content.</string>
     <string name="home_offline_subtitle">Downloaded movies and episodes are still available.</string>
     <string name="player_diagnostic_action_activation">Go Back and select the source with a click or tap. Check this site’s playback permission if it is rejected again.</string>
-    <string name="player_diagnostic_action_choose_source">Go Back to refresh sources or choose another original source. Compare the same source in another engine if it still fails.</string>
+    <string name="player_diagnostic_action_choose_source">Go Back and choose another source from the list. Often the next one plays.</string>
     <string name="player_diagnostic_action_external_player_or_source">Try another browser-compatible original source first. If available, use Open in another player; otherwise use your own repack or transcode route after verifying the format. These repairs are not run here.</string>
     <string name="player_diagnostic_action_own_proxy_or_source">Go Back and choose a source without required headers, or configure your own header-capable proxy. No proxy is started here.</string>
     <string name="player_diagnostic_cause_aborted">The media operation was aborted. This does not establish a provider or codec fault.</string>
@@ -3105,7 +3108,7 @@
     <string name="player_diagnostic_cause_range_rejected">The server rejected a byte-range request. Seeking or resuming may be unavailable for this source; no codec failure is established.</string>
     <string name="player_diagnostic_cause_source_access">The media request returned HTTP %1$s: access was refused. Expiry or authorization may be responsible; the exact cause is not exposed.</string>
     <string name="player_diagnostic_cause_source_expired_or_gone">The media request returned HTTP 410 (gone). Refresh sources; this does not prove a codec fault or why the link was removed.</string>
-    <string name="player_diagnostic_cause_unknown">The browser did not expose why playback failed. Access, transport or media configuration may be responsible; no provider or codec fault is proven.</string>
+    <string name="player_diagnostic_cause_unknown">The browser did not say why. The file may be gone, or in a format it can\'t play.</string>
     <string name="player_diagnostic_cause_unsupported_audio">The source declares TrueHD audio, and native support is not reported. Undecodable audio is a candidate; this signal alone cannot isolate audio from video or container.</string>
     <string name="player_diagnostic_cause_unsupported_codec_config">This engine reports no native support for the declared codec/configuration. That is a browser prediction, not proof of the source bytes or a universal codec limit.</string>
     <string name="player_diagnostic_cause_unsupported_container">The source declares MKV (Matroska), and this engine reports no native support for its declared type. Container incompatibility is a candidate, not a verified inspection of the media bytes.</string>
@@ -3125,7 +3128,7 @@
     <string name="settings.playback.playInPageFirst.title">Play here when possible</string>
     <string name="settings.playback.playInPageFirst.subtitle">Films play in this page. The player app below opens only for files that can’t.</string>
     <string name="settings.playback.webStartsByItself.title">Start playing by itself</string>
-    <string name="settings.playback.webStartsByItself.subtitle">Play starts the best source. Turn off to choose from the list every time.</string>
+    <string name="settings.playback.webStartsByItself.subtitle">Play starts the best source, and the next episode follows. Turn off to choose from the list every time.</string>
     <string name="player_tap_to_play">Tap to play</string>
     <string name="stream_none_plays_here">None of these can play in the page, so your player app opens instead.</string>
     <string name="settings.playback.webFullSubtitles.title">Always show full subtitles</string>

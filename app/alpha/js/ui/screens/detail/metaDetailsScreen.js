@@ -4159,6 +4159,9 @@ export const MetaDetailsScreen = {
         ? t("detail.resumeEpisodeShort", { season, episode }, "Resume S{{season}}E{{episode}}")
         : t("detail.resume", {}, "Resume");
     }
+    if (Number(this.nextEpisodeToWatch?.season) === 1 && Number(this.nextEpisodeToWatch?.episode) === 1) {
+      return t("detail.playFirstEpisode", {}, "Play S1E1");
+    }
     return this.nextEpisodeToWatch
       ? t(
           "detail.nextEpisodeShort",

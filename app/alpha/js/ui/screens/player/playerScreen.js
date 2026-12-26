@@ -63,6 +63,7 @@ import {
 } from "../../components/browserPictureInPicture.js";
 import {
   getBrowserExternalPlayerPlatform,
+  playsInPageFirst,
   isTransferableExternalMediaUrl,
   launchBrowserExternalPlayer,
   prepareBrowserExternalPlaybackLaunch,
@@ -2039,6 +2040,22 @@ function uniqueNonEmptyValues(values = []) {
     unique.push(normalized);
   });
   return unique;
+}
+
+// Two sources of the same quality often share every word but the file name.
+function sourceFileLine(stream = {}) {
+  const hints = { ...(stream.raw?.behaviorHints || {}), ...(stream.behaviorHints || {}) };
+  const filename = String(hints.filename || "").trim();
+  const size = Number(hints.videoSize || 0);
+  const shown = `${stream.label || ""} ${stream.description || ""}`;
+  const parts = [];
+  if (size > 0 && !/\d\s*[GM]i?B\b/i.test(shown)) {
+    parts.push(`${(size / 1e9).toFixed(size < 1e10 ? 1 : 0)} GB`);
+  }
+  if (filename && !shown.includes(filename)) parts.push(filename);
+  return parts.length
+    ? `<div class="player-source-file">${escapeHtml(parts.join(" · "))}</div>`
+    : "";
 }
 
 export const PlayerScreen = {
@@ -6187,20 +6204,16 @@ export const PlayerScreen = {
     const detailLines = Array.isArray(this.startupErrorDetails)
       ? this.startupErrorDetails.filter(Boolean)
       : [];
+    // The cause and the way out come first. The technical lines stay one tap
+    // away, for a bug report.
+    const nextAction = this.startupFailureDiagnostic
+      ? String(diagnosticNextAction(this.startupFailureDiagnostic, t) || "").trim()
+      : "";
     overlay.innerHTML = `
       <div class="player-startup-error-shell">
-        <div class="player-startup-error-title">${escapeHtml(t("player_error_title", {}, "Playback Error"))}</div>
+        <div class="player-startup-error-title">${escapeHtml(t("player_error_title", {}, "This didn't play"))}</div>
         <div class="player-startup-error-message">${escapeHtml(message)}</div>
-        ${
-          detailLines.length
-            ? `
-          <div class="player-startup-error-details" aria-label="${escapeHtml(t("player_error_details", {}, "Playback error details"))}">
-            ${detailLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
-          </div>
-        `
-            : ""
-        }
-        ${this.startupFailureDiagnostic ? `<p class="player-startup-error-next-action">${escapeHtml(diagnosticNextAction(this.startupFailureDiagnostic, t))}</p>` : ""}
+        ${nextAction && nextAction !== message ? `<p class="player-startup-error-next-action">${escapeHtml(nextAction)}</p>` : ""}
         <div class="player-startup-error-actions">
           <button class="player-startup-error-button focusable focused" type="button" tabindex="0" data-player-error-action="back">
             ${escapeHtml(t("player_go_back", {}, "Go Back"))}
@@ -6210,10 +6223,19 @@ export const PlayerScreen = {
               ${escapeHtml(t("external_player_title", {}, "Open in another player"))}
             </button>
           ` : ""}
-          ${this.startupFailureExport ? `<a class="player-startup-error-button focusable" download="nuvio-playback-diagnostic.json" href="data:application/json;charset=utf-8,${encodeURIComponent(this.startupFailureExport)}" data-diagnostic-export>${escapeHtml(t("player_export_diagnostics", {}, "Export redacted diagnostics"))}</a>` : ""}
         </div>
+        ${detailLines.length || this.startupFailureExport ? `
+          <details class="player-startup-error-more" data-player-error-details>
+            <summary>${escapeHtml(t("player_error_details", {}, "Technical details"))}</summary>
+            <div class="player-startup-error-details">
+              ${detailLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
+            </div>
+            ${this.startupFailureExport ? `<a class="player-startup-error-export" download="nuvio-playback-diagnostic.json" href="data:application/json;charset=utf-8,${encodeURIComponent(this.startupFailureExport)}" data-diagnostic-export>${escapeHtml(t("player_export_diagnostics", {}, "Export redacted diagnostics"))}</a>` : ""}
+          </details>
+        ` : ""}
       </div>
     `;
+    overlay.querySelector("[data-player-error-details]")?.addEventListener("click", event => event.stopPropagation());
     const exportLink = overlay.querySelector("[data-diagnostic-export]");
     exportLink?.addEventListener("click", event => event.stopPropagation());
     exportLink?.addEventListener("keydown", event => {
@@ -7796,6 +7818,67 @@ export const PlayerScreen = {
     return true;
   },
 
+  /** The web's own habit of starting films also carries on to the next episode. */
+  startsNextEpisodeByItself(settings = PlayerSettingsStore.get()) {
+    return (
+      playsInPageFirst(settings) &&
+      settings.webStartsByItself !== false &&
+      String(settings.streamAutoPlayMode || "MANUAL").toUpperCase() === "MANUAL" &&
+      !PlayerController.shouldSuppressOfflineProgress?.()
+    );
+  },
+
+  /**
+   * Hands the next episode to the same screen that started this one, so its
+   * source is chosen and tried in the same way.
+   */
+  async startNextEpisodeFromSources(nextEpisode, itemType, { userInitiated = false } = {}) {
+    this.nextEpisodeLaunching = true;
+    const index = this.episodes.findIndex(
+      (episode) => String(episode?.id || "") === String(nextEpisode.videoId || "")
+    );
+    const following = index >= 0 ? this.episodes[index + 1] || null : null;
+    await PlayerController.flushCurrentProgress({ allowCloudSync: false });
+    void PlayerController.pushProgressIfDue?.(true);
+    const from = this.params?.streamRouteParams || {};
+    await Router.navigate(
+      "stream",
+      {
+        itemId: this.params?.itemId,
+        itemType,
+        imdbId: this.params?.imdbId || null,
+        tmdbId: this.params?.tmdbId || this.params?.tmdb_id || null,
+        traktId: this.params?.traktId || this.params?.trakt_id || null,
+        contentLanguage: this.contentLanguage || null,
+        itemTitle: this.params?.playerTitle || from.itemTitle || "",
+        year: from.year || "",
+        backdrop: this.params?.playerBackdropUrl || from.backdrop || null,
+        poster: from.poster || null,
+        logo: this.params?.playerLogoUrl || from.logo || null,
+        parentalWarnings: this.params?.parentalWarnings || null,
+        parentalGuide: this.params?.parentalGuide || null,
+        videoId: nextEpisode.videoId,
+        season: nextEpisode.season,
+        episode: nextEpisode.episode,
+        episodeTitle: nextEpisode.episodeTitle || "",
+        episodes: this.episodes || [],
+        nextEpisodeVideoId: following?.id || null,
+        nextEpisodeLabel: following ? `S${following.season}E${following.episode}` : null,
+        nextEpisodeSeason: following?.season ?? null,
+        nextEpisodeEpisode: following?.episode ?? null,
+        nextEpisodeTitle: following?.title || "",
+        nextEpisodeReleased: following?.released || "",
+        startFromBeginning: true,
+        fromDetailRoute: true,
+        consecutiveAutoPlayCount: userInitiated
+          ? 0
+          : Number(this.consecutiveAutoPlayCount || 0) + 1
+      },
+      { skipStackPush: true, replaceHistory: true }
+    );
+    return true;
+  },
+
   async playNextEpisode({ userInitiated = false } = {}) {
     const nextEpisode = this.resolveNextEpisodeInfo();
     const itemType = normalizeItemType(this.params?.itemType || "movie");
@@ -7809,6 +7892,9 @@ export const PlayerScreen = {
     }
 
     const settings = PlayerSettingsStore.get();
+    if (this.startsNextEpisodeByItself(settings)) {
+      return this.startNextEpisodeFromSources(nextEpisode, itemType, { userInitiated });
+    }
     const mode = String(settings.streamAutoPlayMode || "MANUAL").toUpperCase();
     const shouldAutoSelectInManualMode =
       mode === "MANUAL" &&
@@ -14802,6 +14888,7 @@ export const PlayerScreen = {
                   ${topBadges}
                   ${mainTitle}
                   <div class="player-source-desc">${escapeHtml(stream.description || stream.addonName || "")}</div>
+                  ${sourceFileLine(stream)}
                   ${bottomBadges}
                 </div>
                 ${sourceSide}
@@ -15855,6 +15942,7 @@ export const PlayerScreen = {
                         ${topBadges}
                         <div class="player-source-title">${escapeHtml(stream.label || "Stream")}</div>
                         <div class="player-source-desc">${escapeHtml(stream.description || stream.addonName || "")}</div>
+                        ${sourceFileLine(stream)}
                         ${bottomBadges}
                       </div>
                       ${sourceSide}
@@ -17659,14 +17747,16 @@ export const PlayerScreen = {
     this.clearPlaybackStallGuard();
     this.releaseStartupAudioGate({ resume: false });
     const settings = PlayerSettingsStore.get();
-    const autoplayEnabled = Boolean(settings.autoplayNextEpisode);
+    const startsByItself = this.startsNextEpisodeByItself(settings);
+    const autoplayEnabled = Boolean(settings.autoplayNextEpisode) || startsByItself;
     const canAutoplayNext = autoplayEnabled && this.hasPlaybackReachedNaturalEnd();
     if (canAutoplayNext) {
       const nextEpisode = this.resolveNextEpisodeInfo();
       if (
         shouldEnterStillWatchingPrompt({
-          stillWatchingEnabled: settings.stillWatchingEnabled,
-          autoPlayNextEpisodeEnabled: settings.autoplayNextEpisode,
+          // Without this, a phone left playing overnight would run a whole season.
+          stillWatchingEnabled: settings.stillWatchingEnabled || startsByItself,
+          autoPlayNextEpisodeEnabled: autoplayEnabled,
           nextEpisodeHasAired: nextEpisode?.hasAired,
           consecutiveAutoPlayCount: this.consecutiveAutoPlayCount,
           threshold: settings.stillWatchingEpisodeThreshold

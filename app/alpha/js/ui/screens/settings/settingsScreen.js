@@ -73,6 +73,7 @@ import {
   getBrowserExternalPlayerName,
   getBrowserExternalPlayerOptions,
   getBrowserExternalPlayerPreference,
+  playsInPageFirst,
   getBrowserExternalPlayerStoreUrl
 } from "../../components/browserExternalPlayer.js";
 
@@ -7607,6 +7608,10 @@ export const SettingsScreen = {
         </div></div>`;
     }
 
+    const startsByItself =
+      playsInPageFirst(model.player) &&
+      model.player.webStartsByItself !== false &&
+      String(model.player.streamAutoPlayMode || "MANUAL").toUpperCase() === "MANUAL";
     const generalBody = `
       <div class="settings-stack">
         ${
@@ -7631,7 +7636,7 @@ export const SettingsScreen = {
                 subtitle: t(
                   "settings.playback.webStartsByItself.subtitle",
                   {},
-                  "Play starts the best source. Turn off to choose from the list every time."
+                  "Play starts the best source, and the next episode follows. Turn off to choose from the list every time."
                 ),
                 checked: model.player.webStartsByItself !== false
               })
@@ -7896,13 +7901,17 @@ export const SettingsScreen = {
         ${this.renderActionRow({
           focusKey: "playback:autoStreamMode",
           title: t("autoplay_stream_selection", {}, "Auto Stream Selection"),
-          subtitle: translateOptionCaption(
+          subtitle: startsByItself ? t(
+            "settings.playback.webStartsByItself.wins",
+            {},
+            "\"Start playing by itself\" is on, so Play starts the best source."
+          ) : translateOptionCaption(
             STREAM_AUTOPLAY_MODE_OPTIONS.find(
               (option) => String(option.id) === String(model.player.streamAutoPlayMode)
             ),
             t("autoplay_mode_manual_desc", {}, "Always show the source list and let me choose.")
           ),
-          value: labelForOptionId(
+          value: startsByItself ? t("settings.playback.webStartsByItself.best", {}, "Best source") : labelForOptionId(
             STREAM_AUTOPLAY_MODE_OPTIONS,
             model.player.streamAutoPlayMode,
             "Manual (choose stream)"
