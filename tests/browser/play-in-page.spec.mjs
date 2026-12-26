@@ -1,0 +1,97 @@
+import { test, expect } from "@playwright/test";
+import { installFakeAccount, openSignedInHome } from "./fakeAccount.mjs";
+
+// An MKV that this browser can't open by itself plays inside the page, started
+// by one press of Play, on a source the page is allowed to read. Chromium
+// stands in for Safari: the same Media Source path, forced on.
+const MEDIA = "http://127.0.0.1:4373/media/multi-audio";
+const REFUSED = "http://127.0.0.1:4373/cors-denied/media/multi-audio";
+const ADDON = "https://sources.example";
+const IPHONE =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
+const cors = { "access-control-allow-origin": "*" };
+
+test.use({ userAgent: IPHONE, viewport: { width: 393, height: 852 }, hasTouch: true });
+
+async function start(page, context, streams) {
+  await installFakeAccount(context, { addons: [ADDON], startsByItself: true });
+  await context.addInitScript(() => {
+    window.ManagedMediaSource = window.MediaSource;
+  });
+  const film = { id: "tt9000001", type: "movie", name: "Original Film", description: "A film." };
+  await context.route(`${ADDON}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body) => route.fulfill({ json: body, headers: cors });
+    if (pathname === "/manifest.json")
+      return json({
+        id: "example.sources",
+        version: "1.0.0",
+        name: "Sources",
+        types: ["movie"],
+        idPrefixes: ["tt"],
+        resources: ["catalog", "meta", "stream"],
+        catalogs: [{ type: "movie", id: "films", name: "Films" }]
+      });
+    if (pathname.startsWith("/catalog/")) return json({ metas: [film] });
+    if (pathname.startsWith("/meta/")) return json({ meta: film });
+    return json({ streams });
+  });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Page.enable");
+  const opened = [];
+  cdp.on("Page.frameRequestedNavigation", (event) => opened.push(event.url));
+  await openSignedInHome(page, { expect });
+  await page.locator('#home .home-poster-card[data-item-id="tt9000001"]').first().click();
+  await page.locator('button[data-action="playDefault"]').click();
+  return opened;
+}
+
+const player = (page) =>
+  page.locator("#videoPlayer").evaluate((video) => ({
+    time: video.currentTime,
+    width: video.videoWidth,
+    blob: video.currentSrc.startsWith("blob:")
+  }));
+
+test("Play starts a usenet MKV inside the page and passes over links it may not read", async ({ page, context }) => {
+  const opened = await start(page, context, [
+    { name: "1080p [RD]", title: "Film 1080p WEB-DL DD+", url: `${REFUSED}/multi-audio.mkv` },
+    { name: "4K (nzb)", title: "Film 2160p DTS-HD MA", url: `${MEDIA}/ac3-only.mkv` },
+    { name: "1080p ⁽ⁿᶻᵇ⁾", title: "Film 1080p WEB-DL AAC", url: `${MEDIA}/multi-audio.mkv` }
+  ]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(0.3);
+  expect(await player(page)).toMatchObject({ blob: true });
+  expect(opened.filter((url) => url.startsWith("outplayer:"))).toEqual([]);
+});
+
+test("an account without subtitles still gets the full English ones from the file", async ({ page, context }) => {
+  await context.addInitScript(() => {
+    if (localStorage.getItem("playerSettings")) return;
+    localStorage.setItem(
+      "playerSettings",
+      JSON.stringify({
+        __profileScoped: true,
+        version: 1,
+        profiles: { 1: { subtitleStyle: { preferredLanguage: "off", useForcedSubtitles: false } } }
+      })
+    );
+  });
+  // The film is six seconds long: slow it down so its lines can be read.
+  await context.addInitScript(() => {
+    document.addEventListener("playing", (event) => (event.target.playbackRate = 0.1), true);
+  });
+  await start(page, context, [{ name: "1080p (nzb)", title: "Film 1080p WEB-DL", url: `${MEDIA}/subtitles.mkv` }]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(0.2);
+  const showing = () =>
+    page.locator("#videoPlayer").evaluate((video) =>
+      [...video.textTracks].filter((track) => track.mode === "showing").map((track) => [track.language, track.cues?.[0]?.text])
+    );
+  await expect.poll(showing, { timeout: 15000 }).toEqual([["en", expect.stringContaining("English line")]]);
+});
+
+test("when no source can play in the page, the player app opens", async ({ page, context }) => {
+  const opened = await start(page, context, [
+    { name: "1080p [RD]", title: "Film 1080p", url: `${REFUSED}/multi-audio.mkv` }
+  ]);
+  await expect.poll(() => opened.some((url) => url.startsWith("outplayer:")), { timeout: 20000 }).toBe(true);
+});

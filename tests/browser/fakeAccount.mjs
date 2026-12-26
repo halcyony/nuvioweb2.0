@@ -60,7 +60,7 @@ function upsertRows(current, incoming) {
  */
 export async function installFakeAccount(
   context,
-  { addons = [], signedIn = true, identityOrigin = FAKE_IDENTITY_ORIGIN } = {}
+  { addons = [], signedIn = true, identityOrigin = FAKE_IDENTITY_ORIGIN, startsByItself = false } = {}
 ) {
   const store = new Map();
   const unexpected = [];
@@ -197,6 +197,21 @@ export async function installFakeAccount(
         return json(null);
     }
   });
+
+  if (!startsByItself) {
+    // Most specs pick a source from the list; in the app Play starts one by itself.
+    await context.addInitScript(() => {
+      try {
+        if (localStorage.getItem("playerSettings")) return;
+        localStorage.setItem(
+          "playerSettings",
+          JSON.stringify({ __profileScoped: true, version: 1, profiles: { 1: { webStartsByItself: false } } })
+        );
+      } catch {
+        // Pages without storage.
+      }
+    });
+  }
 
   if (signedIn) {
     // Once per tab: a reload keeps whatever the spec did to the session since
