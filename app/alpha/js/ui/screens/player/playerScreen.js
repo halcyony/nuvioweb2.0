@@ -17747,7 +17747,9 @@ export const PlayerScreen = {
     this.clearPlaybackStallGuard();
     this.releaseStartupAudioGate({ resume: false });
     const settings = PlayerSettingsStore.get();
-    const startsByItself = this.startsNextEpisodeByItself(settings);
+    // Closing the "Up next" card is a no.
+    const startsByItself =
+      !this.nextEpisodeCardDismissed && this.startsNextEpisodeByItself(settings);
     const autoplayEnabled = Boolean(settings.autoplayNextEpisode) || startsByItself;
     const canAutoplayNext = autoplayEnabled && this.hasPlaybackReachedNaturalEnd();
     if (canAutoplayNext) {
