@@ -42,8 +42,10 @@ function backdropStyle(backdrop) {
  *   screen the viewer came from appears to stay put
  * @param {string} options.label already translated, since this module has no
  *   business deciding what the wait is called
+ * @param {{action: string, label: string}|null} options.choice a way out of the
+ *   wait, for a route that can offer one
  */
-export function renderRouteHandoffShell({ backdrop = "", label = "" } = {}) {
+export function renderRouteHandoffShell({ backdrop = "", label = "", choice = null } = {}) {
   return `
       <div class="route-handoff">
         <div class="route-handoff-backdrop"${backdropStyle(backdrop)}></div>
@@ -51,7 +53,12 @@ export function renderRouteHandoffShell({ backdrop = "", label = "" } = {}) {
         <div class="route-handoff-status" role="status" aria-live="polite">
           <span class="route-handoff-spinner" aria-hidden="true"></span>
           <span>${escapeText(label)}</span>
-        </div>
+        </div>${
+          choice
+            ? `
+        <button type="button" class="route-handoff-choice focusable" data-action="${escapeText(choice.action)}">${escapeText(choice.label)}</button>`
+            : ""
+        }
       </div>
     `;
 }

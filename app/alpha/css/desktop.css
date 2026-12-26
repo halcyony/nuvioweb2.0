@@ -18490,3 +18490,28 @@ html.nuvio-tv-browser .desktop-navigation-item:focus {
   outline: 3px solid #fff;
   outline-offset: 2px;
 }
+
+/* Own addition: the way to the list while a source is being found. */
+.desktop-browser .route-handoff-choice {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 110px);
+  min-height: 44px;
+  padding: 0 22px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 22px;
+  background: rgba(20, 20, 22, 0.72);
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.desktop-browser .route-handoff-choice:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}

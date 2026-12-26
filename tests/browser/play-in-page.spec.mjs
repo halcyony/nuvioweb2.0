@@ -13,13 +13,13 @@ const cors = { "access-control-allow-origin": "*" };
 
 test.use({ userAgent: IPHONE, viewport: { width: 393, height: 852 }, hasTouch: true });
 
-async function start(page, context, streams) {
+async function start(page, context, streams, { answerAfterMs = 0 } = {}) {
   await installFakeAccount(context, { addons: [ADDON], startsByItself: true });
   await context.addInitScript(() => {
     window.ManagedMediaSource = window.MediaSource;
   });
   const film = { id: "tt9000001", type: "movie", name: "Original Film", description: "A film." };
-  await context.route(`${ADDON}/**`, (route) => {
+  await context.route(`${ADDON}/**`, async (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body) => route.fulfill({ json: body, headers: cors });
     if (pathname === "/manifest.json")
@@ -34,6 +34,7 @@ async function start(page, context, streams) {
       });
     if (pathname.startsWith("/catalog/")) return json({ metas: [film] });
     if (pathname.startsWith("/meta/")) return json({ meta: film });
+    await new Promise((resolve) => setTimeout(resolve, answerAfterMs));
     return json({ streams });
   });
   const cdp = await context.newCDPSession(page);
@@ -94,4 +95,31 @@ test("when no source can play in the page, the player app opens", async ({ page,
     { name: "1080p [RD]", title: "Film 1080p", url: `${REFUSED}/multi-audio.mkv` }
   ]);
   await expect.poll(() => opened.some((url) => url.startsWith("outplayer:")), { timeout: 20000 }).toBe(true);
+});
+
+test("the wait offers the list, and Back from the film goes to its page", async ({ page, context }) => {
+  const sources = [
+    { name: "1080p (nzb)", title: "Film 1080p WEB-DL AAC", url: `${MEDIA}/multi-audio.mkv` },
+    { name: "720p (nzb)", title: "Film 720p WEB-DL AAC", url: `${MEDIA}/eac3-surround.mkv` }
+  ];
+  await start(page, context, sources, { answerAfterMs: 2500 });
+  const choose = page.getByRole("button", { name: "Choose a source myself" });
+  await expect(choose).toBeVisible();
+  await choose.click();
+  await expect(page.locator('#stream [data-action="playStream"]')).toHaveCount(2);
+  await page.waitForTimeout(4000);
+  expect((await player(page)).width).toBe(0);
+
+  await page.goBack();
+  await page.locator('button[data-action="playDefault"]').click();
+  await expect.poll(async () => (await player(page)).width, { timeout: 20000 }).toBeGreaterThan(0);
+  await page.goBack();
+  await expect(page.locator('button[data-action="playDefault"]')).toBeVisible();
+  await expect(page.locator('#stream [data-action="playStream"]').first()).toBeHidden();
+});
+
+test("no sources at all: the list says so instead of waiting for ever", async ({ page, context }) => {
+  await start(page, context, []);
+  await expect(page.getByRole("button", { name: "Choose a source myself" })).toHaveCount(0, { timeout: 15000 });
+  await expect(page.locator("#stream")).toContainText(/source|stream/i);
 });

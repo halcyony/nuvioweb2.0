@@ -85,6 +85,7 @@ import { resolveExternalHandoffMediaUrl } from "../../components/externalHandoff
 import { resolveExternalResumeSeconds } from "../../components/externalPlayerResume.js";
 import { showBrowserExternalPlayerDialog } from "../../components/browserExternalPlayerDialog.js";
 import { bestStartingSource, chooseSourceToPlayHere } from "../../../core/streams/playHere.js";
+import { isTvBrowser } from "../../../platform/tvBrowser.js";
 import { showDialogUnlessPageLeft } from "../../components/directPlayerLaunch.js";
 import { clearExternalPlaybackHandoff } from "../../components/browserExternalPlaybackHandoff.js";
 import { normalizeSubtitleForDisplay } from "../../components/browserSubtitleDisplay.js";
@@ -737,6 +738,20 @@ export const StreamScreen = {
         String(this.params?.preferredStreamId || "").trim())
     );
     this.autoPlayAttempted = returningFromPlayer;
+    this.startingByItself =
+      !returningFromPlayer &&
+      !this.hasAutoResolvedChoice(params) &&
+      !this.autoResumeUiActive &&
+      !this.params?.manualSelection &&
+      String(playerSettings.streamAutoPlayMode || "MANUAL").toUpperCase() === "MANUAL" &&
+      playerSettings.webStartsByItself !== false &&
+      this.playsInPageFirst();
+    this.startingLabel = "";
+    if (this.startingByItself) {
+      // The list is a doorway here: never shown, and Back doesn't return to it.
+      this.autoResolvedPlaybackPending = true;
+      this.renderAutoResolvedHandoff(this.params?.backdrop || "");
+    }
     this.cancelAutoPlayCountdown();
     this.cancelAutoPlaySelectionWait();
     const autoPlayWaitSeconds = Math.max(
@@ -823,7 +838,9 @@ export const StreamScreen = {
       this.loading = false;
     }
 
-    this.autoResolvedPlaybackPending = !restoringFromBack && this.hasAutoResolvedChoice();
+    if (restoringFromBack) this.startingByItself = false;
+    this.autoResolvedPlaybackPending =
+      !restoringFromBack && (this.startingByItself || this.hasAutoResolvedChoice());
     if (!this.autoResolvedPlaybackPending) {
       // Not handing off after all: drop any handoff markup painted above so the
       // ordinary render is not mistaken for an unchanged one.
@@ -1346,6 +1363,7 @@ export const StreamScreen = {
     }
     // Resume already navigated away, or there is nothing to play.
     if (Router.getCurrent() !== "stream" || !this.streams.length) {
+      if (allLoaded && Router.getCurrent() === "stream") this.showListInstead();
       return;
     }
     const settings = PlayerSettingsStore.get();
@@ -1366,12 +1384,10 @@ export const StreamScreen = {
       if (best) {
         this.autoPlayAttempted = true;
         this.cancelAutoPlaySelectionWait();
-        this.showStreamToast(
-          t("stream_starting_best_source", {}, "Starting the best source. Tap another one to choose yourself.")
-        );
         void this.playStream(best.id);
       } else if (allLoaded) {
         this.autoPlayAttempted = true;
+        this.showListInstead();
       }
       return;
     }
@@ -2343,14 +2359,49 @@ export const StreamScreen = {
     const backdrop = backdropUrl === null ? this.getBackdropUrl() : backdropUrl;
     const nextMarkup = renderRouteHandoffShell({
       backdrop,
-      label: t("stream_opening_player", {}, "Opening player…")
+      label: this.startingByItself
+        ? this.startingLabel || t("stream_finding_best_source", {}, "Finding the best source…")
+        : t("stream_opening_player", {}, "Opening player…"),
+      choice: this.startingByItself
+        ? { action: "chooseSourceMyself", label: t("stream_choose_myself", {}, "Choose a source myself") }
+        : null
     });
     if (this.renderedMarkup !== nextMarkup) {
       this.container.innerHTML = nextMarkup;
       this.renderedMarkup = nextMarkup;
       this.streamFocusDomCache = null;
       this.focusedElement = null;
+      const choose = this.container.querySelector('[data-action="chooseSourceMyself"]');
+      if (choose) {
+        choose.onclick = (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.showListInstead();
+        };
+        // A TV remote needs somewhere to stand.
+        if (isTvBrowser()) choose.focus();
+      }
     }
+  },
+
+  setStartingLabel(label) {
+    if (!this.startingByItself) return false;
+    this.startingLabel = label;
+    this.renderAutoResolvedHandoff();
+    return true;
+  },
+
+  /** Stops starting by itself and shows the sources. */
+  showListInstead() {
+    if (!this.startingByItself) return;
+    this.startingByItself = false;
+    this.autoResolvedPlaybackPending = false;
+    this.autoPlayAttempted = true;
+    // Anything still being looked at no longer counts.
+    this.sourceChoiceToken = (this.sourceChoiceToken || 0) + 1;
+    this.cancelAutoPlaySelectionWait();
+    this.renderedMarkup = null;
+    this.requestRender({ delayMs: 0 });
   },
 
   render() {
@@ -3003,7 +3054,8 @@ export const StreamScreen = {
     this.sourceChoiceToken = token;
     const isCurrent = () => this.loadToken === loadToken && this.sourceChoiceToken === token;
     const slow = setTimeout(() => {
-      if (isCurrent()) this.showStreamToast(t("stream_checking_source", {}, "Checking this source…"));
+      const label = t("stream_checking_source", {}, "Checking this source…");
+      if (isCurrent() && !this.setStartingLabel(label)) this.showStreamToast(label);
     }, 700);
     try {
       const choice = await chooseSourceToPlayHere({
@@ -3013,10 +3065,10 @@ export const StreamScreen = {
         mustRead: Boolean(globalThis.ManagedMediaSource) || getBrowserExternalPlayerPlatform() === "ios",
         probe: async (url, options) =>
           (await import("../../../core/player/remux/remuxAudio.js")).probeStreamPlayability(url, options),
-        onTryOther: () =>
-          this.showStreamToast(
-            t("stream_trying_other_source", {}, "That one can't play here. Trying another source…")
-          )
+        onTryOther: () => {
+          const label = t("stream_trying_other_source", {}, "That one can't play here. Trying another source…");
+          if (!this.setStartingLabel(label)) this.showStreamToast(label);
+        }
       });
       return isCurrent() ? choice : null;
     } finally {
@@ -3143,6 +3195,7 @@ export const StreamScreen = {
       // player app to go to; elsewhere the page is the only player.
       if (choice.verdict === "yes") skipExternalRoute = true;
       else if (getBrowserExternalPlayerPlatform() === "ios") {
+        this.showListInstead();
         this.showStreamToast(
           t("stream_none_plays_here", {}, "None of these can play in the page, so your player app opens instead.")
         );

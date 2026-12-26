@@ -3117,7 +3117,6 @@
     <string name="stream_source_hint_expired">Link expired</string>
     <string name="stream_checking_source">Checking this source…</string>
     <string name="stream_trying_other_source">That one can’t play here. Trying another source…</string>
-    <string name="stream_starting_best_source">Starting the best source. Tap another one to choose yourself.</string>
     <string name="settings.playback.playInPageFirst.title">Play here when possible</string>
     <string name="settings.playback.playInPageFirst.subtitle">Films play in this page. The player app below opens only for files that can’t.</string>
     <string name="settings.playback.webStartsByItself.title">Start playing by itself</string>
@@ -3126,6 +3125,8 @@
     <string name="stream_none_plays_here">None of these can play in the page, so your player app opens instead.</string>
     <string name="settings.playback.webFullSubtitles.title">Always show full subtitles</string>
     <string name="settings.playback.webFullSubtitles.subtitle">Every word, plus signs and songs when available. English unless you chose another language.</string>
+    <string name="stream_finding_best_source">Finding the best source…</string>
+    <string name="stream_choose_myself">Choose a source myself</string>
     <string name="stream_playability_plays_here">Plays here</string>
     <string name="stream_playability_audio_converted">Audio converted</string>
     <string name="stream_playability_change_audio">Change audio track</string>
