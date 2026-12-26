@@ -22,6 +22,14 @@ test.beforeEach(async ({ context, request }) => {
       JSON.stringify({ __profileScoped: true, version: 1, profiles: { 1: [`${provider}/playability`] } })
     );
   }, provider);
+  // The labels are off by default: each look can cost a download at an indexer.
+  await context.addInitScript(() => {
+    if (localStorage.getItem("streamBadgeSettings")) return;
+    localStorage.setItem(
+      "streamBadgeSettings",
+      JSON.stringify({ __profileScoped: true, version: 1, profiles: { 1: { checkPlayability: true } } })
+    );
+  });
   await installFakeAccount(context, { addons: [`${provider}/playability`] });
 });
 

@@ -1,5 +1,6 @@
 import { Router } from "./router.js";
 import { Platform } from "../../platform/index.js";
+import { handleNavigationBarKey } from "./remoteNavigationBar.js";
 
 function buildNormalizedEvent(event) {
   const normalizedKey = Platform.normalizeKey(event);
@@ -98,16 +99,25 @@ export const FocusEngine = {
       this.activeKeyDownStartedAt.set(keyIdentity, Date.now());
     }
 
+    const isBack = Platform.isBackEvent({
+      target: normalizedEvent.target,
+      key: normalizedEvent.key,
+      code: normalizedEvent.code,
+      keyName: normalizedEvent.keyName,
+      keyCode: normalizedEvent.keyCode,
+      originalKeyCode: normalizedEvent.originalKeyCode
+    });
     if (
-      Platform.isBackEvent({
-        target: normalizedEvent.target,
-        key: normalizedEvent.key,
-        code: normalizedEvent.code,
-        keyName: normalizedEvent.keyName,
-        keyCode: normalizedEvent.keyCode,
-        originalKeyCode: normalizedEvent.originalKeyCode
-      })
+      handleNavigationBarKey(
+        { keyCode: normalizedEvent.keyCode, isBack, preventDefault: normalizedEvent.preventDefault },
+        Router.getCurrentScreen(),
+        Router.current
+      )
     ) {
+      return;
+    }
+
+    if (isBack) {
       this.handleBack(event, normalizedEvent);
       return;
     }

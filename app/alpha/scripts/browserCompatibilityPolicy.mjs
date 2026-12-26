@@ -1,8 +1,9 @@
-// The oldest browsers the web build is compiled for. Both support ES modules,
-// dynamic import, top-level await, flex gap and CSS clamp(), so the build ships
-// no polyfill bundle and no legacy CSS fallbacks.
+// The oldest browsers the web build is compiled for. Chromium 68 is LG's
+// webOS 5 TV browser: the script is lowered for it and boot-guard.js adds the
+// few functions it lacks. Layout is not promised that far back: flex gap needs
+// Chromium 84 and aspect-ratio 88.
 export const browserCompatibilityPolicy = Object.freeze({
-  chromiumVersion: 100,
+  chromiumVersion: 68,
   safariVersion: 15
 });
 

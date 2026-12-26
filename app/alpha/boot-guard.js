@@ -3,6 +3,48 @@
 
   if (window.NuvioBootGuard) return;
 
+  // Functions that older TV browsers (Chromium 68 to 85) do not have and the app
+  // uses. This file runs before the app, which is why they are filled in here.
+  if (typeof window.globalThis === "undefined") window.globalThis = window;
+  function addMissing(target, name, value) {
+    if (target && !target[name]) {
+      Object.defineProperty(target, name, { configurable: true, writable: true, value: value });
+    }
+  }
+  addMissing(Object, "fromEntries", function fromEntries(entries) {
+    var result = {};
+    Array.from(entries).forEach(function (entry) { result[entry[0]] = entry[1]; });
+    return result;
+  });
+  addMissing(Array.prototype, "flat", function flat(depth) {
+    var levels = depth === undefined ? 1 : depth;
+    return this.reduce(function (all, item) {
+      return all.concat(Array.isArray(item) && levels > 0 ? item.flat(levels - 1) : [item]);
+    }, []);
+  });
+  addMissing(Array.prototype, "flatMap", function flatMap(callback, thisArg) {
+    return this.map(callback, thisArg).flat(1);
+  });
+  addMissing(String.prototype, "replaceAll", function replaceAll(search, replacement) {
+    if (search instanceof RegExp) return this.replace(search, replacement);
+    var pattern = String(search).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return this.replace(new RegExp(pattern, "g"), replacement);
+  });
+  addMissing(window.Promise, "allSettled", function allSettled(promises) {
+    return Promise.all(Array.from(promises, function (promise) {
+      return Promise.resolve(promise).then(
+        function (value) { return { status: "fulfilled", value: value }; },
+        function (reason) { return { status: "rejected", reason: reason }; }
+      );
+    }));
+  });
+  [window.Element, window.DocumentFragment].forEach(function (type) {
+    addMissing(type && type.prototype, "replaceChildren", function replaceChildren() {
+      while (this.firstChild) this.removeChild(this.firstChild);
+      if (arguments.length) this.append.apply(this, arguments);
+    });
+  });
+
   var OVERLAY_ID = "nuvio-boot-error";
   var active = true;
   var lastStage = "Loading startup files";

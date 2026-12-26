@@ -1,4 +1,5 @@
 import { LayoutPreferences } from "../data/local/layoutPreferences.js";
+import { isTvBrowser } from "./tvBrowser.js";
 
 export const FAST_HORIZONTAL_NAVIGATION_KEY = "fastHorizontalNavigationEnabled";
 
@@ -72,6 +73,8 @@ export function isBackEvent(event) {
     key === "Backspace" ||
     key === "GoBack" ||
     key === "XF86Back" ||
+    // The Back button on LG and Samsung TV remotes, in a TV browser only.
+    ((rawCode === 461 || rawCode === 10009) && isTvBrowser()) ||
     code === "BrowserBack" ||
     code === "GoBack"
   ) {

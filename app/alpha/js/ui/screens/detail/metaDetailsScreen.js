@@ -11173,7 +11173,23 @@ export const MetaDetailsScreen = {
     if (!preserveVerticalScroll) {
       this.syncDetailScrollBounds(target);
     }
+    this.keepBrowserFocusVisible(target);
     return true;
+  },
+
+  // In a browser the page scrolls, not .series-detail-content, so a remote could
+  // move focus below the screen without anything following it.
+  keepBrowserFocusVisible(target) {
+    if (!Platform.isBrowser()) return;
+    const owner = this.getDetailVerticalScrollOwner();
+    const rect = target.getBoundingClientRect?.();
+    const viewHeight = Number(globalThis.innerHeight || 0);
+    if (!owner || !rect || !viewHeight) return;
+    if (target.closest?.(".series-detail-actions")) {
+      owner.scrollTop = 0;
+    } else if (rect.top < 0 || rect.bottom > viewHeight - 24) {
+      owner.scrollTop += rect.top + rect.height / 2 - viewHeight / 2;
+    }
   },
 
   resolvePopupFocusNode() {

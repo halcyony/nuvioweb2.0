@@ -1403,6 +1403,8 @@ export const FolderDetailScreen = {
     });
     target.classList.add("focused");
     target.focus();
+    // Focusing leaves a half-visible poster where it is; a remote cannot scroll.
+    target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     if (String(target.dataset.action || "") === "openDetail") {
       const item = normalizeItem({
         id: target.dataset.itemId || "",
@@ -2268,6 +2270,9 @@ export const FolderDetailScreen = {
     if (!current) {
       return;
     }
+    if (this.handleTabPickerKey(event, current)) {
+      return;
+    }
     const code = Number(event?.keyCode || 0);
     if (code === 13) {
       event?.preventDefault?.();
@@ -2369,6 +2374,37 @@ export const FolderDetailScreen = {
     }
   },
 
+  // The category menu with a remote: Enter opens it and picks, Up and Down move
+  // through it, and Up from the first row of posters comes back to it.
+  handleTabPickerKey(event, current) {
+    const code = Number(event?.keyCode || 0);
+    const anchor = this.container?.querySelector("[data-action='toggleTabPicker']");
+    if (!anchor) return false;
+    const inPicker = Boolean(current.closest(".folder-detail-tab-picker"));
+    if (!inPicker) {
+      if (code !== 38 || Number(current.dataset.navRow || 0) !== 0) return false;
+      event.preventDefault?.();
+      this.focusNode(anchor);
+      return true;
+    }
+    if (![13, 38, 40].includes(code)) return false;
+    event.preventDefault?.();
+    const options = Array.from(this.container.querySelectorAll("[data-action='selectTabOption']"));
+    if (code === 13) {
+      current.click();
+      this.focusNode(
+        this.container.querySelector(".library-picker-option.selected") ||
+          this.container.querySelector("[data-action='toggleTabPicker']")
+      );
+    } else if (options.length) {
+      const next = options.indexOf(current) + (code === 40 ? 1 : -1);
+      this.focusNode(options[Math.max(0, Math.min(options.length - 1, next))]);
+    } else if (code === 40) {
+      this.focusNode(this.navModel?.rows?.[0]?.[0]);
+    }
+    return true;
+  },
+
   prepareHomeReturnAnimation() {
     HomeScreen.pendingCollectionRouteReturnAnimation = true;
   },
@@ -2383,6 +2419,12 @@ export const FolderDetailScreen = {
         HomeScreen.closePosterHoldMenu.call(this);
         return true;
       }
+    }
+    if (this.tabPickerOpen) {
+      this.tabPickerOpen = false;
+      this.render();
+      this.focusNode(this.container.querySelector("[data-action='toggleTabPicker']"));
+      return true;
     }
     this.prepareHomeReturnAnimation();
     return false;

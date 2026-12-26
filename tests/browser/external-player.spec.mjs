@@ -208,6 +208,14 @@ for (const platform of ["ios", "android"]) {
       }, { sourceRoot, mediaUrl });
       expect(routed).toBe(true);
       const dialog = page.getByRole("dialog");
+      if (platform === "ios") {
+        // On iPhone the saved player opens straight away; the list is offered
+        // only once the page is still here a few seconds later.
+        await expect(dialog).toHaveCount(0);
+        expect(await page.evaluate(() => localStorage.getItem("nuvioExternalPlaybackHandoff"))).toContain("fixture:external");
+        await expect(dialog).toHaveCount(1, { timeout: 9000 });
+        return;
+      }
       // The saved player is the primary action; the platform's others stay secondary.
       await expect(dialog.locator(".external-handoff-primary")).toHaveText("Open in VLC");
       await expect(dialog.getByRole("button", { name: platform === "ios" ? "Open in Lenna" : "Open with…", exact: true })).toBeVisible();
