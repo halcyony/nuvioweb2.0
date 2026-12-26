@@ -72,6 +72,7 @@ import {
 import { NuvioDialog } from "../../components/nuvioDialog.js";
 import { renderLoadingIndicator } from "../../components/loadingIndicator.js";
 import {
+  assessBrowserExternalHandoff,
   getBrowserExternalPlayerOptions,
   getBrowserExternalPlayerPlatform,
   getBrowserExternalPlayerPreference,
@@ -83,6 +84,7 @@ import {
 import { resolveExternalHandoffMediaUrl } from "../../components/externalHandoffMediaUrl.js";
 import { resolveExternalResumeSeconds } from "../../components/externalPlayerResume.js";
 import { showBrowserExternalPlayerDialog } from "../../components/browserExternalPlayerDialog.js";
+import { showDialogUnlessPageLeft } from "../../components/directPlayerLaunch.js";
 import { clearExternalPlaybackHandoff } from "../../components/browserExternalPlaybackHandoff.js";
 import { normalizeSubtitleForDisplay } from "../../components/browserSubtitleDisplay.js";
 import {
@@ -3008,7 +3010,7 @@ export const StreamScreen = {
       streamIdentity: buildStreamResumeIdentity(selected) || null
     };
     this.externalPlayerChooserDialog?.destroy?.();
-    this.externalPlayerChooserDialog = showBrowserExternalPlayerDialog({
+    const dialogOptions = {
       // The saved player is the primary button; the others stay one tap away.
       players: [preferred, ...getManualBrowserExternalPlayerOptions().filter((id) => id !== preferred)],
       getContext: () => this.loadToken === loadToken && this.externalPlayerResolveToken === resolveToken
@@ -3045,7 +3047,22 @@ export const StreamScreen = {
         if (requested) context.onRequested?.();
         return requested;
       }
-    });
+    };
+    const showDialog = () => {
+      this.externalPlayerChooserDialog = showBrowserExternalPlayerDialog(dialogOptions);
+      return this.externalPlayerChooserDialog;
+    };
+    // On iPhone the saved player opens straight away. The list only appears
+    // when nothing opened, for example because the app is not installed.
+    const allowed = assessBrowserExternalHandoff({ mediaUrl, source: selected }).allowed;
+    if (getBrowserExternalPlayerPlatform() === "ios" && allowed && dialogOptions.onLaunch(preferred)) {
+      showDialogUnlessPageLeft({
+        isCurrent: () => this.loadToken === loadToken && this.externalPlayerResolveToken === resolveToken,
+        showDialog
+      });
+      return true;
+    }
+    showDialog();
     return true;
   },
 

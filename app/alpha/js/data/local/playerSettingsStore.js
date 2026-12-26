@@ -74,9 +74,9 @@ const DEFAULTS = {
   streamAutoPlayTimeoutSeconds: 3,
   // Playback stays in the browser until someone picks a player (Settings or
   // Quick setup). Lenna is recommended there on iPhone, not assumed here.
-  // Safari cannot play MKV, so an iPhone that never chose a player gets VLC.
-  // The hand-off dialog still asks before anything opens.
-  browserExternalPlayer: isAppleTouchDevice() ? "vlc" : "disabled",
+  // Safari cannot play MKV, so an iPhone that never chose a player gets
+  // Outplayer, which can report back where the viewer stopped.
+  browserExternalPlayer: isAppleTouchDevice() ? "outplayer" : "disabled",
   externalPlayerProgress: "automatic",
   // A downloaded file can be played in Nuvio or handed to another app, and the
   // handoff costs a second copy of the file, so the choice is never assumed.

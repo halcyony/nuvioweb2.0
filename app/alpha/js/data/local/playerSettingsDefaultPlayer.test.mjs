@@ -13,8 +13,8 @@ Object.defineProperty(globalThis, "navigator", {
 });
 const { PlayerSettingsStore } = await import("./playerSettingsStore.js");
 
-test("an iPhone that never chose a player starts with VLC, and turning it off sticks", () => {
-  assert.equal(PlayerSettingsStore.get().browserExternalPlayer, "vlc");
+test("an iPhone that never chose a player starts with Outplayer, and turning it off sticks", () => {
+  assert.equal(PlayerSettingsStore.get().browserExternalPlayer, "outplayer");
   PlayerSettingsStore.set({ browserExternalPlayer: "disabled" });
   assert.equal(PlayerSettingsStore.get().browserExternalPlayer, "disabled");
 });
