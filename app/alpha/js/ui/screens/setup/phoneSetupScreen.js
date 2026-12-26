@@ -33,7 +33,9 @@ function stepLabel(step) {
 }
 
 export const PhoneSetupScreen = {
-  async mount() {
+  async mount(params = {}) {
+    // Opened from Home to paste a link, rather than by opening one.
+    this.asksForLink = params.paste === true;
     this.container = document.getElementById("phoneSetup");
     ScreenUtils.show(this.container);
     this.onClickBound = this.onClick.bind(this);
@@ -55,7 +57,7 @@ export const PhoneSetupScreen = {
 
   async checkAccount() {
     if (!this.setup) {
-      this.show("broken");
+      this.show(this.asksForLink ? "paste" : "broken");
       return;
     }
     this.show("checking");
@@ -238,7 +240,17 @@ export const PhoneSetupScreen = {
       )}</button>`;
   },
 
+  renderPaste() {
+    return `
+      <h1>${escapeHtml(t("phone_setup_paste_title", {}, "Use a setup link"))}</h1>
+      ${renderSetupLinkBox()}
+      <button class="phone-setup-button is-quiet focusable" type="button" data-action="close">${escapeHtml(
+        t("common.back", {}, "Back")
+      )}</button>`;
+  },
+
   renderPhase() {
+    if (this.phase === "paste") return this.renderPaste();
     if (this.phase === "ready") return this.renderReady();
     if (this.phase === "working") return this.renderWorking();
     if (this.phase === "done") return this.renderDone();
@@ -272,7 +284,7 @@ export const PhoneSetupScreen = {
       </main>`;
     bindSetupLinkBox(this.container, () => this.openPending());
     ScreenUtils.indexFocusables(this.container);
-    ScreenUtils.setInitialFocus(this.container, ".phone-setup-button");
+    ScreenUtils.setInitialFocus(this.container, this.phase === "paste" ? "#setup-link-input" : ".phone-setup-button");
   },
 
   async leave() {
@@ -296,6 +308,7 @@ export const PhoneSetupScreen = {
       await this.leave();
     }
     if (action === "home") await this.leave();
+    if (action === "close") await Router.back();
   },
 
   onKeyDown(event) {

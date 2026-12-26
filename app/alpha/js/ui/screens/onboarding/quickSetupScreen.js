@@ -1,12 +1,9 @@
 import { getSidecarCapabilities } from "../../../core/platform/sidecarCapabilities.js";
-// One-time Quick Setup, shown once per profile after the profile is chosen.
+// Quick Setup, opened from Settings, under Playback.
 //
-// It asks only about things the app cannot work out for itself and that cost
-// something to get wrong: which external player to hand playback to, whether
-// progress should come back on its own, and whether the person wants the
-// notification that brings them back in one tap. Add-ons and debrid are
-// deliberately absent -- they need credentials and a long list, which turns a
-// setup into work, and work is what makes people press Skip.
+// It asks only about things the app cannot work out for itself: which external
+// player to hand playback to, whether progress should come back on its own, and
+// whether the person wants the notification that brings them back in one tap.
 //
 // Every answer starts on what the profile already has. The flow reads before it
 // writes, and writes only what the person actually chose, so an existing
@@ -31,9 +28,6 @@ import {
   enableBrowserPushReturn,
   getBrowserPushReturnState
 } from "../../components/browserPushReturn.js";
-import { StartupSyncService } from "../../../core/profile/startupSyncService.js";
-import { addonRepository, DEFAULT_ADDON_URLS } from "../../../data/repository/addonRepository.js";
-import { bindSetupLinkBox, renderSetupLinkBox } from "../setup/setupLinkBox.js";
 import { selectQuickSetupSteps, selectReturnMethodsOffered } from "./quickSetupSteps.js";
 
 function t(key, params = {}, fallback = key) {
@@ -100,42 +94,13 @@ export const QuickSetupScreen = {
     ScreenUtils.show(this.container);
     this.onClickBound = this.onClick.bind(this);
     this.container.addEventListener("click", this.onClickBound);
-    this.offersSetupLink = false;
     this.render();
-    void this.followAccount();
   },
 
-  // What only the account can say, once it has answered. The first question is
-  // on screen meanwhile, so a slow connection holds nobody up.
-  async followAccount() {
-    const profileId = ProfileManager.getActiveProfileId();
-    const hydration = await StartupSyncService.hydrateCriticalHome(profileId).catch(() => null);
-    if (!hydration?.current || Router.getCurrent() !== "quickSetup") return;
-    // Quick Setup is remembered per device, and the Home Screen app counts as
-    // another device than Safari. An account that was set up from a link says
-    // so in its settings.
-    if (this.stepIndex === 0 && ExperienceModeStore.getForProfile(profileId).addonSetupSkipped) {
-      await this.finish();
-      return;
-    }
-    // Someone with nothing in their account yet may have a phone that is
-    // already set up.
-    const isEmpty = addonRepository
-      .getInstalledAddonUrls()
-      .every((url) => DEFAULT_ADDON_URLS.includes(url));
-    if (!isEmpty) return;
-    this.offersSetupLink = true;
-    this.renderSetupLinkOffer();
-  },
-
-  // Added beside what is on screen, so an answer being chosen is not redrawn.
-  renderSetupLinkOffer() {
-    if (!this.offersSetupLink || this.currentStep() !== "player") return;
-    const body = this.container.querySelector(".quick-setup-body");
-    if (!body || body.querySelector(".setup-link-box")) return;
-    body.insertAdjacentHTML("afterbegin", renderSetupLinkBox());
-    bindSetupLinkBox(body);
-    ScreenUtils.indexFocusables(this.container);
+  // Arrows move between the answers. Enter presses the focused button, which
+  // the browser does by itself.
+  onKeyDown(event) {
+    ScreenUtils.handleDpadNavigation(event, this.container);
   },
 
   // Which steps this profile actually gets. The progress question only makes
@@ -167,6 +132,12 @@ export const QuickSetupScreen = {
   },
 
   render() {
+    // A redraw keeps the focus on the answer just chosen.
+    const active = this.container.querySelector("[data-action]:focus")?.dataset;
+    const keep = active && ["action", "player", "mode"]
+      .filter((name) => active[name])
+      .map((name) => `[data-${name}="${active[name]}"]`)
+      .join("");
     const steps = this.steps();
     const step = this.currentStep();
     const position = Math.min(this.stepIndex, steps.length - 1);
@@ -211,9 +182,13 @@ export const QuickSetupScreen = {
         </footer>
       </main>`;
 
-    this.renderSetupLinkOffer();
     ScreenUtils.indexFocusables(this.container);
-    ScreenUtils.setInitialFocus(this.container, ".quick-setup-option-choose, .quick-setup-actions .focusable");
+    ScreenUtils.setInitialFocus(
+      this.container,
+      keep && this.container.querySelector(keep)
+        ? keep
+        : ".quick-setup-option-choose, .quick-setup-actions .focusable"
+    );
   },
 
   renderStep(step) {
@@ -642,7 +617,8 @@ export const QuickSetupScreen = {
 
   async finish() {
     ExperienceModeStore.markQuickSetupSeen(ProfileManager.getActiveProfileId());
-    await Router.navigate("home", {}, { replaceHistory: true, skipStackPush: true });
+    // Back to the Settings page it was opened from.
+    await Router.back({ skipConsume: true });
   },
 
   consumeBackRequest() {

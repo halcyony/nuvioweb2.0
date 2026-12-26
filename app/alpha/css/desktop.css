@@ -18356,6 +18356,7 @@ html.desktop-browser #detail .detail-morelike-card:focus-visible .detail-morelik
 
 .desktop-browser .home-notice-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 10px;
 }
@@ -18513,5 +18514,25 @@ html.nuvio-tv-browser .desktop-navigation-item:focus {
 
 .desktop-browser .route-handoff-choice:focus-visible {
   outline: 3px solid #fff;
+
+/* The focused player control on a TV, readable from across the room. */
+html.nuvio-tv-browser #player .player-control-btn.focused,
+html.nuvio-tv-browser #player .player-desktop-tool-button.focused,
+html.nuvio-tv-browser #player .player-desktop-back-button.focused,
+html.nuvio-tv-browser #player .player-progress-shell.focused,
+html.nuvio-tv-browser #player .player-tap-to-start.focused {
+  outline: 4px solid #fff !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 9px rgba(0, 0, 0, 0.6);
+}
+
+/* A TV remote has its own volume buttons. */
+html.nuvio-tv-browser .player-desktop-volume {
+  display: none;
+}
+
+html.nuvio-tv-browser .desktop-browser .home-notice-button.focused,
+html.nuvio-tv-browser.desktop-browser .home-notice-button.focused {
+  outline: 4px solid rgb(var(--secondary-color-rgb)) !important;
   outline-offset: 3px;
 }

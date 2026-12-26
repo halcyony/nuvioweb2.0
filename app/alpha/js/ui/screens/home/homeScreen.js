@@ -6,7 +6,7 @@ import { watchProgressCardKey } from "../../../domain/model/watchProgress.js";
 import { Router } from "../../navigation/router.js";
 import { ensureSpatialFocusVisible, ScreenUtils } from "../../navigation/screen.js";
 import { addonRepository } from "../../../data/repository/addonRepository.js";
-import { renderHomeNotice, resolveHomeNotice } from "./homeNotice.js";
+import { focusHomeNotice, renderHomeNotice, resolveHomeNotice } from "./homeNotice.js";
 import { catalogRepository } from "../../../data/repository/catalogRepository.js";
 import { watchProgressRepository } from "../../../data/repository/watchProgressRepository.js";
 import { watchedItemsRepository } from "../../../data/repository/watchedItemsRepository.js";
@@ -9547,9 +9547,11 @@ export const HomeScreen = {
           []
         );
         this.continueWatchingRefreshReason = "";
+        // Grey cards still up need a redraw too, or a new account keeps them.
+        const wasLoading = this.continueWatchingLoading;
         this.continueWatchingLoading = false;
         this.continueWatchingDisplay = [];
-        if (previousDisplaySignature) {
+        if (previousDisplaySignature || wasLoading) {
           this.requestBackgroundRender();
         }
         return;
@@ -10287,7 +10289,9 @@ export const HomeScreen = {
   },
 
   runHomeNoticeAction(action) {
-    if (action === "openAddonSettings") {
+    if (action === "openSetupLink") {
+      Router.navigate("phoneSetup", { paste: true });
+    } else if (action === "openAddonSettings") {
       // The add-on address box. The "plugin" screen is the television's QR page.
       Router.navigate("settingsSection", { section: "contentDiscovery" });
     } else if (action === "retryHomeLoad") {
@@ -10930,6 +10934,10 @@ export const HomeScreen = {
     }
 
     this.buildNavigationModel();
+    // With a remote, the notice's first button starts out chosen.
+    if (document.documentElement?.classList.contains("nuvio-keyboard-nav")) {
+      this.currentFocusedNode = focusHomeNotice(this.container) || this.currentFocusedNode;
+    }
     this.bindHomeViewportEvents();
     this.bindHomeHeroDescriptionToggle();
     this.bindHomeHeroTitleToggle();
@@ -12615,6 +12623,15 @@ export const HomeScreen = {
     }
     if (this.layoutMode === "modern" && [37, 38, 39, 40].includes(code)) {
       this.cancelFocusedPosterFlow();
+    }
+    if ([13, 37, 39, 40].includes(code)) {
+      // Left and Right step along; Down and OK just make sure one is chosen.
+      const button = focusHomeNotice(this.container, code === 37 ? -1 : code === 39 ? 1 : 0);
+      if (button) {
+        this.currentFocusedNode = button;
+        event.preventDefault?.();
+        if (code !== 13) return;
+      }
     }
     if (this.handleHomeDpad(event)) {
       return;

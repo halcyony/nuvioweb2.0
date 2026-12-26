@@ -7510,6 +7510,16 @@ export const SettingsScreen = {
       TorrentSettingsStore.setHideTorrentStats(!TorrentSettingsStore.get().hideTorrentStats);
     });
 
+    let quickSetupMarkup = "";
+    if (Platform.isBrowser()) {
+      this.actionMap.set("playback:quickSetup", () => Router.navigate("quickSetup"));
+      quickSetupMarkup = `<div class="settings-group-card"><div class="settings-stack">${this.renderActionRow({
+        focusKey: "playback:quickSetup",
+        title: t("quick_setup_entry_title", {}, "Quick setup"),
+        subtitle: t("quick_setup_entry_subtitle", {}, "A few questions about where films play")
+      })}</div></div>`;
+    }
+
     if (model.experience?.mode === "ESSENTIAL") {
       this.actionMap.set("playback:autoStreamMode", () => {
         const current = String(PlayerSettingsStore.get().streamAutoPlayMode || "MANUAL");
@@ -7525,6 +7535,7 @@ export const SettingsScreen = {
           labelKey: "essential_playback_header_title",
           subtitleKey: "essential_playback_header_subtitle"
         })}
+        ${quickSetupMarkup}
         <div class="settings-group-heading"><div class="settings-group-title">${escapeHtml(t("essential_playback_basics", {}, "Playback basics"))}</div></div>
         <div class="settings-group-card"><div class="settings-stack">
           ${this.renderActionRow({
@@ -8160,6 +8171,7 @@ export const SettingsScreen = {
 
     return `
       ${this.renderSectionHeader(SECTION_META.find((item) => item.id === "playback"))}
+      ${quickSetupMarkup}
       <div class="settings-group-card settings-group-card-fill">
         <div class="settings-stack">
           ${this.renderCollapsibleRow({
