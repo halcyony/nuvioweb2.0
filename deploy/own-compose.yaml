@@ -1,17 +1,17 @@
-# Nuvio Web 2.0: own copy (github.com/halcyony/nuvioweb2.0, commit 2420bff)
+# Nuvio Web 2.0: own copy (github.com/halcyony/nuvioweb2.0, commit 3bc537c)
 # nuvio-web serves the page; nuvio-return notes where a player stopped (in memory,
 # 10 minutes). No video or sign-in passes through either.
 # Built on the server from one fixed commit. To update: change the commit in
 # all four places (image tags and ADD lines) and redeploy.
 services:
   nuvio-web:
-    image: nuvioweb2:2420bff
+    image: nuvioweb2:3bc537c
     pull_policy: build
     build:
       context: .
       dockerfile_inline: |
         FROM node:22-alpine AS builder
-        ADD https://codeload.github.com/halcyony/nuvioweb2.0/tar.gz/2420bff7b8def6eb6aa09f7a5f92212df904fa62 /src.tgz
+        ADD https://codeload.github.com/halcyony/nuvioweb2.0/tar.gz/3bc537c9cb3d368c42890bf1987f3f6cb4fe8c52 /src.tgz
         RUN mkdir /src && tar -xzf /src.tgz -C /src --strip-components=1
         WORKDIR /src/app/alpha
         RUN npm ci --ignore-scripts && npm run build
@@ -42,13 +42,13 @@ services:
       - return
 
   nuvio-return:
-    image: nuvioweb2-return:2420bff
+    image: nuvioweb2-return:3bc537c
     pull_policy: build
     build:
       context: .
       dockerfile_inline: |
         FROM node:22-alpine AS builder
-        ADD https://codeload.github.com/halcyony/nuvioweb2.0/tar.gz/2420bff7b8def6eb6aa09f7a5f92212df904fa62 /src.tgz
+        ADD https://codeload.github.com/halcyony/nuvioweb2.0/tar.gz/3bc537c9cb3d368c42890bf1987f3f6cb4fe8c52 /src.tgz
         RUN mkdir /src && tar -xzf /src.tgz -C /src --strip-components=1
         WORKDIR /src/app/alpha
         RUN npm ci --omit=dev --ignore-scripts
