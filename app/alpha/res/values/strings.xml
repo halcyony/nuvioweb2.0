@@ -1787,7 +1787,12 @@
     <string name="library_empty_local_title">No %1$s yet</string>
     <string name="library_empty_all_title">Nothing saved yet</string>
     <string name="home_notice_no_addons_title">Nothing to watch yet</string>
-    <string name="home_notice_no_addons_text">Add-ons bring films and series to this page. Add one to get started.</string>
+    <string name="home_notice_no_addons_text">Add-ons bring films and series to this page. Use a setup link from another phone, or add one here.</string>
+    <string name="home_notice_setup_link">Use a setup link</string>
+    <string name="phone_setup_paste_title">Use a setup link</string>
+    <string name="player_press_ok_to_play">Press OK to play</string>
+    <string name="quick_setup_entry_title">Quick setup</string>
+    <string name="quick_setup_entry_subtitle">A few questions about where films play</string>
     <string name="home_notice_add">Add an add-on</string>
     <string name="home_notice_failed_title">Something did not load</string>
     <string name="home_notice_failed_text">An add-on did not answer. Check your internet, then try again.</string>

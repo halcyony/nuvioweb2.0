@@ -41,3 +41,12 @@ test("Home shows the notice and handles its buttons by touch and keyboard", () =
   assert.match(source, /renderHomeNotice\(/);
   assert.equal(source.match(/this\.runHomeNoticeAction\(action\)/g)?.length, 2);
 });
+
+test("a new account gets one card: a setup link first, then adding an add-on", () => {
+  const html = render({ configuredAddons: 0 });
+  assert.equal(html.match(/<section/g).length, 1);
+  assert.deepEqual(
+    [...html.matchAll(/data-action="(\w+)">([^<]+)</g)].map((match) => match.slice(1)),
+    [["openSetupLink", "Use a setup link"], ["openAddonSettings", "Add an add-on"]]
+  );
+});

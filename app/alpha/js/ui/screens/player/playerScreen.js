@@ -42,6 +42,8 @@ import { fullSubtitleScore, saysFullDialogue, withFullSubtitles } from "../../..
 import { metaRepository } from "../../../data/repository/metaRepository.js";
 import { I18n } from "../../../i18n/index.js";
 import { Environment } from "../../../platform/environment.js";
+import { isTvBrowser } from "../../../platform/tvBrowser.js";
+import { applyRemoteFocus, handleRemoteKey, orderRemoteControls } from "./playerRemoteNav.js";
 import { Router } from "../../navigation/router.js";
 import { setBrowserMediaTitle } from "../../navigation/browserDocumentTitle.js";
 import { renderLoadingIndicator } from "../../components/loadingIndicator.js";
@@ -8431,6 +8433,7 @@ export const PlayerScreen = {
     modalBackdrop.classList.toggle("hidden", !hasModal);
     modalBackdrop.classList.toggle("episodes-open", Boolean(this.episodePanelVisible));
     controlsOverlay?.classList.toggle("modal-blocked", hasModal);
+    if (this.isRemoteBrowser()) applyRemoteFocus(this);
   },
 
   bindVideoEvents() {
@@ -8528,7 +8531,9 @@ export const PlayerScreen = {
       icon.setAttribute("aria-hidden", "true");
       icon.textContent = "play_arrow";
       const label = document.createElement("span");
-      label.textContent = t("player_tap_to_play", {}, "Tap to play");
+      label.textContent = this.isRemoteBrowser()
+        ? t("player_press_ok_to_play", {}, "Press OK to play")
+        : t("player_tap_to_play", {}, "Tap to play");
       button.append(icon, label);
       // Straight from the tap: anything awaited first would lose permission.
       button.onclick = (event) => {
@@ -8540,6 +8545,10 @@ export const PlayerScreen = {
       };
       this.container?.appendChild(button);
       button.focus?.();
+      if (this.isRemoteBrowser()) {
+        this.remoteFocusKey = "tap";
+        applyRemoteFocus(this);
+      }
     };
 
     const onPause = () => {
@@ -8939,13 +8948,15 @@ export const PlayerScreen = {
           : t("player_more_actions_title", {}, "More Actions")
     });
 
+    const inOrder = (controls) =>
+      this.isRemoteBrowser() ? orderRemoteControls(controls) : controls;
     if (!this.moreActionsVisible || compactBrowserToolbar) {
-      return base;
+      return inOrder(base);
     }
 
     const playbackSpeed = this.getPlaybackSpeed();
     const playbackSpeedOptions = this.getPlaybackSpeedOptions();
-    return [
+    return inOrder([
       ...base.slice(0, Math.max(0, base.length - 1)),
       ...(playbackSpeedOptions.length > 1
         ? [
@@ -8966,7 +8977,7 @@ export const PlayerScreen = {
         icon: "assets/icons/ic_player_back.svg",
         title: t("player_go_back", {}, "Back")
       }
-    ];
+    ]);
   },
 
   renderCompactBrowserMorePanel() {
@@ -9093,6 +9104,7 @@ export const PlayerScreen = {
       this.renderCompactBrowserMorePanel();
       this.renderNextEpisodeCard();
       this.syncPlayerOverlayLayoutState();
+      if (this.isRemoteBrowser()) applyRemoteFocus(this);
       return;
     }
     buttons.forEach((button, index) => {
@@ -9176,6 +9188,7 @@ export const PlayerScreen = {
       if (document.activeElement === progressShell) {
         progressShell?.blur?.();
       }
+      if (this.isRemoteBrowser()) applyRemoteFocus(this);
       return;
     }
 
@@ -9231,6 +9244,10 @@ export const PlayerScreen = {
     this.syncSkipIntroFocusState();
     this.renderNextEpisodeCard();
     this.syncPlayerOverlayLayoutState();
+  },
+
+  isRemoteBrowser() {
+    return Environment.isBrowser() && isTvBrowser();
   },
 
   isDialogOpen() {
@@ -9338,6 +9355,9 @@ export const PlayerScreen = {
       }
       this.resetControlsAutoHide();
     } else {
+      // The next time they show, the remote starts on Play again.
+      this.remoteFocusKey = "";
+      this.remoteButtonKey = "";
       this.clearControlsAutoHide();
       this.focusPlayerRootForHiddenControls();
     }
@@ -16920,6 +16940,20 @@ export const PlayerScreen = {
       return true;
     }
 
+    // OK or Space starts a video the browser would not start by itself, unless
+    // the focus has moved on to another control.
+    const tapToStart = this.container?.querySelector(".player-tap-to-start");
+    if (
+      tapToStart &&
+      (isSelectKeyCode(keyCode) || keyCode === 32) &&
+      !this.isDialogOpen() &&
+      !activeTarget?.matches?.(".player-control-btn, [data-player-desktop-action], [data-player-desktop-back]")
+    ) {
+      event?.preventDefault?.();
+      tapToStart.click();
+      return true;
+    }
+
     if (shortcutRoute === "back") {
       event?.preventDefault?.();
       event?.stopPropagation?.();
@@ -16972,6 +17006,11 @@ export const PlayerScreen = {
         this.renderControlButtons();
         return true;
       }
+      // A remote's Left and Right still skip while the paused card is up.
+      if (this.isRemoteBrowser() && (keyCode === 37 || keyCode === 39)) {
+        this.dismissPauseOverlay();
+        return handleRemoteKey(this, event);
+      }
       this.dismissPauseOverlay({ revealControls: true, focus: false });
       return true;
     }
@@ -17020,6 +17059,10 @@ export const PlayerScreen = {
       event?.stopPropagation?.();
       event?.stopImmediatePropagation?.();
       this.applyMediaAction(mediaAction);
+      return true;
+    }
+
+    if (this.isRemoteBrowser() && handleRemoteKey(this, event)) {
       return true;
     }
 

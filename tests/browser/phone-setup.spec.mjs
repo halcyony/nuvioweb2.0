@@ -315,7 +315,7 @@ test("a broken link says so before and after sign-in, and can be left", async ({
   await signInOnNewPhone(page);
   await expect(page.locator("#phoneSetup h1")).toHaveText("This link did not work");
   await page.getByRole("button", { name: "Carry on without it" }).click();
-  await expect(page.locator("#quickSetup")).toBeVisible();
+  await expect(page.locator("#home")).toBeVisible();
   expect(account.store.get("addons:1")).toEqual([]);
   await context.close();
 });
@@ -329,7 +329,8 @@ test("an empty account can paste a link, and keeps its own things when adding", 
   const second = await openPhone(browser);
   await second.page.goto("/");
   await pickProfile(second.page);
-  const box = second.page.locator("#quickSetup .setup-link-box");
+  await second.page.getByRole("button", { name: "Use a setup link" }).click();
+  const box = second.page.locator("#phoneSetup .setup-link-box");
   await expect(box).toContainText("Have another phone set up? Open its setup link here");
   await box.locator("input").fill("https://example.invalid/not-a-setup");
   await box.getByRole("button", { name: "Open" }).click();

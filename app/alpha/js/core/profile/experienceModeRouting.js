@@ -36,17 +36,12 @@ export async function resolveExperienceRoute(profileId, { pullRemoteSettings = t
   // because it answers them.
   if (Platform.isBrowser() && getPendingSetupStatus()) return "phoneSetup";
 
-  // Every path above leaves a mode behind, so there is nothing left to ask:
-  // the screen that used to ask has gone with the question.
-  if (experience.mode === "ESSENTIAL" && !experience.addonSetupSkipped) {
+  // In a browser there is nothing to ask first: a new profile goes to Home, and
+  // Home says what is missing. Quick Setup lives in Settings. The add-on setup
+  // page points at a QR code for a phone, so only the TV builds show it.
+  if (!Platform.isBrowser() && experience.mode === "ESSENTIAL" && !experience.addonSetupSkipped) {
     const addons = await addonRepository.getInstalledAddons().catch(() => []);
     if (!addons.length) return "essentialAddonSetup";
-  }
-  // Quick Setup asks about the external player and the notification that brings
-  // you back from it, so it belongs where those exist: the browser and the PWA.
-  // It runs once per profile, tracked by a version rather than a flag.
-  if (Platform.isBrowser() && ExperienceModeStore.needsQuickSetup(profileId)) {
-    return "quickSetup";
   }
   return "home";
 }

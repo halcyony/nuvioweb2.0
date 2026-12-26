@@ -26,15 +26,30 @@ export function renderHomeNotice(notice, { t, escapeHtml }) {
     : t("home_notice_no_addons_title", {}, "Nothing to watch yet");
   const text = failed
     ? t("home_notice_failed_text", {}, "An add-on did not answer. Check your internet, then try again.")
-    : t("home_notice_no_addons_text", {}, "Add-ons bring films and series to this page. Add one to get started.");
+    : t("home_notice_no_addons_text", {}, "Add-ons bring films and series to this page. Use a setup link from another phone, or add one here.");
   const actions = failed
     ? button("retryHomeLoad", t("home_notice_retry", {}, "Try again")) +
       (notice.compact ? button("dismissHomeNotice", t("home_notice_dismiss", {}, "Close")) : "")
-    : button("openAddonSettings", t("home_notice_add", {}, "Add an add-on"));
+    : button("openSetupLink", t("home_notice_setup_link", {}, "Use a setup link")) +
+      button("openAddonSettings", t("home_notice_add", {}, "Add an add-on"));
   return `
     <section class="home-notice${notice.compact ? " is-compact" : ""}" role="status">
       <h2>${escapeHtml(title)}</h2>
       <p>${escapeHtml(text)}</p>
       <div class="home-notice-actions">${actions}</div>
     </section>`;
+}
+
+// The notice sits over an empty page, outside the grid of rows and posters that
+// Home's arrows walk, so it moves between its own buttons. Returns the button
+// that now has the focus, or null when the notice is not the thing to drive.
+export function focusHomeNotice(container, step = 0) {
+  const notice = container?.querySelector(".home-notice:not(.is-compact)");
+  const buttons = Array.from(notice?.querySelectorAll(".home-notice-button") || []);
+  if (!buttons.length) return null;
+  const at = buttons.findIndex((button) => button.classList.contains("focused"));
+  const next = buttons[Math.min(buttons.length - 1, Math.max(0, at + step))];
+  buttons.forEach((button) => button.classList.toggle("focused", button === next));
+  next.focus?.();
+  return next;
 }
