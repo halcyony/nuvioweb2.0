@@ -3,6 +3,7 @@ import { ScreenUtils } from "../../navigation/screen.js";
 import { AuthManager } from "../../../core/auth/authManager.js";
 import { I18n } from "../../../i18n/index.js";
 import { Platform } from "../../../platform/index.js";
+import { isTvBrowser } from "../../../platform/tvBrowser.js";
 import {
   dismissInstallOffer,
   renderInstallBanner,
@@ -31,6 +32,10 @@ export const AuthSignInScreen = {
     this.container = document.getElementById("account");
     ScreenUtils.show(this.container);
     this.render();
+    // Typing an email with a remote is slow, so a TV starts on the QR button.
+    if (Platform.isBrowser() && isTvBrowser()) {
+      this.container.querySelector("[data-action='openQr']")?.focus?.();
+    }
   },
 
   render() {
@@ -166,6 +171,16 @@ export const AuthSignInScreen = {
       </main>
     `;
 
+    if (isTvBrowser()) {
+      // QR first on a TV, with the email form below it.
+      this.container
+        .querySelector(".desktop-auth-form")
+        ?.before(
+          this.container.querySelector(".desktop-auth-qr"),
+          this.container.querySelector(".desktop-auth-divider")
+        );
+    }
+
     this.container.querySelector(".desktop-auth-form")?.addEventListener("submit", (event) => {
       void this.submitDesktopBrowserSignIn(event);
     });
@@ -280,8 +295,23 @@ export const AuthSignInScreen = {
     }
   },
 
+  // A TV remote has only arrows: Up and Down step through the fields and buttons.
+  moveBrowserFocus(event) {
+    const step = event.keyCode === 40 ? 1 : event.keyCode === 38 ? -1 : 0;
+    if (!step) return;
+    const items = Array.from(this.container.querySelectorAll("input, button, a[href]")).filter(
+      (node) => !node.disabled && node.getClientRects().length
+    );
+    const index = items.indexOf(document.activeElement);
+    const next = index < 0 ? items[0] : items[index + step];
+    event.preventDefault?.();
+    next?.focus();
+    next?.scrollIntoView?.({ block: "nearest" });
+  },
+
   async onKeyDown(event) {
     if (Platform.isBrowser()) {
+      this.moveBrowserFocus(event);
       return;
     }
 

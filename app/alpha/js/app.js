@@ -29,6 +29,7 @@ import { installBrowserFocusModality } from "./ui/navigation/browserFocusModalit
 import { installWatchProgressReconnectSync } from "./core/profile/watchProgressReconnect.js";
 import { dispatchOutplayerExplicitFinish } from "./ui/components/browserOutplayerFinishDispatch.js";
 import { installImageFallbacks } from "./ui/imageFallback.js";
+import { markTvBrowser } from "./platform/tvBrowser.js";
 
 (function applyLegacyPatches() {
   const originalGetElementById = document.getElementById;
@@ -85,6 +86,7 @@ if (
 if (Platform.isBrowser()) {
   watchBrowserInstallAvailability();
   installBrowserFocusModality();
+  markTvBrowser();
 }
 
 function markBootStage(stage) {

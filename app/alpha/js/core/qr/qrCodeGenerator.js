@@ -2,8 +2,9 @@
 
 // The QR library is a classic script that defines a global. It used to be a
 // render-blocking tag in index.html; now only the screens that draw a QR code
-// import this module, and the module waits for the script before it finishes
-// loading, so generate() can stay synchronous for its callers.
+// import this module, which starts loading it. generate() draws at once, or as
+// soon as the script arrives. (No top-level await: LG TV browsers before 2023
+// cannot run it.)
 const QR_LIBRARY_URL = "assets/libs/qrcode-generator.js";
 
 function loadQrLibrary() {
@@ -31,10 +32,20 @@ function loadQrLibrary() {
   });
 }
 
-await loadQrLibrary();
+let libraryPending = typeof globalThis.HTMLScriptElement === "function";
+const libraryReady = loadQrLibrary().then(() => {
+  libraryPending = false;
+});
 
 export const QrCodeGenerator = {
   generate(canvas, content, size = 512) {
+    if (libraryPending && typeof globalThis.qrcode !== "function") {
+      libraryReady.then(() => {
+        if (typeof globalThis.qrcode === "function") this.generate(canvas, content, size);
+      });
+      return;
+    }
+
     const qr = qrcode(0, "M");
     qr.addData(content);
     qr.make();

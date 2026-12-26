@@ -7,6 +7,7 @@ import cssnano from "cssnano";
 import autoprefixer from "autoprefixer";
 import { readAppMetadata, syncVersionFiles } from "./appMetadata.mjs";
 import { browserslistTargets, esbuildTargets } from "./browserCompatibilityPolicy.mjs";
+import { legacyCssFallbacks } from "./legacyCssFallbacks.mjs";
 import { readEnvProperties, writeRuntimeEnvScriptFile } from "./envProperties.mjs";
 import { buildServiceWorkerCacheId } from "./serviceWorkerCacheId.mjs";
 import { assetBuildId, versionAssetUrls } from "./assetVersions.mjs";
@@ -61,9 +62,11 @@ async function buildCSS() {
       unsupportedSelectorFallbackPlugin(),
       cssnano()
     ]).process(css, { from: cssPath, to: outPath });
+    // After minifying, which would fold the four sides back into `inset`.
+    const readable = await postcss([legacyCssFallbacks()]).process(result.css, { from: outPath, to: outPath });
 
     await mkdir(path.dirname(outPath), { recursive: true });
-    await writeFile(outPath, result.css);
+    await writeFile(outPath, readable.css);
   }
 }
 

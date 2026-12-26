@@ -1,3 +1,4 @@
+import { isTvBrowser } from "../../platform/tvBrowser.js";
 import { createProfileScopedStore } from "./profileScopedStore.js";
 import { LocalStore } from "../../core/storage/localStore.js";
 
@@ -124,6 +125,8 @@ const BROWSER_NAVIGATION_RAIL_CORNERS = ["top-right", "bottom-right", "bottom-le
  * line sits between them and neither orientation moves anything.
  */
 export function resolveDefaultBrowserNavigationPlacement() {
+  // A TV's bottom bar would sit on top of the card the remote is on.
+  if (isTvBrowser()) return "top";
   const shortestSide = Math.min(
     Number(globalThis.innerWidth || 0) || Number.POSITIVE_INFINITY,
     Number(globalThis.innerHeight || 0) || Number.POSITIVE_INFINITY
