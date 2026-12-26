@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
-import { createExternalReturnServer, createExternalReturnStore } from "./bridge.mjs";
+import { createExternalReturnHandler, createExternalReturnServer, createExternalReturnStore } from "./bridge.mjs";
 
 const TOKEN = "0123456789abcdef0123456789abcdef";
 
