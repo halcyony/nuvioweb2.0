@@ -454,7 +454,7 @@ export const PlayerController = {
       state.session.destroy();
       state.session = null;
       if (error) {
-        this.startRemuxPlayback(state.url, { mimeType: state.mimeType, startTime: failedAt, retried: true });
+        this.startRemuxPlayback(state.url, { mimeType: state.mimeType, startTime: failedAt, restarts: 1 });
       }
       return;
     }
@@ -976,7 +976,7 @@ export const PlayerController = {
   },
 
   /** Plays an MKV inside the page: read, repackaged and fed to the browser. */
-  startRemuxPlayback(url, { mimeType = null, playToken = null, startTime = 0, retried = false } = {}) {
+  startRemuxPlayback(url, { mimeType = null, playToken = null, startTime = 0, restarts = 0 } = {}) {
     this.teardownRemuxAudio();
     const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, fromStart: true };
     this.remuxAudio = state;
@@ -1023,9 +1023,12 @@ export const PlayerController = {
             const time = this.getCurrentTimeSeconds();
             session.destroy();
             state.session = null;
-            // One fresh start covers a dropped connection or a decoder reset.
-            if (retried) failed(error);
-            else this.startRemuxPlayback(url, { mimeType, playToken, startTime: time, retried: true });
+            // A fresh start covers a lost connection or a decoder reset. Film
+            // that played on since the last one earns a new set of tries.
+            const played = time - startTime > 30;
+            const next = played ? 1 : restarts + 1;
+            if (next > 3) failed(error);
+            else this.startRemuxPlayback(url, { mimeType, playToken, startTime: time, restarts: next });
           }
         });
         state.session = session;

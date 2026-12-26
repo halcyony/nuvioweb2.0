@@ -2371,7 +2371,7 @@ export const StreamScreen = {
       this.renderedMarkup = nextMarkup;
       this.streamFocusDomCache = null;
       this.focusedElement = null;
-      const choose = this.container.querySelector('[data-action="chooseSourceMyself"]');
+      const choose = this.container.querySelector?.('[data-action="chooseSourceMyself"]');
       if (choose) {
         choose.onclick = (event) => {
           event.preventDefault();

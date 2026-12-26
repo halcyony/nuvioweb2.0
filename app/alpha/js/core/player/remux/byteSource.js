@@ -12,6 +12,24 @@ export class RemuxUnavailableError extends Error {
 
 const PROBE_BYTES = 64 * 1024;
 const CACHE_ENTRIES = 6;
+// A phone changes networks and a Usenet read can stall: a film should wait a
+// moment and go on, not stop. About 15 s in all before giving up.
+const RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000];
+
+function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.("abort", stop);
+      resolve();
+    }, ms);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener?.("abort", stop, { once: true });
+  });
+}
 
 function parseTotalSize(contentRange) {
   const match = /\/(\d+)\s*$/.exec(String(contentRange || ""));
@@ -23,7 +41,10 @@ function parseTotalSize(contentRange) {
  * "cors" (fetch refused, usually missing Access-Control-Allow-Origin),
  * "http" (bad status), "no-range" (server ignored Range) or "no-size".
  */
-export async function openHttpSource(url, { fetchImpl = globalThis.fetch, headers = {} } = {}) {
+export async function openHttpSource(
+  url,
+  { fetchImpl = globalThis.fetch, headers = {}, retryDelaysMs = RETRY_DELAYS_MS } = {}
+) {
   if (typeof fetchImpl !== "function") {
     throw new RemuxUnavailableError("no-fetch");
   }
@@ -91,17 +112,33 @@ export async function openHttpSource(url, { fetchImpl = globalThis.fetch, header
           return entry.bytes.subarray(from - entry.start, to - entry.start);
         }
       }
-      let result = await request(from, to - 1, signal);
+      let result;
+      let bytes;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          result = await request(from, to - 1, signal);
+          if (result.status >= 500 || result.status === 429) throw new Error(`Range read failed with HTTP ${result.status}`);
+          bytes = result.status === 206 ? new Uint8Array(await result.arrayBuffer()) : null;
+          if (bytes && bytes.length < to - from) throw new Error("Range read ended early");
+          break;
+        } catch (error) {
+          // Refused by the checker's own budget, or no longer wanted.
+          if (signal?.aborted || error?.name === "AbortError" || error instanceof RemuxUnavailableError) throw error;
+          if (attempt >= retryDelaysMs.length) throw error;
+          await pause(retryDelaysMs[attempt], signal);
+        }
+      }
       if (address !== url && [401, 403, 404, 410].includes(result.status)) {
         // The redirect target has expired: ask the original link again.
         address = url;
         result = await request(from, to - 1, signal);
+        bytes = null;
         if (result.redirected && result.url) address = result.url;
       }
       if (result.status !== 206 && !(result.status === 200 && from === 0 && to === size)) {
         throw new Error(`Range read failed with HTTP ${result.status}`);
       }
-      const bytes = new Uint8Array(await result.arrayBuffer());
+      bytes ||= new Uint8Array(await result.arrayBuffer());
       const exact = bytes.length > to - from ? bytes.subarray(0, to - from) : bytes;
       if (to - from <= 256 * 1024) {
         remember(from, exact);
