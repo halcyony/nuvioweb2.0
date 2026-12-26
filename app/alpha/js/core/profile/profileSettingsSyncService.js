@@ -2046,6 +2046,23 @@ function buildComparableFeaturesFromLocal(profileId) {
   }, {});
 }
 
+// Chosen features as plain values, for "Set up another phone". What may leave
+// the device is decided by the field list in core/setup/setupLink.js.
+export function exportProfileSettingsFeatures(profileId, featureNames = []) {
+  return Object.fromEntries(
+    featureNames
+      .filter((featureName) => SUPPORTED_FEATURE_NAMES.includes(featureName))
+      .map((featureName) => [featureName, FEATURE_ADAPTERS[featureName].export(profileId)])
+  );
+}
+
+// Writes on this device only: the caller pushes once everything is in place.
+export function importProfileSettingsFeatures(profileId, features = {}) {
+  Object.entries(features)
+    .filter(([featureName]) => SUPPORTED_FEATURE_NAMES.includes(featureName))
+    .forEach(([featureName, payload]) => FEATURE_ADAPTERS[featureName].import(profileId, payload));
+}
+
 function buildComparableSignatureFromBlob(blob = {}) {
   return stableStringify(buildComparableFeaturesFromBlob(blob));
 }

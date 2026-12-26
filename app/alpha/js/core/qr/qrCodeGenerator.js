@@ -34,8 +34,10 @@ function loadQrLibrary() {
 await loadQrLibrary();
 
 export const QrCodeGenerator = {
-  generate(canvas, content, size = 512) {
-    const qr = qrcode(0, "M");
+  // `level` is the QR error correction. A long link needs "L", the only level
+  // that keeps its dots big enough to scan off a phone screen.
+  generate(canvas, content, size = 512, { level = "M" } = {}) {
+    const qr = qrcode(0, level);
     qr.addData(content);
     qr.make();
 

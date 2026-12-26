@@ -902,6 +902,11 @@ const SECTION_META = [
     subtitleKey: "settings.sections.account.subtitle"
   },
   {
+    id: "phoneSetup",
+    labelKey: "phone_setup_share_title",
+    subtitleKey: "phone_setup_nav_subtitle"
+  },
+  {
     id: "profiles",
     labelKey: "settings.sections.profiles.label",
     subtitleKey: "settings.sections.profiles.subtitle"
@@ -966,6 +971,14 @@ const SECTION_META = [
   }
 ];
 
+// The one row that opens a page of its own instead of a section. It sits right
+// under the account, where someone with a new phone in hand will see it.
+const PHONE_SETUP_GROUP = {
+  labelKey: "phone_setup_nav_group",
+  fallback: "New phone",
+  ids: ["phoneSetup"]
+};
+
 // The index reads as one long list otherwise: eleven rows with nothing to say
 // which of them belong together. Account is not in a group -- it is the card
 // above them all.
@@ -984,6 +997,7 @@ const SECTION_GROUPS = [
 // A tint per row, so the eye can find a section by its colour before it has
 // read the label.
 const SECTION_ACCENTS = {
+  phoneSetup: "34 197 94",
   profiles: "139 92 246",
   appearance: "236 72 153",
   layout: "59 130 246",
@@ -999,6 +1013,7 @@ const SECTION_ACCENTS = {
 
 const SECTION_ICONS = {
   account: "person",
+  phoneSetup: "qr_code",
   profiles: "people",
   appearance: "palette",
   layout: "grid_view",
@@ -2802,6 +2817,7 @@ export const SettingsScreen = {
           { labelKey: "settings.sections.account.label", fallback: "Account", ids: ["account"] },
           order
         )}
+        ${this.renderNavGroup(PHONE_SETUP_GROUP, order)}
         ${SECTION_GROUPS.map((group) => this.renderNavGroup(group, order)).join("")}
         ${this.renderUngroupedNavItems(order)}
       `;
@@ -2815,6 +2831,7 @@ export const SettingsScreen = {
         <h1 class="settings-title">${escapeHtml(t("nav.settings", {}, "Settings"))}</h1>
       </header>
       ${this.renderAccountNavCard(order)}
+      ${this.renderNavGroup(PHONE_SETUP_GROUP, order)}
       ${grouped}
       ${ungroupedMarkup}
       <img class="settings-nav-footer-logo" src="assets/brand/app_logo_wordmark.png" alt="Nuvio" />
@@ -2867,7 +2884,7 @@ export const SettingsScreen = {
   // Anything the grouping does not account for still has to appear; a section
   // added later must not fall off the page silently.
   renderUngroupedNavItems(order) {
-    const groupedIds = new Set(SECTION_GROUPS.flatMap((group) => group.ids).concat("account"));
+    const groupedIds = new Set(SECTION_GROUPS.flatMap((group) => group.ids).concat("account", "phoneSetup"));
     const ungrouped = this.visibleSections.filter((item) => !groupedIds.has(item.id));
     if (!ungrouped.length) {
       return "";
@@ -9747,6 +9764,10 @@ export const SettingsScreen = {
   async openSection(sectionId) {
     const id = String(sectionId || "").trim();
     if (!id) {
+      return;
+    }
+    if (id === "phoneSetup") {
+      await Router.navigate("phoneSetupShare");
       return;
     }
     const section =

@@ -9,6 +9,8 @@ const ROUTE_TITLES = {
   library: "Library",
   settings: "Settings",
   settingsSection: "Settings",
+  phoneSetupShare: "Set up another phone",
+  phoneSetup: "Set up this phone",
   profileSelection: "Profiles",
   authSignIn: "Sign In",
   authQrSignIn: "Sign In",
