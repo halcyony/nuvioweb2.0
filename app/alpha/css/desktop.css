@@ -17949,3 +17949,45 @@ html.desktop-browser #detail .detail-morelike-card:focus-visible .detail-morelik
   user-select: none !important;
   -webkit-touch-callout: none !important;
 }
+
+/* Own additions (halcyony): phone polish */
+@media (max-width: 640px) {
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-description {
+    max-height: none;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .desktop-browser .home-screen-shell.home-layout-modern .home-hero-copy .home-hero-title-text {
+    padding-bottom: 0.16em;
+    line-height: 1.1;
+  }
+
+  .desktop-browser #folderDetail .folder-detail-desktop-ambient {
+    inset: 0 0 auto 0;
+    width: 100%;
+    height: 300px;
+    background-size: cover;
+    background-position: center 20%;
+    opacity: 0.34;
+    filter: blur(22px);
+    transform: scale(1.15);
+    -webkit-mask-image: linear-gradient(#000, transparent);
+    mask-image: linear-gradient(#000, transparent);
+  }
+}
+
+/* Own addition: the heading only needs a solid bar once the page has scrolled. */
+.desktop-browser .settings-shell[data-settings-nav-mode]:not([data-settings-header-collapsed="true"]) :is(.settings-nav-index-header, .settings-content-header) {
+  background: transparent;
+}
+
+.desktop-browser .settings-shell[data-settings-nav-mode]:not([data-settings-header-collapsed="true"]) :is(.settings-nav-index-header, .settings-content-header)::after {
+  display: none;
+}
+
+/* Own addition: fade the text out under "more" instead of printing over it. */
+.desktop-browser #detail .series-detail-description:not(.is-expanded) .detail-description-toggle {
+  padding-left: 44px;
+  background: linear-gradient(to right, transparent, var(--detail-bg, var(--bg-color)) 60%);
+}

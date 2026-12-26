@@ -782,6 +782,11 @@ function normalizeAnimatedCollectionAssetUrl(value) {
   return normalized;
 }
 
+// A phone held upright: the hero shows three lines of synopsis and no "more".
+function isCompactHero() {
+  return Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches);
+}
+
 function isCollectionFolderItem(item = {}) {
   return (
     String(item?.heroSource || "").toLowerCase() === "collection" ||
@@ -6933,6 +6938,13 @@ export const HomeScreen = {
       const isModernHeroDescription =
         node.classList.contains("home-hero-description") &&
         Boolean(node.closest(".home-modern-hero-copy"));
+      if (isModernHeroDescription && isCompactHero()) {
+        // On a phone the stylesheet cuts the synopsis at three lines. Fitting
+        // it here together with the "more" button left no text at all.
+        textHost.textContent = sourceText;
+        node.classList.remove("is-truncated");
+        return;
+      }
       const { text: fullText, truncated: wordTrimmed } = isModernHeroDescription
         ? limitTextToWordCount(sourceText, modernHeroDescriptionWordLimit)
         : { text: sourceText, truncated: false };
@@ -6999,7 +7011,7 @@ export const HomeScreen = {
       description.style.maxHeight = "";
       description.style.webkitLineClamp = "";
       description.style.lineClamp = "";
-      if (description.classList.contains("is-empty")) {
+      if (description.classList.contains("is-empty") || isCompactHero()) {
         return;
       }
       const descriptionStyle = getComputedStyle(description);
@@ -7089,7 +7101,7 @@ export const HomeScreen = {
     // stops mid-sentence is worth finishing whatever the screen. The control
     // hides itself when there is nothing left to show, so building it here
     // costs an empty screen nothing.
-    if (description.classList.contains("is-empty")) {
+    if (description.classList.contains("is-empty") || isCompactHero()) {
       description.querySelector(".home-hero-description-toggle")?.remove();
       description.classList.remove("is-expanded");
       return;

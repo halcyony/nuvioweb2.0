@@ -11,6 +11,13 @@ import {
 
 const KEY = "playerSettings";
 
+function isAppleTouchDevice(nav = globalThis.navigator) {
+  return (
+    /iphone|ipad|ipod/i.test(String(nav?.userAgent || "")) ||
+    (nav?.platform === "MacIntel" && Number(nav?.maxTouchPoints || 0) > 1)
+  );
+}
+
 const DEFAULTS = {
   autoplayNextEpisode: false,
   // Legacy Web-only switch. Subtitle startup is controlled by the preferred
@@ -67,7 +74,9 @@ const DEFAULTS = {
   streamAutoPlayTimeoutSeconds: 3,
   // Playback stays in the browser until someone picks a player (Settings or
   // Quick setup). Lenna is recommended there on iPhone, not assumed here.
-  browserExternalPlayer: "disabled",
+  // Safari cannot play MKV, so an iPhone that never chose a player gets VLC.
+  // The hand-off dialog still asks before anything opens.
+  browserExternalPlayer: isAppleTouchDevice() ? "vlc" : "disabled",
   externalPlayerProgress: "automatic",
   // A downloaded file can be played in Nuvio or handed to another app, and the
   // handoff costs a second copy of the file, so the choice is never assumed.

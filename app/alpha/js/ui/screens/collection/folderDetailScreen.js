@@ -645,7 +645,7 @@ function buildEnrichedTmdbItem(baseItem = {}, enriched = {}, settings = {}) {
 async function fetchTmdbSourceItems(source = {}, page = 1) {
   const apiKey = getTmdbApiKey();
   if (!apiKey) {
-    throw new Error("TMDB is not configured");
+    throw new Error("This list comes from TMDB. Add your TMDB key in Settings > Integrations > TMDB.");
   }
   const language = getTmdbLanguage();
   const type = String(source.tmdbSourceType || "").toUpperCase();
