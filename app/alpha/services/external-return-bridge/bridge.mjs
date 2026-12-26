@@ -144,7 +144,13 @@ async function sendReturnPush(subscription, finished, config = pushConfig(), sen
 
 export function createExternalReturnHandler({ store = createExternalReturnStore(), env = process.env, sender = webpush } = {}) {
   return function handleExternalReturn(request, response) {
-    const url = new URL(request.url || "/", "http://external-return.local");
+    let url;
+    try {
+      url = new URL(request.url || "/", "http://external-return.local");
+    } catch (_) {
+      json(response, 400, { found: false, error: "invalid_request" });
+      return;
+    }
     const match = /^\/api\/external-return\/(report|collect)\/([a-f0-9]{32})$/i.exec(url.pathname);
     if (url.pathname === "/api/external-return/health" && request.method === "GET") {
       json(response, 200, { ok: true });

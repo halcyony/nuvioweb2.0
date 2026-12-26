@@ -222,3 +222,10 @@ test("an Automation return sends no notification, makes no offer, and closes its
     assert.doesNotMatch(page, /window.close/);
   });
 });
+
+test("a malformed address is refused instead of stopping the helper", () => {
+  const handler = createExternalReturnHandler();
+  let status = 0;
+  handler({ url: "//[/../api/external-return/health", method: "GET" }, { writeHead: (code) => (status = code), end() {} });
+  assert.equal(status, 400);
+});
