@@ -35,3 +35,19 @@ for (const [name, plan] of Object.entries({
   await expect.poll(async () => { const now = await rows(); now.forEach((row) => seen.add(row)); return now.join(); }, { timeout: 15000, intervals: [100] }).toBe("Moods");
   expect([...seen].filter((row) => /Christmas|Trending/.test(row))).toEqual([]);
 });
+
+test("the hero shows films, never the tiles above them", async ({ page, context }) => {
+  await installFakeAccount(context, { addons: [ADDON] });
+  await context.route(`${ADDON}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname, films = [1, 2, 3].map((n) => ({ id: `tt900000${n}`, type: "movie", name: `Original Film ${n}` }));
+    if (path === "/manifest.json") return route.fulfill({ headers: cors, json: { id: "example.rows", version: "1.0.0", name: "Rows", types: ["movie"], idPrefixes: ["tt"], resources: ["catalog", "meta"], catalogs: [{ type: "movie", id: "Trending", name: "Trending" }] } });
+    return route.fulfill({ headers: cors, json: path.startsWith("/catalog/") ? { metas: films } : { meta: films[0] } });
+  });
+  const folder = (id, title) => ({ id, title, tileShape: "LANDSCAPE", sources: [{ provider: "addon", addonId: "example.rows", addonBaseUrl: ADDON, type: "movie", catalogId: "Trending" }] });
+  await context.route("**/rest/v1/rpc/sync_pull_collections", (route) => route.fulfill({ json: [{ collections_json: [{ id: "moods", title: "Moods", folders: [folder("a", "Heists"), folder("b", "Castles")] }] }] }));
+  await context.route("**/rest/v1/rpc/sync_pull_home_catalog_settings", (route) => route.fulfill({ json: [{ settings_json: { items: [{ ...item(0, "", true), addon_id: "", type: "", is_collection: true, collection_id: "moods" }, item(1, "Trending", true)] }, updated_at: "2026-12-27T00:00:00Z" }] }));
+  await page.goto("/"); await enterPastStartup(page, { expect });
+  await expect(page.locator("#home section[data-row-key]")).toHaveCount(2);
+  await expect(page.locator("#home .home-hero-indicators > *")).toHaveCount(3);
+  await expect(page.locator("#home .home-hero").first()).not.toContainText(/Heists|Castles|Moods/);
+});
