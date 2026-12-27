@@ -1,5 +1,7 @@
 # NuvioWeb agent instructions — Codex / Claude Code
 
+> **Own fork:** read [OWN-FORK.md](OWN-FORK.md) first. It goes before this file.
+
 **Revised 2026-10-21 by the owner.** This file supersedes earlier process rules, including anything in [docs/archive](docs/archive/). Product intent comes from the [PRD](docs/PRD.md), [DECISIONS](docs/DECISIONS.md) and [SECURITY_PRIVACY](docs/SECURITY_PRIVACY.md).
 
 ## Priority: ship a usable public beta
