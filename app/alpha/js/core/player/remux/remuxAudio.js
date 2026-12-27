@@ -100,10 +100,10 @@ function isCommentary(track) {
  */
 export async function openForPlayback(
   url,
-  { fetchImpl, openSource = openHttpSource, canTranscode = canTranscodeInThisBrowser } = {}
+  { fetchImpl, signal, onRetry, openSource = openHttpSource, canTranscode = canTranscodeInThisBrowser } = {}
 ) {
   if (!canRemuxInThisBrowser()) throw new RemuxUnavailableError("no-mse");
-  const source = await openSource(url, { fetchImpl });
+  const source = await openSource(url, { fetchImpl, signal, onRetry });
   const container = sniffContainer(await source.read(0, Math.min(source.size, 64)));
   if (container !== "matroska") return { container, native: true };
   const demuxer = await openMatroska(source);
@@ -202,7 +202,7 @@ export async function probeStreamPlayability(
   } = {}
 ) {
   if (!canRemuxInThisBrowser()) throw new RemuxUnavailableError("no-mse");
-  const source = await openSource(url, { fetchImpl: budgetedFetch(fetchImpl, signal, byteBudget) });
+  const source = await openSource(url, { fetchImpl: budgetedFetch(fetchImpl, signal, byteBudget), signal });
   return inspectSourcePlayability(source, { canTranscode });
 }
 
@@ -213,11 +213,12 @@ export async function inspectSourcePlayability(source, { canTranscode = canTrans
   const demuxer = container === "mp4" ? await openMp4(source) : await openMatroska(source);
   const kind = demuxer.container === "webm" ? "webm" : container;
   const videoTrack = demuxer.tracks.find((track) => track.kind === "video") || null;
-  const audioTracks = demuxer.tracks.filter((track) => track.kind === "audio");
+  const audioTracks = demuxer.tracks.filter((track) => track.kind === "audio" && (kind !== "matroska" || !isCommentary(track)));
   const videoRemuxable = !videoTrack || isRemuxTrackPlayable(videoTrack);
   const convertible = audioTracks.some(isTranscodeCandidate) && (await canTranscode());
   return {
     container: kind,
+    ...(kind === "matroska" && !demuxer.seekable ? { blockedReason: "no-cues" } : {}),
     video: videoTrack
       ? { codec: videoTrack.codec, playable: videoRemuxable || nativeCanPlay(videoTrack, kind) }
       : null,

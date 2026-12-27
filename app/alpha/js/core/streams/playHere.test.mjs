@@ -14,10 +14,10 @@ const truehd = source("thd", "Film 1080p BluRay TrueHD 7.1");
 const plain = source("plain", "Film 1080p");
 const low = source("low", "Film 720p WEB-DL AAC");
 
-test("others: same picture size first, never DTS or TrueHD, five at most", () => {
+test("others: same picture size first, with TrueHD at the end and five at most", () => {
   assert.deepEqual(
     otherSourcesToTry(dts, [truehd, dts, web4k, plain, low, web]).map((s) => s.id),
-    ["web", "plain", "low", "web4k"]
+    ["web", "plain", "low", "web4k", "thd"]
   );
 });
 
@@ -109,4 +109,42 @@ test("a copy that broke gives way to the next usenet copy that can be read, insi
   const found = await findNextCopy({ failed, streams, probe, onFailed: (stream, kind) => noted.push([stream.id, kind]) });
   assert.deepEqual([found.stream.id, found.tried, noted], ["b", 3, [["silent", "format"]]]);
   assert.deepEqual(await findNextCopy({ failed, streams, probe, left: 2 }), { stream: null, tried: 2 });
+});
+
+for (const codec of ["DTS", "TrueHD"]) {
+  test(`a ${codec} label ranks the copy last but its AAC can still win`, async () => {
+    const failed = source("failed", "Film 1080p Usenet");
+    const risky = source("risky", `Film 1080p Usenet ${codec} AAC`);
+    const regular = source("regular", "Film 720p Usenet AAC");
+    const looked = [];
+    const found = await findNextCopy({ failed, streams: [risky, regular], probe: async (url) => {
+      looked.push(url);
+      return url === risky.url ? good : badSound;
+    } });
+    assert.deepEqual(looked, [regular.url, risky.url]);
+    assert.equal(found.stream, risky);
+  });
+}
+
+test("an unreachable usenet copy is a delivery failure even when the browser reports CORS", async () => {
+  const selected = source("unreachable", "Film Usenet AAC");
+  const probe = async () => { throw Object.assign(new TypeError("Failed to fetch"), { reason: "cors" }); };
+  const choice = await chooseSourceToPlayHere({ selected, probe, mustRead: true });
+  assert.equal(wasNotDelivered(choice.reasons, { includeCors: true }), true);
+  assert.equal(wasNotDelivered(choice.reasons), false);
+});
+
+test("an expired recovery cancels its pending probe and skips the next copy", async () => {
+  const controller = new AbortController();
+  let pending;
+  const failed = source("failed", "Film Usenet");
+  const found = findNextCopy({
+    failed,
+    streams: [source("waiting", "Film Usenet"), source("next", "Film Usenet")],
+    signal: controller.signal,
+    probe: (_url, { signal }) => { pending = signal; return new Promise(() => {}); }
+  });
+  controller.abort();
+  assert.equal(pending.aborted, true);
+  assert.deepEqual(await found, { stream: null, tried: 1 });
 });

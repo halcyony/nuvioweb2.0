@@ -40,6 +40,7 @@ import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
 import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
 import { MAX_OTHER_SOURCES, findNextCopy, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
+import { combineAbortSignals } from "../../../core/network/combineAbortSignals.js";
 import { selectAutoPlayStream } from "../../../core/streams/streamAutoPlaySelector.js";
 import { fullSubtitleScore, saysFullDialogue, withFullSubtitles } from "../../../core/player/fullSubtitles.js";
 import { metaRepository } from "../../../data/repository/metaRepository.js";
@@ -2437,7 +2438,7 @@ export const PlayerScreen = {
       });
       void this.startPlayerControllerPlayback(
         this.activePlaybackUrl,
-        this.buildPlaybackContext(sourceCandidate),
+        { ...this.buildPlaybackContext(sourceCandidate), recoveryRemainingMs: params.recoveryRemainingMs },
         { mountToken, sourceCandidate }
       );
       this.loadManifestTrackDataForCurrentStream(this.activePlaybackUrl);
@@ -2566,7 +2567,8 @@ export const PlayerScreen = {
       streamIdentity: streamCandidate
         ? buildStreamResumeIdentity(streamCandidate) || streamMergeKey(streamCandidate) || null
         : null,
-      offlinePlayback: Boolean(this.offlineDownloadId)
+      offlinePlayback: Boolean(this.offlineDownloadId),
+      canRecoverPlayback: Boolean(Environment.isBrowser() && !this.offlineObjectUrl && isUsenetSource(streamCandidate))
     };
   },
 
@@ -8550,6 +8552,7 @@ export const PlayerScreen = {
       if (this.isStartupErrorVisible()) {
         return;
       }
+      if (!video.paused) PlayerController.beginPlaybackRecovery();
       this.dismissPauseOverlay();
       this.loadingVisible = true;
       this.updateLoadingVisibility();
@@ -8564,6 +8567,7 @@ export const PlayerScreen = {
       if (this.isStartupErrorVisible()) {
         return;
       }
+      PlayerController.setPlaybackRecoveryPaused(false);
       if (this.seekLoading) {
         this.seekLoading = false;
         this.seekLoadingBaselineSeconds = null;
@@ -8619,6 +8623,8 @@ export const PlayerScreen = {
     // instead of a spinner that never ends.
     const onNeedsTap = () => {
       if (this.isStartupErrorVisible()) return;
+      PlayerController.setPlaybackRecoveryPaused(true);
+      this.endNextCopySearch();
       this.releaseStartupAudioGate({ resume: false });
       this.clearPlaybackStallGuard();
       this.paused = true;
@@ -8677,6 +8683,9 @@ export const PlayerScreen = {
       }
       this.clearPlaybackStallGuard();
       this.paused = true;
+      if (video.readyState >= 3 && !video.seeking && !this.pendingPlaybackRestore) {
+        PlayerController.setPlaybackRecoveryPaused(true);
+      }
       this.updateMediaSessionPlaybackState();
       this.setControlsVisible(true, { focus: false });
       this.updateUiTick();
@@ -8688,6 +8697,7 @@ export const PlayerScreen = {
       if (this.isStartupErrorVisible()) {
         return;
       }
+      if (!this.pendingPlaybackRestore && PlayerController.notePlaybackRecoveryProgress()) this.endNextCopySearch();
       if (this.loadingVisible && !this.hasPresentedPlaybackFrame) {
         const playbackPresented = this.markPlaybackPresentedAfterAdvance();
         this.updateLoadingVisibility();
@@ -8745,6 +8755,7 @@ export const PlayerScreen = {
       if (this.isStartupErrorVisible()) {
         return;
       }
+      PlayerController.recoveryProgressTime = null;
       this.attemptPendingPlaybackRestore();
       this.completeSeekLoadingIfReady();
       this.markPlaybackProgress();
@@ -8780,7 +8791,7 @@ export const PlayerScreen = {
       this.seekLoadingBaselineSeconds = null;
       this.seekLoadingTargetSeconds = null;
       const now = Date.now();
-      if (now - Number(this.lastPlaybackErrorAt || 0) < 120) {
+      if (!event?.detail?.recoveryTimedOut && now - Number(this.lastPlaybackErrorAt || 0) < 120) {
         return;
       }
       this.lastPlaybackErrorAt = now;
@@ -8805,6 +8816,11 @@ export const PlayerScreen = {
       // same source the player was actually playing.
       const currentSourceCandidate =
         this.getStreamCandidateByUrl(this.activePlaybackUrl) || this.getCurrentStreamCandidate();
+      const recoveryTimedOut = eventDetail.recoveryTimedOut === true;
+      const timeoutMessage = recoveryTimedOut
+        ? t("player_recovery_timeout", {}, "Playback could not recover within 90 seconds. Choose another source or try again.")
+        : "";
+      if (recoveryTimedOut) this.endNextCopySearch();
       const terminalHlsHttpFailure = isTerminalHlsHttpStatus(eventDetail.hlsResponseCode);
       if (
         !this.hasPresentedPlaybackFrame &&
@@ -8812,7 +8828,7 @@ export const PlayerScreen = {
       ) {
         this.markPlaybackSourceFailed(this.activePlaybackUrl);
         const targetEngine =
-          !sourceElementError &&
+          !recoveryTimedOut && !sourceElementError &&
           !terminalHlsHttpFailure &&
           typeof PlayerController.getAlternativePlaybackEngine === "function"
             ? PlayerController.getAlternativePlaybackEngine(this.activePlaybackUrl)
@@ -8837,9 +8853,9 @@ export const PlayerScreen = {
           });
           return;
         }
-        if (this.tryNextCopy(() => void onError(event))) return;
+        if (!recoveryTimedOut && this.tryNextCopy(() => void onError(event))) return;
         this.markPlaybackSourceFailed(this.activePlaybackUrl);
-        const startupErrorMessage = this.getStartupErrorMessage(
+        const startupErrorMessage = timeoutMessage || this.getStartupErrorMessage(
           mediaErrorCode,
           playbackErrorDetail,
           currentSourceCandidate
@@ -8861,7 +8877,7 @@ export const PlayerScreen = {
         return;
       }
 
-      if (this.tryNextCopy(() => void onError(event))) return;
+      if (!recoveryTimedOut && this.tryNextCopy(() => void onError(event))) return;
       this.markPlaybackSourceFailed(this.activePlaybackUrl);
 
       this.clearPlaybackStallGuard();
@@ -8872,7 +8888,7 @@ export const PlayerScreen = {
       this.updateLoadingVisibility();
       this.setControlsVisible(true, { focus: false });
       this.sourcesError = this.formatPlaybackErrorForSources(
-        `${this.mediaErrorMessage(mediaErrorCode, playbackErrorDetail, currentSourceCandidate)}. Choose another source manually.`,
+        timeoutMessage || `${this.mediaErrorMessage(mediaErrorCode, playbackErrorDetail, currentSourceCandidate)}. Choose another source manually.`,
         {
           mediaErrorCode,
           detail: playbackErrorDetail,
@@ -10699,6 +10715,7 @@ export const PlayerScreen = {
       resetSilentAudioState = true,
       preservePlaybackState = false,
       preservePendingRestore = false,
+      preserveRecovery = false,
       forceEngine = null,
       sourceCandidate: explicitSourceCandidate = null,
       mountToken = null
@@ -10719,6 +10736,7 @@ export const PlayerScreen = {
     }
 
     const previousPlaybackUrl = String(this.activePlaybackUrl || "").trim();
+    if (!preserveRecovery && !forceEngine) this.endNextCopySearch();
     const shouldReplaceBrowserMediaSession = Boolean(
       Environment.isBrowser() &&
       preservePlaybackState &&
@@ -10817,7 +10835,8 @@ export const PlayerScreen = {
     this.lastTrackWarmupAt = Date.now();
     const playbackContext = {
       ...this.buildPlaybackContext(sourceCandidate),
-      forceEngine
+      forceEngine,
+      preserveRecovery: preserveRecovery || Boolean(forceEngine)
     };
     const startPlaybackBeforeAncillaryProbes = Boolean(didReplaceBrowserMediaSession);
     if (startPlaybackBeforeAncillaryProbes) {
@@ -11001,6 +11020,8 @@ export const PlayerScreen = {
 
   endNextCopySearch() {
     if (!this.nextCopySearch) return;
+    this.nextCopySearch.controller.abort();
+    this.nextCopySearch.disposeSignal();
     this.nextCopySearch = null;
     this.showCopyStatus("");
   },
@@ -11026,13 +11047,17 @@ export const PlayerScreen = {
       return true;
     }
     if (this.nextCopyGaveUpFor === url || this.copiesTried >= MAX_OTHER_SOURCES) return false;
+    const recoverySignal = PlayerController.beginPlaybackRecovery();
+    if (recoverySignal?.aborted) return false;
     this.markPlaybackSourceFailed(url);
-    const search = { giveUp, wasPaused: Boolean(this.paused) && this.hasPresentedPlaybackFrame };
+    const controller = new AbortController();
+    const { signal, dispose: disposeSignal } = combineAbortSignals(recoverySignal, controller.signal);
+    const search = { giveUp, wasPaused: Boolean(this.paused) && this.hasPresentedPlaybackFrame, controller, disposeSignal };
     this.nextCopySearch = search;
     const position = () => Math.max(Number(this.getPlaybackCurrentSeconds() || 0), Number(this.pendingPlaybackRestore?.timeSeconds || 0));
     const stoppedAt = position();
     const isCurrent = () => {
-      if (this.nextCopySearch !== search || this.activePlaybackUrl !== url || !this.isActiveMountToken()) return false;
+      if (signal.aborted || this.nextCopySearch !== search || this.activePlaybackUrl !== url || !this.isActiveMountToken()) return false;
       // The copy came back to life by itself.
       return Boolean(search.giveUp) || !this.hasPresentedPlaybackFrame || position() <= stoppedAt + 1;
     };
@@ -11052,7 +11077,7 @@ export const PlayerScreen = {
     );
     const run = async () => {
       // Without a connection every copy looks broken: do not spend looks on it.
-      const online = await fetch("./nuvio.env.js", { cache: "no-store" }).then((answer) => answer.ok, () => false);
+      const online = await fetch("./nuvio.env.js", { cache: "no-store", signal }).then((answer) => answer.ok, () => false);
       if (!online || !isCurrent()) return null;
       const { probeStreamPlayability } = await import("../../../core/player/remux/remuxAudio.js");
       const found = await findNextCopy({
@@ -11061,6 +11086,7 @@ export const PlayerScreen = {
         probe: probeStreamPlayability,
         left: MAX_OTHER_SOURCES - this.copiesTried,
         isCurrent,
+        signal,
         onFailed: rememberFailedCopy,
         onTry: () => {
           this.copiesTried += 1;
@@ -11086,7 +11112,7 @@ export const PlayerScreen = {
         // Another copy could be read, so the connection was not the problem.
         rememberFailedCopy(failed, "broken");
         const resumeAt = Math.max(stoppedAt, position());
-        void this.playStreamCandidate(next, { preservePlaybackState: true });
+        void this.playStreamCandidate(next, { preservePlaybackState: true, preserveRecovery: true });
         this.pendingPlaybackRestore = { ...(this.pendingPlaybackRestore || { attempts: 0, lastAttemptAt: 0 }), paused: search.wasPaused, ...(resumeAt > 1 ? { timeSeconds: resumeAt } : {}) };
       });
     return true;

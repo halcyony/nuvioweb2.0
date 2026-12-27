@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createMemorySource } from "./byteSource.js";
-import { inspectSourcePlayability, probeStreamPlayability } from "./remuxAudio.js";
+import { inspectSourcePlayability, openForPlayback, probeStreamPlayability } from "./remuxAudio.js";
 import { classifyStreamProbe } from "../../streams/streamPlayability.js";
 
 function fixture(name) {
@@ -81,6 +81,24 @@ function rangeFetch(bytes, log) {
       arrayBuffer: async () => slice.slice().buffer
     };
   };
+}
+
+for (const [name, original, replacement, error, reason] of [
+  ["missing index", "1c53bb6b", "1c53bb6c", "no-cues", "no-cues"],
+  ["missing audio", "838102", "838111", "audio-codec", "no-sound"],
+  ["commentary only", "446575747363682041432d33", "436f6d6d656e74206f6e6c79", "audio-codec", "no-sound"]
+]) {
+  test(`Matroska source check and player both reject ${name}`, async (t) => {
+    fakeMse(t, () => true);
+    const bytes = Buffer.from(fixture("ac3-only.mkv"));
+    const marker = Buffer.from(original, "hex");
+    const offset = reason === "no-cues" ? bytes.lastIndexOf(marker) : bytes.indexOf(marker);
+    assert.ok(offset >= 0);
+    bytes.set(Buffer.from(replacement, "hex"), offset);
+    const open = () => createMemorySource(bytes);
+    await assert.rejects(openForPlayback("fixture", { openSource: open }), { reason: error });
+    assert.equal(classifyStreamProbe(await inspectSourcePlayability(open())).reason, reason);
+  });
 }
 
 test("the HTTP check reads only the header and stops at its byte budget", async (t) => {

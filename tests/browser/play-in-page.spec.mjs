@@ -99,6 +99,15 @@ test("when no source can play in the page, the player app opens", async ({ page,
   await expect.poll(() => opened.some((url) => url.startsWith("outplayer:")), { timeout: 20000 }).toBe(true);
 });
 
+test("a usenet source refused by fetch stays on the source list", async ({ page, context }) => {
+  const opened = await start(page, context, [
+    { name: "1080p (nzb)", title: "Film 1080p", url: `${REFUSED}/multi-audio.mkv` }
+  ]);
+  await expect(page.getByText("The selected file could not be reached.", { exact: false })).toBeVisible();
+  await expect(page.locator('#stream [data-action="playStream"]')).toBeVisible();
+  expect(opened.some((url) => url.startsWith("outplayer:"))).toBe(false);
+});
+
 test("the wait offers the list, and Back from the film goes to its page", async ({ page, context }) => {
   const sources = [
     { name: "1080p (nzb)", title: "Film 1080p WEB-DL AAC", url: `${MEDIA}/multi-audio.mkv` },
