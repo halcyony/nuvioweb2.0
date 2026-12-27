@@ -15,6 +15,9 @@ const ROW_LENGTH = 18;
 const MAX_SEEDS = 40;
 const ASKED_SEEDS = 14;
 const ENOUGH = 2.5;
+// What a title somebody rated counts for; a finished one is 1.
+const RATINGS = { favourites: 3, loved: 1.5, notForMe: -1 };
+const ratedIn = (taste) => Object.keys(RATINGS).flatMap((which) => (taste[which] || []).map((title) => ({ title, weight: RATINGS[which] })));
 const DAY = 86400000;
 
 const profileId = () => String(ProfileManager.getActiveProfileId() || "1");
@@ -113,9 +116,9 @@ async function readHistory() {
   return { watched, progress, saved: SavedLibraryStore.listForProfile(profileId()) };
 }
 
-const signatureOf = ({ watched, progress, saved }, { loved = [], notForMe = [] }) => {
+const signatureOf = ({ watched, progress, saved }, taste) => {
   const watchedTitles = new Set([...watched, ...progress].map((item) => item.contentId));
-  return JSON.stringify([VERSION, Math.floor((Date.now() + 8 * 3600000) / DAY), watchedTitles.size, saved.length, loved.map((title) => title.key), notForMe.map((title) => title.key)]);
+  return JSON.stringify([VERSION, Math.floor((Date.now() + 8 * 3600000) / DAY), watchedTitles.size, saved.length, ratedIn(taste).map(({ title, weight }) => `${title.key}=${weight}`)]);
 };
 
 async function cardFor(title) {
@@ -140,25 +143,23 @@ async function build(history, taste) {
   const signals = seedsFromHistory(history);
   // One or two titles say too little to choose rows by.
   const weight = signals.entries.reduce((sum, entry) => sum + Math.max(0, entry.weight), 0);
-  if (weight + (taste.loved || []).length * 1.5 < ENOUGH) return [];
+  const rated = ratedIn(taste);
+  if (rated.reduce((sum, entry) => sum + Math.max(0, entry.weight), weight) < ENOUGH) return [];
   const library = await loadLibrary();
   const ids = LocalStore.get(IDS_KEY, {}) || {};
-  const loved = taste.loved || [];
-  const notForMe = taste.notForMe || [];
   const known = (title) => library.byKey.get(title.key) || title;
   const { entries, seenNames } = signals;
   // Older titles past the limit are still recognised by their names below.
   const resolved = (await inTurns(entries.slice(0, 150), async (entry) => ({ ...entry, title: await resolveTitle(entry, library, ids) }))).filter((entry) => entry.title);
   LocalStore.set(IDS_KEY, ids);
-  const said = new Set([...loved, ...notForMe].map((title) => title.key));
+  const said = new Set(rated.map((entry) => entry.title.key));
   const seeds = [
-    ...loved.map((title) => ({ title: known(title), weight: 1.5, loved: true })),
-    ...notForMe.map((title) => ({ title: known(title), weight: -1 })),
+    ...rated.map(({ title, weight: counts }) => ({ title: known(title), weight: counts, rated: true })),
     ...resolved.filter((entry) => entry.weight && !said.has(entry.title.key)).slice(0, MAX_SEEDS)
   ];
   if (!seeds.some((seed) => seed.weight > 0)) return [];
   const extra = new Map();
-  const asked = [...seeds].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, ASKED_SEEDS + notForMe.length);
+  const asked = [...seeds].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, ASKED_SEEDS + rated.length);
   await inTurns([...new Set([...asked, ...seeds.filter((seed) => !seed.title.tags.length)])], async (seed) => {
     const { type, id } = seed.title;
     const found = await askTmdb(`${type === "movie" ? "movie" : "tv"}/${id}/recommendations`);
@@ -175,7 +176,7 @@ async function build(history, taste) {
 
   // One title a day has its own row, taken from what was liked most lately.
   const liked = seeds.filter((seed) => seed.weight > 0 && seed.title.name && seed.title.tags.length);
-  const lately = liked.filter((seed) => !seed.loved).slice(0, 7);
+  const lately = liked.filter((seed) => !seed.rated).slice(0, 7);
   const turn = (lately.length ? lately : liked)[Math.floor((Date.now() + 8 * 3600000) / DAY) % (lately.length || liked.length || 1)];
   const because = turn ? wanted(turn.title.type, [turn, ...seeds.filter((seed) => seed.weight < 0)]).slice(0, 12) : [];
   const skip = new Set([...seen, ...because.map((title) => title.key)]);
@@ -199,7 +200,7 @@ export const PersonalPicks = {
   // On until somebody switches it off.
   isOn: () => mine().on !== false,
   setOn: (on) => save({ on: Boolean(on) }),
-  /** kind is "loved" or "notForMe". */
+  /** which is "favourites", "loved" or "notForMe". */
   names: (which) => (mine()[which] || []).map(nameOf).filter((name, index, all) => all.indexOf(name) === index),
 
   /** Returns the names nobody could place. */
@@ -221,28 +222,31 @@ export const PersonalPicks = {
       if (!titles.length) unknown.push(typed);
       return titles;
     });
-    save({ [which]: found.flat() });
+    const keys = new Set(found.flat().map((title) => title.key));
+    const others = Object.keys(RATINGS).filter((list) => list !== which);
+    save({
+      ...Object.fromEntries(others.map((list) => [list, (mine()[list] || []).filter((title) => !keys.has(title.key))])),
+      [which]: found.flat()
+    });
     return unknown;
   },
 
-  /** "loved", "notForMe" or "" for one title. id is the one its page was opened with. */
-  thumbFor: (type, id) => ["loved", "notForMe"].find((which) => (mine()[which] || []).some((title) => isSame(title, type, id))) || "",
+  /** "favourites", "loved", "notForMe" or "" for one title. id is the one its page was opened with. */
+  thumbFor: (type, id) => Object.keys(RATINGS).find((which) => (mine()[which] || []).some((title) => isSame(title, type, id))) || "",
 
-  /** Sets a thumb, or takes it away when it was already set. */
+  /** Sets a heart or thumb, or takes it away when it was already set. */
   async setThumb(which, { type, id, tmdbId, name }) {
     const next = PersonalPicks.thumbFor(type, id) === which ? "" : which;
     const without = (list) => (list || []).filter((title) => !isSame(title, type, id));
-    const { loved, notForMe } = mine();
-    const lists = { loved: without(loved), notForMe: without(notForMe) };
+    const taste = mine();
+    const lists = Object.fromEntries(Object.keys(RATINGS).map((list) => [list, without(taste[list])]));
     if (next) {
       const ids = LocalStore.get(IDS_KEY, {}) || {};
       const library = await loadLibrary().catch(() => ({ byKey: new Map() }));
       const title = await resolveTitle({ type, id: tmdbId ? `tmdb:${tmdbId}` : id, name }, library, ids);
       if (!title) return false;
       LocalStore.set(IDS_KEY, ids);
-      const same = (other) => other.key !== title.key;
-      lists.loved = lists.loved.filter(same);
-      lists.notForMe = lists.notForMe.filter(same);
+      Object.keys(lists).forEach((list) => (lists[list] = lists[list].filter((other) => other.key !== title.key)));
       lists[next].push({ key: title.key, type: title.type, id: title.id, name: title.name || name, tags: [], page: String(id) });
     }
     // Rated is dealt with: it leaves the rows at once, the new ones follow.

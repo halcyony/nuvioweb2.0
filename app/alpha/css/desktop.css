@@ -18769,3 +18769,11 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
 @media (max-width: 480px) {
   .desktop-browser #detail .series-detail-actions { flex-wrap: wrap; }
 }
+/* The ratings stay together: they move to a line of their own when it gets narrow. */
+.desktop-browser #detail .detail-ratings { display: inline-flex; gap: 10px; }
+.desktop-browser #detail .series-circle-btn[data-action="heart"].is-selected,
+.desktop-browser #detail .series-circle-btn[data-action="heart"].is-selected.focused {
+  border-color: rgba(255, 59, 72, 0.6);
+  background: rgba(255, 59, 72, 0.16);
+  color: #ff3b48;
+}

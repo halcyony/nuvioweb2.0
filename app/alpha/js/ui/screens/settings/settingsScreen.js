@@ -4392,6 +4392,7 @@ export const SettingsScreen = {
       PersonalPicks.setOn(!PersonalPicks.isOn());
     });
     [
+      ["favourites", "settings_picks_favourites", "Your favourites"],
       ["loved", "settings_picks_loved", "Titles you loved"],
       ["notForMe", "settings_picks_not", "Not for you"]
     ].forEach(([which, key, title]) => {
@@ -5259,7 +5260,7 @@ export const SettingsScreen = {
         title: t(key, {}, title),
         subtitle: unknown.length
           ? t("settings_picks_unknown", { names: unknown.join(", ") }, "Not found: {{names}}")
-          : t("settings_picks_names_subtitle", {}, "The thumb on a title's page adds it here too."),
+          : t("settings_picks_names_subtitle", {}, "The buttons on a title's page add it here too."),
         value: String(PersonalPicks.names(which).length)
       });
     };
@@ -5276,7 +5277,7 @@ export const SettingsScreen = {
             ),
             checked: picksOn
           })}
-          ${picksOn ? picksRow("loved", "settings_picks_loved", "Titles you loved") + picksRow("notForMe", "settings_picks_not", "Not for you") : ""}
+          ${picksOn ? picksRow("favourites", "settings_picks_favourites", "Your favourites") + picksRow("loved", "settings_picks_loved", "Titles you loved") + picksRow("notForMe", "settings_picks_not", "Not for you") : ""}
           ${this.renderCollapsibleRow({
             focusKey: "layout:toggle:homeCatalogs",
             title: t("settings_home_rows_title", {}, "Home rows"),

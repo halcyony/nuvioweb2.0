@@ -986,7 +986,12 @@ function renderWatchedBadgeGlyph(className = "series-watched-badge-svg") {
   return `<svg class="${className}" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17Z" fill="currentColor"/></svg>`;
 }
 
-function renderThumbGlyph(which) {
+const RATING_ACTIONS = { heart: "favourites", thumbUp: "loved", thumbDown: "notForMe" };
+
+function renderThumbGlyph(which, isSet) {
+  if (which === "favourites") {
+    return `<svg class="series-btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6l-1.3-1.2C5.9 15.1 2.8 12.3 2.8 8.8 2.8 6 5 3.9 7.7 3.9c1.6 0 3.2.8 4.3 2 1.1-1.2 2.7-2 4.3-2 2.7 0 4.9 2.1 4.9 4.9 0 3.5-3.1 6.3-7.9 10.6L12 20.6z" fill="${isSet ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  }
   return `<svg class="series-btn-svg" viewBox="0 0 24 24" aria-hidden="true"${which === "notForMe" ? ' style="transform:rotate(180deg)"' : ""}><path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z" fill="currentColor"/></svg>`;
 }
 
@@ -4359,10 +4364,10 @@ export const MetaDetailsScreen = {
               ${renderLibraryGlyph(this.isSavedInLibrary)}
             </button>
             ${showWatchedButton ? `<button class="series-circle-btn focusable${this.isMarkedWatched ? " is-selected" : ""}" data-action="toggleWatched" aria-label="${escapeAttribute(this.isMarkedWatched ? t("common.markUnwatched", {}, "Mark Unwatched") : t("common.markWatched", {}, "Mark Watched"))}">${renderWatchedGlyph(this.isMarkedWatched)}</button>` : ""}
-            ${this.renderThumbs()}
             ${trailerButton}
             ${this.renderHeroOfflineSubtitleButton()}
             ${downloadedIndicator}
+            ${this.renderThumbs()}
           </div>
           ${heroMetaBelowArtwork ? "" : heroMeta}
         </div>
@@ -4375,15 +4380,17 @@ export const MetaDetailsScreen = {
   renderThumbs() {
     if (!Platform.isBrowser() || !PersonalPicks.isOn()) return "";
     const current = PersonalPicks.thumbFor(this.params?.itemType || this.meta?.type, this.params?.itemId);
-    return [
+    const buttons = [
+      ["favourites", "heart", t("detail_heart", {}, "Favourite")],
       ["loved", "thumbUp", t("detail_thumb_up", {}, "Loved it")],
       ["notForMe", "thumbDown", t("detail_thumb_down", {}, "Not for me")]
     ]
       .map(
         ([which, action, label]) =>
-          `<button class="series-circle-btn focusable${current === which ? " is-selected" : ""}" data-action="${action}" aria-pressed="${current === which}" aria-label="${escapeAttribute(label)}" title="${escapeAttribute(label)}">${renderThumbGlyph(which)}</button>`
+          `<button class="series-circle-btn focusable${current === which ? " is-selected" : ""}" data-action="${action}" aria-pressed="${current === which}" aria-label="${escapeAttribute(label)}" title="${escapeAttribute(label)}">${renderThumbGlyph(which, current === which)}</button>`
       )
       .join("");
+    return `<span class="detail-ratings">${buttons}</span>`;
   },
 
   async toggleThumbFromHero(which) {
@@ -8760,6 +8767,7 @@ export const MetaDetailsScreen = {
           "playFromBeginning",
           "toggleLibrary",
           "toggleWatched",
+          "heart",
           "thumbUp",
           "thumbDown",
           "toggleTrailer",
@@ -8781,8 +8789,8 @@ export const MetaDetailsScreen = {
         void this.toggleLibraryFromHero();
       } else if (action === "toggleWatched") {
         void this.toggleWatchedFromHero();
-      } else if (action === "thumbUp" || action === "thumbDown") {
-        void this.toggleThumbFromHero(action === "thumbUp" ? "loved" : "notForMe");
+      } else if (RATING_ACTIONS[action]) {
+        void this.toggleThumbFromHero(RATING_ACTIONS[action]);
       } else if (action === "toggleTrailer") {
         void this.openDesktopTrailerModal();
       } else if (action === "sendOfflineSubtitle") {
@@ -12537,8 +12545,8 @@ export const MetaDetailsScreen = {
       return;
     }
 
-    if (action === "thumbUp" || action === "thumbDown") {
-      await this.toggleThumbFromHero(action === "thumbUp" ? "loved" : "notForMe");
+    if (RATING_ACTIONS[action]) {
+      await this.toggleThumbFromHero(RATING_ACTIONS[action]);
       return;
     }
 

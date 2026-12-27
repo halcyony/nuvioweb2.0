@@ -3144,6 +3144,8 @@
     <string name="picks_because">Because you watched {{title}}</string>
     <string name="picks_series">Series picked for you</string>
     <string name="picks_films">Films picked for you</string>
+    <string name="detail_heart">Favourite</string>
+    <string name="settings_picks_favourites">Your favourites</string>
     <string name="detail_thumb_up">Loved it</string>
     <string name="detail_thumb_down">Not for me</string>
     <string name="settings_picks_title">My picks</string>
@@ -3152,7 +3154,7 @@
     <string name="settings_picks_not">Not for you</string>
     <string name="settings_picks_example">One Piece, House (2004), Monk</string>
     <string name="settings_picks_unknown">Not found: {{names}}</string>
-    <string name="settings_picks_names_subtitle">The thumb on a title\'s page adds it here too.</string>
+    <string name="settings_picks_names_subtitle">The buttons on a title\'s page add it here too.</string>
     <string name="home_line_quiet">{{names}} isn\'t answering</string>
     <string name="home_line_subtitles">{{names}} isn\'t answering, so its subtitles are missing for now.</string>
     <string name="stream_not_here_browser">This browser can\'t play films in the page. Open this address in Safari to watch here.</string>

@@ -58,6 +58,12 @@ test("my picks: fed with titles, shown at the top and switched off again", async
   await page.locator('#home [data-item-title="Monk"]').first().click();
   await page.locator('#detail [data-action="thumbDown"]').click();
   await expect(page.locator('#detail [data-action="thumbDown"]')).toHaveAttribute("aria-pressed", "true");
+  // One title has one rating: the heart takes over from the thumb, and back.
+  await page.locator('#detail [data-action="heart"]').click();
+  await expect(page.locator('#detail [data-action="heart"]')).toHaveCSS("color", "rgb(255, 59, 72)");
+  await expect(page.locator('#detail [data-action="thumbDown"]')).toHaveAttribute("aria-pressed", "false");
+  await page.locator('#detail [data-action="thumbDown"]').click();
+  await expect(page.locator('#detail [data-action="heart"]')).toHaveAttribute("aria-pressed", "false");
   await page.locator("#detail [data-detail-back]").click();
   await expect(page.locator('#home [data-item-title="Monk"]')).toHaveCount(0, { timeout: 15000 });
   await openLayout();
