@@ -1,0 +1,81 @@
+name: Own release
+
+# This fork's own server. A push to custom/setup that changes the app is tested,
+# built and started once; then the `web-stable` and `return-stable` tags move to
+# it. The server looks at those tags by itself: it is never contacted from here.
+
+on:
+  push:
+    branches: [custom/setup]
+    paths: ['app/**', 'tests/**', 'deploy/own/**', '.github/workflows/own-release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: own-release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/custom/setup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/alpha/package-lock.json
+      - run: npm ci
+        env:
+          HUSKY: "0"
+      - run: npm ci
+        working-directory: app/alpha
+      - run: npx eslint js && npm test
+        working-directory: app/alpha
+      - run: npm run build
+        working-directory: app/alpha
+        env:
+          NUVIO_LOCAL_PROPERTIES: ${{ github.workspace }}/tests/fixtures/build.properties
+      - run: npx playwright test -c playwright.lead.config.mjs
+
+  release:
+    needs: test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/nuvioweb2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: echo "SHORT=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - name: Build both images
+        run: |
+          for part in web return; do
+            docker build -f deploy/own/Dockerfile --target $part --build-arg GIT_COMMIT="$GITHUB_SHA" \
+              --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE:$part-$SHORT" .
+          done
+      - run: deploy/own/smoke.sh "$IMAGE:web-$SHORT" "$IMAGE:return-$SHORT" "$SHORT"
+      - name: Publish, then make it the live version
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push -q "$IMAGE:web-$SHORT"
+          docker push -q "$IMAGE:return-$SHORT"
+          for part in return web; do
+            docker tag "$IMAGE:$part-$SHORT" "$IMAGE:$part-stable"
+            docker push -q "$IMAGE:$part-stable"
+          done
+          echo "Live version is now $SHORT. The server takes it within about 10 minutes." >> "$GITHUB_STEP_SUMMARY"

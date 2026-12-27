@@ -1,0 +1,35 @@
+name: Set the live version
+
+# By hand: go back to a version that was released before.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'First 7 characters of the commit'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: own-release
+  cancel-in-progress: false
+
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      COMMIT: ${{ inputs.commit }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/nuvioweb2
+      TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - run: |
+          echo "$COMMIT" | grep -qE '^[0-9a-f]{7}$' || { echo "Give the first 7 characters of the commit"; exit 1; }
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools inspect "$IMAGE:web-$COMMIT" > /dev/null
+          docker buildx imagetools inspect "$IMAGE:return-$COMMIT" > /dev/null
+          for part in return web; do docker buildx imagetools create -t "$IMAGE:$part-stable" "$IMAGE:$part-$COMMIT"; done
