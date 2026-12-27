@@ -596,6 +596,19 @@ async function removeTraktPlaybackForContent(contentId) {
 }
 
 class WatchProgressRepository {
+  rememberStreamIdentity(contentId, videoId, streamIdentity) {
+    if (!streamIdentity) return;
+    const profileId = activeProfileId();
+    const item = WatchProgressStore.listForProfile(profileId).find((row) =>
+      row.contentId === contentId &&
+      (row.videoId || null) === (videoId || null) &&
+      row.source === selectedLocalProgressSource()
+    );
+    if (!item || item.streamIdentity === streamIdentity) return;
+    WatchProgressStore.upsert({ ...item, streamIdentity }, profileId);
+    patchOrInvalidateContinueWatchingDisplaySnapshot(item);
+  }
+
   async saveProgress(progress, { authoritative = false } = {}) {
     if (isSeriesType(progress?.contentType)) {
       ContinueWatchingPreferences.removeDismissedNextUpKeysForContent(
