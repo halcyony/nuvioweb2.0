@@ -2180,6 +2180,7 @@ export const PlayerScreen = {
     this.selectedAddonSubtitleId = null;
     this.startupSubtitlePreferenceApplied = false;
     this.startupSubtitlePreferenceApplying = false;
+    this.subtitleMenuInteracted = false;
     this.startupAudioPreferenceApplied = false;
     this.startupAudioPreferenceApplying = false;
     this.startupAudioFallbackApplied = false;
@@ -10824,8 +10825,12 @@ export const PlayerScreen = {
     this.selectedAddonSubtitleId = null;
     this.selectedSubtitleTrackIndex = -1;
     this.selectedManifestSubtitleTrackId = null;
+    this.subtitleSelectionToken = Number(this.subtitleSelectionToken || 0) + 1;
+    clearTimeout(this.subtitleSelectionTimer);
+    this.subtitleSelectionTimer = null;
     this.startupSubtitlePreferenceApplied = false;
     this.startupSubtitlePreferenceApplying = false;
+    this.subtitleMenuInteracted = false;
     this.startupAudioPreferenceApplied = false;
     this.startupAudioPreferenceApplying = false;
     this.startupAudioFallbackApplied = false;
@@ -11368,8 +11373,8 @@ export const PlayerScreen = {
     this.ensureSupportedAudioTrackSelected();
     if (this.startupTrackPreferenceReady) {
       this.applyStartupAudioPreference();
-      this.applyStartupSubtitlePreference();
     }
+    this.applyStartupSubtitlePreference({ allowSelection: this.startupTrackPreferenceReady });
     this.refreshSubtitleCueStyles();
     this.renderControlButtons();
     if (this.subtitleDialogVisible) {
@@ -12776,18 +12781,6 @@ export const PlayerScreen = {
     this.startupAudioPreferenceRetryDeadline = 0;
   },
 
-  isSubtitlePreferenceDiscoveryPending() {
-    const hasSubtitleOptions = this.collectSubtitleOptionItems().some(
-      (entry) => entry.languageKey !== SUBTITLE_LANGUAGE_OFF_KEY
-    );
-    return Boolean(
-      this.subtitleLoading ||
-      this.manifestLoading ||
-      this.trackDiscoveryInProgress ||
-      (!hasSubtitleOptions && this.isTrackDiscoveryWindowPending())
-    );
-  },
-
   getStartupPreferredSubtitleLanguageKey() {
     const settings = withFullSubtitles(PlayerSettingsStore.get());
     if (!settings.subtitlesEnabled) {
@@ -13224,8 +13217,8 @@ export const PlayerScreen = {
     }
     const targetBase = String(target).split("-")[0];
     const entryBase = String(entry.languageKey || "").split("-")[0];
-    if (targetBase && entryBase && targetBase === entryBase) {
-      return true;
+    if (entryBase && entryBase !== "und") {
+      return targetBase === entryBase;
     }
     const normalizedTitle = normalizeComparableText(entry.title || "");
     const normalizedLabel = normalizeComparableText(entry.languageLabel || "");
@@ -13250,38 +13243,58 @@ export const PlayerScreen = {
     return this.matchesStartupSubtitleTarget(entry, normalizedTarget);
   },
 
-  applyStartupSubtitlePreference() {
-    if (this.startupSubtitlePreferenceApplied || this.startupSubtitlePreferenceApplying) {
+  disableStartupSubtitle() {
+    const offEntry = this.getSubtitleEntries("builtIn").find(
+      (entry) => entry.id === "subtitle-off"
+    ) || { trackIndex: -1 };
+    this.startupSubtitlePreferenceApplying = true;
+    try {
+      this.applySubtitleEntry(offEntry);
+    } finally {
+      this.startupSubtitlePreferenceApplying = false;
+    }
+  },
+
+  applyStartupSubtitlePreference({ allowSelection = true } = {}) {
+    if (this.subtitleMenuInteracted || this.startupSubtitlePreferenceApplying) {
       return false;
     }
 
     const configuredPreferenceMode = this.getStartupSubtitlePreferenceMode();
     const preferredSubtitleTargets = this.getStartupAutoSelectSubtitleLanguageTargets();
+    const forcedTarget = configuredPreferenceMode === "audio-forced"
+      ? this.getStartupForcedSubtitleLanguageTarget()
+      : null;
+    // Forced-only applies when the selected audio matches the subtitle language.
+    const preferenceMode = configuredPreferenceMode === "audio-forced" && !forcedTarget
+      ? "language"
+      : configuredPreferenceMode;
+    const preferredTargets = forcedTarget ? [forcedTarget] : preferredSubtitleTargets;
+    const matches = (entry, target) => forcedTarget
+      ? entry?.isForced && this.matchesStartupSubtitleTargetForForced(entry, target)
+      : this.matchesStartupSubtitleTarget(entry, target);
+    const selectedOption = this.collectSubtitleOptionItems().find(
+      (entry) => entry.selected && entry.languageKey !== SUBTITLE_LANGUAGE_OFF_KEY
+    );
+    const hasSelection = Boolean(
+      selectedOption || this.selectedSubtitleTrackIndex >= 0 ||
+      this.selectedAddonSubtitleId || this.selectedManifestSubtitleTrackId
+    );
+    if (hasSelection && (
+      preferenceMode === "off" ||
+      !preferredTargets.some((target) => matches(selectedOption, target))
+    )) {
+      this.disableStartupSubtitle();
+      if (!allowSelection || preferenceMode === "off") return true;
+    }
+    if (!allowSelection || preferenceMode === "off") return false;
+
     if (
-      configuredPreferenceMode !== "off" &&
       !this.startupAudioPreferenceApplied &&
       this.isAudioPreferenceDiscoveryPending()
     ) {
       return false;
     }
-    const forcedTarget =
-      configuredPreferenceMode === "audio-forced"
-        ? this.getStartupForcedSubtitleLanguageTarget()
-        : null;
-    // Match Android TV: forced-only applies when the selected audio already
-    // matches the subtitle language; foreign audio uses normal subtitles.
-    const preferenceMode =
-      configuredPreferenceMode === "audio-forced" && !forcedTarget
-        ? "language"
-        : configuredPreferenceMode;
-    const preferredTargets =
-      preferenceMode === "audio-forced"
-        ? forcedTarget
-          ? [forcedTarget]
-          : preferredSubtitleTargets
-        : preferredSubtitleTargets;
-    const isStillLoading = this.isSubtitlePreferenceDiscoveryPending();
-
     if (
       this.shouldUseStartupForcedSubtitles() &&
       !this.collectAudioOptionItems().some((entry) => entry.selected && entry.languageKey) &&
@@ -13290,34 +13303,12 @@ export const PlayerScreen = {
       return false;
     }
 
-    if (preferenceMode === "off") {
-      if (
-        this.selectedSubtitleTrackIndex >= 0 ||
-        this.selectedAddonSubtitleId ||
-        this.selectedManifestSubtitleTrackId
-      ) {
-        const offEntry = this.getSubtitleEntries("builtIn").find(
-          (entry) => entry.id === "subtitle-off"
-        ) || { trackIndex: -1 };
-        this.startupSubtitlePreferenceApplying = true;
-        try {
-          this.applySubtitleEntry(offEntry);
-        } finally {
-          this.startupSubtitlePreferenceApplying = false;
-        }
-        this.startupSubtitlePreferenceApplied = true;
-        return true;
-      }
-      if (!isStillLoading) {
-        this.startupSubtitlePreferenceApplied = true;
-        return true;
-      }
+    if (this.startupSubtitlePreferenceApplied && matches(selectedOption, preferredTargets[0])) {
       return false;
     }
 
-    const selectedOption = this.collectSubtitleOptionItems().find(
-      (entry) => entry.selected && entry.languageKey !== SUBTITLE_LANGUAGE_OFF_KEY
-    );
+    // Discovery can finish before a browser or add-on exposes the preferred track.
+    // Keep checking while there is no primary selection and the menu is untouched.
     const preferredOption = this.findStartupPreferredSubtitleOption(
       preferredTargets,
       preferenceMode
@@ -13328,20 +13319,8 @@ export const PlayerScreen = {
     }
 
     if (!preferredOption?.entry) {
-      if (!isStillLoading) {
-        if (preferenceMode === "audio-forced" || selectedOption) {
-          const offEntry = this.getSubtitleEntries("builtIn").find(
-            (entry) => entry.id === "subtitle-off"
-          ) || { trackIndex: -1 };
-          this.startupSubtitlePreferenceApplying = true;
-          try {
-            this.applySubtitleEntry(offEntry);
-          } finally {
-            this.startupSubtitlePreferenceApplying = false;
-          }
-        }
-        this.startupSubtitlePreferenceApplied = true;
-        return true;
+      if (selectedOption && preferredTargets.some((target) => matches(selectedOption, target))) {
+        this.disableStartupSubtitle();
       }
       return false;
     }
@@ -13358,7 +13337,7 @@ export const PlayerScreen = {
     );
     const applied = Boolean(
       appliedOption &&
-      preferredTargets.some((target) => this.matchesStartupSubtitleTarget(appliedOption, target))
+      preferredTargets.some((target) => matches(appliedOption, target))
     );
     this.startupSubtitlePreferenceApplied = applied;
     return applied;
@@ -13516,6 +13495,7 @@ export const PlayerScreen = {
     return String(side || "").toLowerCase() === "plus" ? 1 : -1;
   },
   openSubtitleDialog() {
+    this.subtitleMenuInteracted = true;
     this.cancelSeekPreview({ commit: false });
     this.syncTrackState();
     this.subtitleDialogVisible = true;
@@ -13593,6 +13573,7 @@ export const PlayerScreen = {
       this.cancelSubtitlePointerScrollTransaction();
       return;
     }
+    if (!this.startupSubtitlePreferenceApplying) this.subtitleMenuInteracted = true;
     const selectionToken = Number(this.subtitleSelectionToken || 0) + 1;
     this.subtitleSelectionToken = selectionToken;
     const pointerScrollTransaction = this.subtitlePointerScrollTransaction;
@@ -13751,13 +13732,16 @@ export const PlayerScreen = {
       return;
     }
     const subtitleId = subtitle.id || subtitle.url || `subtitle-${subtitleIndex}`;
-    const isCurrentSelection = () => Number(selectionToken) === Number(this.subtitleSelectionToken);
+    const playbackUrl = this.activePlaybackUrl;
+    const video = PlayerController.video;
+    const isCurrentSelection = () =>
+      Number(selectionToken) === Number(this.subtitleSelectionToken) &&
+      this.activePlaybackUrl === playbackUrl && PlayerController.video === video;
     if (!isCurrentSelection()) {
       this.settleSubtitlePointerScrollTransaction(selectionToken);
       return;
     }
 
-    const video = PlayerController.video;
     if (!video) {
       this.settleSubtitlePointerScrollTransaction(selectionToken);
       return;
