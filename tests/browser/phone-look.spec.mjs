@@ -123,3 +123,13 @@ test("a missing add-on is named after a second try, and Close is remembered", as
   await page.waitForTimeout(7000);
   await expect(page.locator(".home-notice")).toHaveCount(0);
 });
+
+test("a subtitle add-on that does not answer says nothing on Home", async ({ page, context }) => {
+  await installFakeAccount(context, { addons: [ADDON, "https://opensubtitles-v3.strem.io"] });
+  await rows(context);
+  await context.route("https://opensubtitles-v3.strem.io/**", (route) => route.abort());
+  await openSignedInHome(page, { expect });
+  await expect(page.locator(".home-hero-description")).toContainText("A long story");
+  await page.waitForTimeout(8000);
+  await expect(page.locator(".home-notice")).toHaveCount(0);
+});

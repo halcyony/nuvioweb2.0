@@ -2,6 +2,7 @@
 import { LocalStore } from "../../../core/storage/localStore.js";
 
 const DISMISSED_KEY = "homeNoticeDismissedAddons";
+const QUIET_KEY = "homeQuietAddons";
 const REACH_TIMEOUT_MS = 6000;
 
 /**
@@ -37,4 +38,22 @@ export function isNoticeDismissed(names) {
 
 export function dismissNotice(names) {
   LocalStore.set(DISMISSED_KEY, [...new Set(names)]);
+}
+
+/** Remembers which add-ons bring only subtitles, for the day one does not load. */
+export function rememberQuietAddons(addons) {
+  const quiet = new Set(LocalStore.get(QUIET_KEY, []));
+  const before = quiet.size;
+  addons.forEach((addon) => {
+    const resources = (addon.resources || []).map((resource) => String(resource?.name || resource || "").toLowerCase());
+    if (resources.length && resources.every((name) => name === "subtitles") && !addon.catalogs?.length) quiet.add(hostName(addon.baseUrl));
+    else quiet.delete(hostName(addon.baseUrl));
+  });
+  if (quiet.size !== before) LocalStore.set(QUIET_KEY, [...quiet]);
+}
+
+/** Home has no rows from a subtitle add-on, so it says nothing when one is missing. */
+export function isQuietAddon(url) {
+  const host = hostName(url);
+  return /(?:^|[.-])opensubtitles/i.test(host) || LocalStore.get(QUIET_KEY, []).includes(host);
 }

@@ -6,7 +6,7 @@ import { watchProgressCardKey } from "../../../domain/model/watchProgress.js";
 import { Router } from "../../navigation/router.js";
 import { ensureSpatialFocusVisible, ScreenUtils } from "../../navigation/screen.js";
 import { addonRepository } from "../../../data/repository/addonRepository.js";
-import { answersOnlyApps, dismissNotice, hostName, isNoticeDismissed } from "./missingAddons.js";
+import { answersOnlyApps, dismissNotice, hostName, isNoticeDismissed, isQuietAddon, rememberQuietAddons } from "./missingAddons.js";
 import { focusHomeNotice, renderHomeNotice, resolveHomeNotice } from "./homeNotice.js";
 import { catalogRepository } from "../../../data/repository/catalogRepository.js";
 import { watchProgressRepository } from "../../../data/repository/watchProgressRepository.js";
@@ -9705,11 +9705,14 @@ export const HomeScreen = {
     // instantly from the snapshot hydrated in mount().
 
     const addons = await addonRepository.getInstalledAddons();
+    rememberQuietAddons(addons);
+    const speaking = (url) => !isQuietAddon(url);
+    const enabledUrls = addonRepository.getInstalledAddonUrls().filter((url) => addonRepository.isAddonEnabled(url));
+    // With only subtitle add-ons there is still nothing to watch: count them then.
+    const counted = enabledUrls.some(speaking) ? speaking : () => true;
     this.homeAddonCounts = {
-      configured: addonRepository
-        .getInstalledAddonUrls()
-        .filter((url) => addonRepository.isAddonEnabled(url)).length,
-      loaded: addons.length
+      configured: enabledUrls.filter(counted).length,
+      loaded: addons.filter((addon) => counted(addon.baseUrl)).length
     };
     this.failedCatalogKeys = new Set();
     this.homeNoticeDismissed = false;
@@ -10305,7 +10308,12 @@ export const HomeScreen = {
     const known = new Set(addons.map((addon) => addonRepository.canonicalizeUrl(addon.baseUrl)));
     const missing = addonRepository
       .getInstalledAddonUrls()
-      .filter((url) => addonRepository.isAddonEnabled(url) && !known.has(addonRepository.canonicalizeUrl(url)));
+      .filter(
+        (url) =>
+          addonRepository.isAddonEnabled(url) &&
+          !isQuietAddon(url) &&
+          !known.has(addonRepository.canonicalizeUrl(url))
+      );
     this.homeMissingAddons = { checking: false, names: [], onlyApps: false };
     if (!Platform.isBrowser() || !missing.length) return;
     this.homeMissingAddons = { checking: true, names: [], onlyApps: false };
