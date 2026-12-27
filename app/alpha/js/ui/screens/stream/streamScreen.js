@@ -3235,16 +3235,16 @@ export const StreamScreen = {
     if (!selected) {
       return;
     }
-    let copiesTried = 0;
     let failedPlaybackReports = [];
+    let copiesTried = 0;
     if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
       const attempted = [selected];
       const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered), attempted);
       if (!choice) return;
+      selected = choice.stream;
       if (choice.switched) {
         failedPlaybackReports = attempted.slice(0, -1).map((copy) => captureFailedPlaybackReport(playabilityProbeUrl(copy)));
       }
-      selected = choice.stream;
       copiesTried = choice.tried || 0;
       // On iPhone a file that can't be read or played here still has the
       // player app to go to; elsewhere the page is the only player.

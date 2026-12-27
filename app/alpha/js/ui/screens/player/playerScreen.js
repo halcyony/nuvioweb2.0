@@ -36,12 +36,12 @@ import { parentalGuideRepository } from "../../../data/repository/parentalGuideR
 import { skipIntroRepository } from "../../../data/repository/skipIntroRepository.js";
 import { PlayerSettingsStore } from "../../../data/local/playerSettingsStore.js";
 import { StreamBadgeSettingsStore } from "../../../data/local/streamBadgeSettingsStore.js";
+import { captureFailedPlaybackReport, copyPlaybackReport, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
+import { playabilityProbeUrl } from "../../../core/streams/streamPlayability.js";
 import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
 import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
 import { MAX_OTHER_SOURCES, findNextCopy, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
-import { captureFailedPlaybackReport, copyPlaybackReport, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
-import { playabilityProbeUrl } from "../../../core/streams/streamPlayability.js";
 import { selectAutoPlayStream } from "../../../core/streams/streamAutoPlaySelector.js";
 import { fullSubtitleScore, saysFullDialogue, withFullSubtitles } from "../../../core/player/fullSubtitles.js";
 import { metaRepository } from "../../../data/repository/metaRepository.js";
