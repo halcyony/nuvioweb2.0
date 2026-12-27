@@ -86,7 +86,7 @@ import { resolveExternalHandoffMediaUrl } from "../../components/externalHandoff
 import { resolveExternalResumeSeconds } from "../../components/externalPlayerResume.js";
 import { showBrowserExternalPlayerDialog } from "../../components/browserExternalPlayerDialog.js";
 import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
-import { bestStartingSource, chooseSourceToPlayHere, isAnotherTitle, isUsenetSource, wasNotDelivered } from "../../../core/streams/playHere.js";
+import { bestStartingSource, chooseSourceToPlayHere, isAnotherTitle, isUsenetSource, startRecoveryDeadline, wasNotDelivered } from "../../../core/streams/playHere.js";
 import { isTvBrowser } from "../../../platform/tvBrowser.js";
 import { showDialogUnlessPageLeft } from "../../components/directPlayerLaunch.js";
 import { clearExternalPlaybackHandoff } from "../../components/browserExternalPlaybackHandoff.js";
@@ -3085,6 +3085,7 @@ export const StreamScreen = {
     const token = (this.sourceChoiceToken || 0) + 1;
     this.sourceChoiceToken = token;
     const isCurrent = () => this.loadToken === loadToken && this.sourceChoiceToken === token;
+    const recovery = startRecoveryDeadline();
     const slow = setTimeout(() => {
       const label = t("stream_checking_source", {}, "Checking this source…");
       if (isCurrent() && !this.setStartingLabel(label)) this.showStreamToast(label);
@@ -3094,6 +3095,7 @@ export const StreamScreen = {
         selected,
         streams: withoutFailedCopies(streams),
         isCurrent,
+        signal: recovery.signal,
         onFailed: rememberFailedCopy,
         mustRead: Boolean(globalThis.ManagedMediaSource) || getBrowserExternalPlayerPlatform() === "ios",
         probe: async (url, options) =>
@@ -3103,9 +3105,10 @@ export const StreamScreen = {
           if (!this.setStartingLabel(label)) this.showStreamToast(label);
         }
       });
-      return isCurrent() ? choice : null;
+      return isCurrent() ? { ...choice, recoveryStartedAt: recovery.startedAt, timedOut: recovery.signal.aborted } : null;
     } finally {
       clearTimeout(slow);
+      recovery.finish();
     }
   },
 
@@ -3222,11 +3225,23 @@ export const StreamScreen = {
       return;
     }
     let copiesTried = 0;
+    let recoveryStartedAt;
     if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
       const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered));
       if (!choice) return;
+      if (choice.timedOut) {
+        this.showListInstead();
+        this.showStreamToast(t("player_recovery_timeout", {}, "Playback could not recover within 90 seconds. Choose another source or try again."));
+        return;
+      }
+      if (choice.verdict === "no" && isUsenetSource(selected) && wasNotDelivered(choice.reasons.slice(0, 1))) {
+        this.showListInstead();
+        this.showStreamToast(t("stream_selected_not_delivered", {}, "The selected file could not be reached. Try again later or pick another source."));
+        return;
+      }
       selected = choice.stream;
       copiesTried = choice.tried || 0;
+      recoveryStartedAt = choice.recoveryStartedAt;
       // On iPhone a file that can't be read or played here still has the
       // player app to go to; elsewhere the page is the only player.
       if (choice.verdict !== "no" && canPlayFilesHere()) skipExternalRoute = true;
@@ -3357,6 +3372,7 @@ export const StreamScreen = {
       episodes: Array.isArray(this.params?.episodes) ? this.params.episodes : [],
       streamCandidates: playerStreamCandidates,
       copiesTried,
+      recoveryStartedAt,
       preferredStreamId: selected.id,
       playbackSourceContext: selected.streamOrigin || {
         addonId: selected.addonId || "",

@@ -7,11 +7,21 @@ import { classifyStreamProbe, playabilityProbeUrl } from "./streamPlayability.js
 
 // One film may cost this many looks at other copies, before and during it.
 export const MAX_OTHER_SOURCES = 5;
+export const RECOVERY_TIMEOUT_MS = 90_000;
 const LOOK_TIMEOUT_MS = 20000;
 
 // Sound formats no browser plays. Only used to choose which others to try.
 const UNPLAYABLE_SOUND = /\b(?:dts(?:[-. ]?(?:hd|x|es))?|truehd)\b/i;
 const HAS_PLAYABLE_SOUND = /\b(?:aac|ddp?\+?|e-?ac-?3|ac-?3|opus|flac|web-?(?:dl|rip)?)/i;
+
+export function startRecoveryDeadline(startedAt = Date.now(), onExpire = () => {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort();
+    onExpire();
+  }, Math.max(0, startedAt + RECOVERY_TIMEOUT_MS - Date.now()));
+  return { signal: controller.signal, startedAt, finish: () => clearTimeout(timer) };
+}
 
 function sourceText(stream) {
   const raw = stream?.raw || {};
@@ -58,12 +68,14 @@ export function otherSourcesToTry(selected, streams, max = MAX_OTHER_SOURCES) {
       const url = playabilityProbeUrl(stream);
       if (!url || seen.has(url)) return false;
       seen.add(url);
-      return !UNPLAYABLE_SOUND.test(sourceText(stream));
+      return true;
     })
     .map((stream, index) => {
       const resolution = sourceResolution(stream);
       const distance = resolution === wanted ? 0 : resolution && resolution < wanted ? 1 : 2;
-      return { stream, index, rank: (isUsenetSource(stream) ? 0 : 20) + distance * 2 + (HAS_PLAYABLE_SOUND.test(sourceText(stream)) ? 0 : 1) };
+      const text = sourceText(stream);
+      const sound = UNPLAYABLE_SOUND.test(text) ? 40 : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;
+      return { stream, index, rank: (isUsenetSource(stream) ? 0 : 20) + distance * 2 + sound };
     })
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .slice(0, max)
@@ -82,7 +94,7 @@ export function bestStartingSource(streams = []) {
       .filter((stream) => /^https?:\/\//i.test(String(stream?.url || stream?.raw?.url || "")))
       .map((stream, index) => {
         const text = sourceText(stream);
-        const sound = UNPLAYABLE_SOUND.test(text) ? 20 : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;
+        const sound = UNPLAYABLE_SOUND.test(text) ? 40 : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;
         // Links from elsewhere (debrid) usually can't be read by a page.
         const origin = isUsenetSource(stream) ? 0 : 10;
         return { stream, index, rank: origin + (order[sourceResolution(stream)] ?? 2) * 2 + sound };
@@ -92,20 +104,24 @@ export function bestStartingSource(streams = []) {
 }
 
 /** Answers { verdict, why }: "yes", "no", "slow" (no answer in time) or "unknown" (not a plain file, or not readable). */
-async function look(stream, probe, timeoutMs, mustRead) {
+async function look(stream, probe, timeoutMs, mustRead, signal) {
   const url = playabilityProbeUrl(stream);
   const says = (verdict, why = "") => ({ verdict, why });
   if (!url) return says("unknown");
+  if (signal?.aborted) return says("slow");
   const controller = new AbortController();
   let timer;
   let timedOut = false;
+  let cancel;
   const timeout = new Promise((resolve) => {
-    timer = setTimeout(() => {
+    cancel = () => {
       timedOut = true;
       controller.abort();
       resolve(null);
-    }, timeoutMs);
+    };
+    timer = setTimeout(cancel, timeoutMs);
   });
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
     const report = await Promise.race([probe(url, { signal: controller.signal }), timeout]);
     if (timedOut) return says("slow");
@@ -118,10 +134,12 @@ async function look(stream, probe, timeoutMs, mustRead) {
   } catch (error) {
     if (timedOut) return says("slow");
     // Safari can only play an MKV it may read, so "not allowed to read" is a no.
-    if (mustRead && ["cors", "no-range", "no-size", "no-cues"].includes(error?.reason)) return says("no", error.reason);
+    if ((mustRead || isUsenetSource(stream)) && error?.reason === "cors") return says("no", "cors");
+    if (mustRead && ["no-range", "no-size", "no-cues"].includes(error?.reason)) return says("no", error.reason);
     return error?.reason === "http" ? says("no", `http: ${error.message}`) : says("unknown");
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
   }
 }
 
@@ -142,14 +160,16 @@ export async function findNextCopy({
   isCurrent = () => true,
   onTry = () => {},
   onFailed = () => {},
-  timeoutMs = LOOK_TIMEOUT_MS
+  timeoutMs = LOOK_TIMEOUT_MS,
+  signal
 }) {
   let tried = 0;
   for (const stream of otherSourcesToTry(failed, streams.filter(isUsenetSource), left)) {
-    if (!isCurrent()) break;
+    if (signal?.aborted || !isCurrent()) break;
     tried += 1;
     onTry(stream, tried);
-    const answer = await look(stream, probe, timeoutMs, true);
+    const answer = await look(stream, probe, timeoutMs, true, signal);
+    if (signal?.aborted || !isCurrent()) break;
     if (answer.verdict === "yes") return { stream, tried };
     noteFailure(stream, answer.why, onFailed);
   }
@@ -170,18 +190,20 @@ export async function chooseSourceToPlayHere({
   onTryOther = () => {},
   mustRead = false,
   timeoutMs = LOOK_TIMEOUT_MS,
-  onFailed = () => {}
+  onFailed = () => {},
+  signal
 }) {
-  const first = await look(selected, probe, timeoutMs, mustRead);
+  const first = await look(selected, probe, timeoutMs, mustRead, signal);
   if (first.verdict !== "no") return { stream: selected, verdict: first.verdict, switched: false };
   const reasons = [first.why];
   noteFailure(selected, first.why, onFailed);
   let tried = 0;
   for (const stream of otherSourcesToTry(selected, streams)) {
-    if (!isCurrent()) break;
+    if (signal?.aborted || !isCurrent()) break;
     tried += 1;
     onTryOther(stream, tried);
-    const answer = await look(stream, probe, timeoutMs, mustRead);
+    const answer = await look(stream, probe, timeoutMs, mustRead, signal);
+    if (signal?.aborted || !isCurrent()) break;
     if (answer.verdict === "yes") return { stream, verdict: "yes", switched: true, tried };
     reasons.push(answer.why || answer.verdict);
     noteFailure(stream, answer.why, onFailed);
@@ -191,5 +213,5 @@ export async function chooseSourceToPlayHere({
 
 /** True when nothing was wrong with the files, they just never came. */
 export function wasNotDelivered(reasons = []) {
-  return reasons.length > 0 && reasons.every((why) => /^(?:http|slow|no-size)/.test(why));
+  return reasons.length > 0 && reasons.every((why) => /^(?:http|slow|no-size|cors)/.test(why));
 }

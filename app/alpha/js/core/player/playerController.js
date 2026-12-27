@@ -9,6 +9,7 @@ import { hlsJsEngine } from "./engines/hlsJsEngine.js";
 import { dashJsEngine } from "./engines/dashJsEngine.js";
 import { isTerminalHlsHttpStatus } from "./hlsNetworkErrorPolicy.js";
 import { loadStreamingLibs } from "../../runtime/loadStreamingLibs.js";
+import { startRecoveryDeadline } from "../streams/playHere.js";
 
 const MIN_PROGRESS_SYNC_DURATION_MS = 1000;
 const HLS_TRANSIENT_LEVEL_404_RETRY_LIMIT = 2;
@@ -487,6 +488,7 @@ export const PlayerController = {
     const state = this.remuxAudio;
     clearTimeout(state?.waitTimer);
     this.remuxAudio = null;
+    state?.abortController?.abort();
     try {
       state?.session?.destroy();
     } catch (_) {
@@ -982,10 +984,39 @@ export const PlayerController = {
     );
   },
 
+  beginPlaybackRecovery(startedAt) {
+    if (!this.canRecoverPlayback) return null;
+    this.playbackRecovery ||= startRecoveryDeadline(startedAt, () => {
+      this.playRequestToken += 1;
+      this.teardownAdaptiveInstances();
+      this.video.pause();
+      this.video.removeAttribute("src");
+      this.video.load();
+      this.lastPlaybackErrorCode = 4;
+      this.emitVideoEvent("error", { mediaErrorCode: 4, recoveryTimedOut: true });
+    });
+    return this.playbackRecovery.signal;
+  },
+
+  finishPlaybackRecovery() {
+    this.playbackRecovery?.finish();
+    this.playbackRecovery = null;
+    this.recoveryProgressTime = null;
+  },
+
+  notePlaybackRecoveryProgress() {
+    if (!this.playbackRecovery || this.playbackRecovery.signal.aborted || this.video.seeking || this.video.readyState < 3) return false;
+    const time = this.getCurrentTimeSeconds();
+    if (this.recoveryProgressTime == null || time < this.recoveryProgressTime) this.recoveryProgressTime = time;
+    if (time <= this.recoveryProgressTime + 1) return false;
+    this.finishPlaybackRecovery();
+    return true;
+  },
+
   /** Plays an MKV inside the page: read, repackaged and fed to the browser. */
   startRemuxPlayback(url, { mimeType = null, playToken = null, startTime = 0, restarts = 0, waits = 0 } = {}) {
     this.teardownRemuxAudio();
-    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, fromStart: true, startTime };
+    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, fromStart: true, startTime, abortController: new AbortController() };
     this.remuxAudio = state;
     this.playbackEngine = "remux";
     const current = () => this.remuxAudio === state && (playToken === null || this.isPlaybackRequestActive(playToken, url));
@@ -1008,7 +1039,10 @@ export const PlayerController = {
     return import("./remux/remuxAudio.js")
       .then((module) => {
         state.module = module;
-        return module.openForPlayback(url);
+        return module.openForPlayback(url, {
+          signal: state.abortController.signal,
+          onRetry: () => this.beginPlaybackRecovery()
+        });
       })
       .then((probe) => {
         if (!current()) return null;
@@ -1027,6 +1061,7 @@ export const PlayerController = {
           audioTrack: probe.audioTracks[probe.startIndex].track,
           onFatal: (error) => {
             if (!current() || state.session !== session) return;
+            if (this.beginPlaybackRecovery()?.aborted) return;
             const time = this.getCurrentTimeSeconds();
             session.destroy();
             state.session = null;
@@ -1047,8 +1082,7 @@ export const PlayerController = {
       })
       .catch((error) => {
         if (!current()) return;
-        // It was playing a moment ago, so it is the connection: wait for it to
-        // come back (about two minutes), then go on from the same place.
+        // Wait for the connection, within the shared recovery deadline.
         if (restarts > 0 && !["audio-codec", "video-codec"].includes(error?.reason)) {
           if (waits >= 24) {
             failed(error);
@@ -2022,7 +2056,10 @@ export const PlayerController = {
       mediaSourceType = null,
       forceEngine = null,
       streamIdentity = null,
-      offlinePlayback = false
+      offlinePlayback = false,
+      canRecoverPlayback = false,
+      recoveryStartedAt,
+      preserveRecovery = false
     } = {}
   ) {
     if (!this.video) return;
@@ -2030,6 +2067,10 @@ export const PlayerController = {
     const requestedUrl = String(url || "").trim();
     const playToken = Number(this.playRequestToken || 0) + 1;
     this.playRequestToken = playToken;
+    if (!preserveRecovery) this.finishPlaybackRecovery();
+    this.canRecoverPlayback = canRecoverPlayback;
+    this.recoveryProgressTime = null;
+    if (this.beginPlaybackRecovery(recoveryStartedAt)?.aborted) return;
 
     await this.flushCurrentProgress({ allowCloudSync: false });
     if (!this.isPlaybackRequestActive(playToken)) {
@@ -2213,6 +2254,8 @@ export const PlayerController = {
     if (!this.video) return;
 
     this.playRequestToken = Number(this.playRequestToken || 0) + 1;
+    this.finishPlaybackRecovery();
+    this.canRecoverPlayback = false;
     this.setStartupPresentationAudioMuted(false);
     const flushPromise = flushProgress
       ? this.flushCurrentProgress({ forceCloudSync, allowCloudSync })

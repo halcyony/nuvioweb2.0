@@ -43,7 +43,7 @@ function parseTotalSize(contentRange) {
  */
 export async function openHttpSource(
   url,
-  { fetchImpl = globalThis.fetch, headers = {}, retryDelaysMs = RETRY_DELAYS_MS } = {}
+  { fetchImpl = globalThis.fetch, headers = {}, retryDelaysMs = RETRY_DELAYS_MS, signal: sourceSignal, onRetry } = {}
 ) {
   if (typeof fetchImpl !== "function") {
     throw new RemuxUnavailableError("no-fetch");
@@ -57,7 +57,7 @@ export async function openHttpSource(
       mode: "cors",
       credentials: "omit",
       cache: "no-store",
-      signal,
+      signal: signal && sourceSignal ? AbortSignal.any([signal, sourceSignal]) : signal || sourceSignal,
       headers: method === "HEAD" ? { ...headers } : { ...headers, Range: `bytes=${start}-${end}` }
     });
 
@@ -102,6 +102,8 @@ export async function openHttpSource(
     size,
     /** Reads [start, end) and resolves with exactly those bytes (clamped to the file). */
     async read(start, end, { signal } = {}) {
+      if (sourceSignal) signal = signal ? AbortSignal.any([signal, sourceSignal]) : sourceSignal;
+      signal?.throwIfAborted();
       const from = Math.max(0, Math.floor(start));
       const to = Math.min(size, Math.floor(end));
       if (to <= from) {
@@ -125,6 +127,7 @@ export async function openHttpSource(
           // Refused by the checker's own budget, or no longer wanted.
           if (signal?.aborted || error?.name === "AbortError" || error instanceof RemuxUnavailableError) throw error;
           if (attempt >= retryDelaysMs.length) throw error;
+          onRetry?.();
           await pause(retryDelaysMs[attempt], signal);
         }
       }

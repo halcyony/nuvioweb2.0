@@ -12,6 +12,43 @@ const originalDashInstance = PlayerController.dashInstance;
 const originalPlaybackEngine = PlayerController.playbackEngine;
 const originalDashJs = globalThis.dashjs;
 
+test("player recovery spends the original 90-second budget and aborts retries and probes together", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
+  const events = [];
+  let retried = false;
+  const remuxRequest = new AbortController();
+  const player = Object.assign(Object.create(PlayerController), {
+    canRecoverPlayback: true,
+    video: createBrowserPlaybackVideo(async () => {}),
+    emitVideoEvent: (type, detail) => events.push([type, detail])
+  });
+  // The current source already spent 30 seconds retrying before the search starts.
+  const recovery = player.beginPlaybackRecovery();
+  t.mock.timers.tick(30_000);
+  assert.equal(player.beginPlaybackRecovery(), recovery);
+  player.remuxAudio = {
+    abortController: remuxRequest,
+    waitTimer: setTimeout(() => { retried = true; }, 61_000)
+  };
+  let probeSignal;
+  const { findNextCopy } = await import("../streams/playHere.js");
+  const search = findNextCopy({
+    streams: [{ title: "Usenet", url: "https://example.invalid/other.mkv" }],
+    probe: (_url, { signal }) => { probeSignal = signal; return new Promise(() => {}); },
+    timeoutMs: 80_000,
+    signal: recovery
+  });
+  t.mock.timers.tick(59_999);
+  assert.equal(probeSignal.aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(probeSignal.aborted, true);
+  assert.equal(remuxRequest.signal.aborted, true);
+  assert.deepEqual(events, [["error", { mediaErrorCode: 4, recoveryTimedOut: true }]]);
+  assert.deepEqual(await search, { stream: null, tried: 1 });
+  t.mock.timers.tick(10_000);
+  assert.equal(retried, false);
+});
+
 function createBrowserPlaybackVideo(play) {
   const listeners = new Map();
   return {

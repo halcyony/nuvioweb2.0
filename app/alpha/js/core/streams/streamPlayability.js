@@ -49,6 +49,7 @@ export const PLAYABILITY_LABELS = Object.freeze({
   "plays-here": ["stream_playability_plays_here", "Plays here"],
   "audio-converted": ["stream_playability_audio_converted", "Audio converted"],
   "change-audio": ["stream_playability_change_audio", "Change audio track"],
+  "no-cues": ["stream_playability_no_cues", "File has no seek index"],
   "no-sound": ["stream_playability_no_sound", "No sound here"],
   "video-unplayable": ["stream_playability_video_unplayable", "Video won't play here"]
 });
@@ -62,8 +63,10 @@ export function classifyStreamProbe(probe) {
   if (!probe || typeof probe !== "object") return null;
   const audio = Array.isArray(probe.audio) ? probe.audio : [];
   let reason;
-  if (probe.video && !probe.video.playable) reason = "video-unplayable";
-  else if (!audio.length || audio[0].playable) reason = "plays-here";
+  if (probe.blockedReason === "no-cues") reason = "no-cues";
+  else if (probe.video && !probe.video.playable) reason = "video-unplayable";
+  else if (!audio.length) reason = probe.container === "matroska" ? "no-sound" : "plays-here";
+  else if (audio[0].playable) reason = "plays-here";
   else if (probe.switchable && audio[0].convertible) reason = "audio-converted";
   else if (probe.switchable && audio.some((track) => track.playable || track.convertible))
     reason = "change-audio";
