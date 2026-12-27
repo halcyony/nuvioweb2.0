@@ -45,7 +45,7 @@ jobs:
       - name: Lint and unit tests (some read the build)
         run: npx eslint js && npm test
         working-directory: app/alpha
-      - run: npx playwright test -c playwright.lead.config.mjs
+      - run: npx playwright test -c playwright.own.config.mjs
 
   release:
     needs: test
