@@ -70,7 +70,9 @@ export class AddonRepository {
   }
 
   getActiveStorageProfileId(profileId = null) {
-    const raw = String(profileId ?? ProfileManager.getActiveProfileId() ?? "1").trim();
+    const active = ProfileManager.getActiveProfileId();
+    const shared = ProfileManager.getSetupSharing().addons;
+    const raw = String(profileId ?? (shared ? "1" : active)).trim();
     return raw || "1";
   }
 
@@ -254,6 +256,7 @@ export class AddonRepository {
   }
 
   setAddonEnabledStates(entries = [], options = {}) {
+    if (ProfileManager.getSetupSharing().setup && !options.fromRemote) return false;
     const replace = options?.replace !== false;
     const current = replace ? {} : this.getAddonEnabledStates();
     const next = { ...current };
@@ -303,6 +306,7 @@ export class AddonRepository {
   }
 
   setAddonDisplayNameOverrides(entries = [], options = {}) {
+    if (ProfileManager.getSetupSharing().addons && !options.fromRemote) return false;
     const replace = options?.replace !== false;
     const current = replace ? {} : this.getAddonDisplayNameOverrides();
     const next = { ...current };
@@ -521,6 +525,7 @@ export class AddonRepository {
   }
 
   async addAddon(url) {
+    if (ProfileManager.getSetupSharing().setup) return false;
     const clean = this.normalizeCinemetaUrl(this.canonicalizeUrl(url));
     if (!clean) {
       return;
@@ -544,6 +549,7 @@ export class AddonRepository {
   }
 
   async removeAddon(url) {
+    if (ProfileManager.getSetupSharing().setup) return false;
     const clean = this.normalizeCinemetaUrl(this.canonicalizeUrl(url));
     const before = this.getSyncSnapshot();
     const current = before.urls;
@@ -587,6 +593,7 @@ export class AddonRepository {
   }
 
   async setAddonOrder(urls, options = {}) {
+    if (ProfileManager.getSetupSharing().setup && !options.fromRemote) return false;
     const silent = Boolean(options?.silent);
     const normalized = (urls || [])
       .map((url) => this.normalizeCinemetaUrl(this.canonicalizeUrl(url)))

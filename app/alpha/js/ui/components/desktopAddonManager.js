@@ -1,4 +1,6 @@
 import { AuthManager } from "../../core/auth/authManager.js";
+import { ProfileManager } from "../../core/profile/profileManager.js";
+import { I18n } from "../../i18n/index.js";
 import { StartupSyncService } from "../../core/profile/startupSyncService.js";
 import { bindListReorderDrag, deferWhileReordering } from "./listReorderDrag.js";
 import { addonRepository } from "../../data/repository/addonRepository.js";
@@ -274,6 +276,9 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
     },
 
     render() {
+      if (ProfileManager.getSetupSharing().setup) {
+        return `<p>${escapeHtml(I18n.t("profile_edit_main_setup"))}</p>`;
+      }
       const cards = state.isLoading
         ? '<p class="desktop-addon-empty">Loading installed addons…</p>'
         : state.addons.length

@@ -42,10 +42,11 @@ export function shouldTryProfileTableFallback(error) {
   return message.includes("PGRST202") || message.includes("Could not find the function");
 }
 
-function mapProfileRow(row = {}) {
+function mapProfileRow(row, localProfiles) {
   const profileIndex = Number(row.profile_index || row.profileIndex || row.id || 1);
   const normalizedIndex =
     Number.isFinite(profileIndex) && profileIndex > 0 ? Math.trunc(profileIndex) : 1;
+  const local = localProfiles.find((profile) => profile.profileIndex === normalizedIndex);
   return {
     id: String(normalizedIndex),
     profileIndex: normalizedIndex,
@@ -56,11 +57,11 @@ function mapProfileRow(row = {}) {
     usesPrimaryAddons:
       typeof row.uses_primary_addons === "boolean"
         ? row.uses_primary_addons
-        : Boolean(row.usesPrimaryAddons),
+        : row.usesPrimaryAddons ?? local?.usesPrimaryAddons ?? false,
     usesPrimaryPlugins:
       typeof row.uses_primary_plugins === "boolean"
         ? row.uses_primary_plugins
-        : Boolean(row.usesPrimaryPlugins),
+        : row.usesPrimaryPlugins ?? local?.usesPrimaryPlugins ?? false,
     isPrimary: typeof row.is_primary === "boolean" ? row.is_primary : normalizedIndex === 1
   };
 }
@@ -71,6 +72,7 @@ export const ProfileSyncService = {
       if (!AuthManager.isAuthenticated) {
         return [];
       }
+      const generation = AuthManager.getSessionGeneration();
       let rows = [];
       try {
         rows = await SupabaseApi.rpc(PULL_RPC, {}, true);
@@ -99,7 +101,10 @@ export const ProfileSyncService = {
           );
         }
       }
-      const profiles = (rows || []).map((row) => mapProfileRow(row));
+      if (!AuthManager.isSessionCurrent(generation)) return [];
+      const localProfiles = await ProfileManager.getProfiles();
+      if (!AuthManager.isSessionCurrent(generation)) return [];
+      const profiles = (rows || []).map((row) => mapProfileRow(row, localProfiles));
       if (profiles.length) {
         await ProfileManager.replaceProfiles(profiles);
       }
@@ -110,7 +115,7 @@ export const ProfileSyncService = {
     }
   },
 
-  async push() {
+  async push({ preserveRows = false } = {}) {
     try {
       if (!AuthManager.isAuthenticated) {
         return false;
@@ -173,9 +178,21 @@ export const ProfileSyncService = {
         uses_primary_plugins: Boolean(row.uses_primary_plugins)
       }));
       try {
-        await SupabaseApi.delete(FALLBACK_TABLE, `user_id=eq.${encodeURIComponent(ownerId)}`, true);
+        if (!preserveRows) {
+          await SupabaseApi.delete(FALLBACK_TABLE, `user_id=eq.${encodeURIComponent(ownerId)}`, true);
+        }
         if (fallbackRows.length) {
-          await SupabaseApi.upsert(FALLBACK_TABLE, fallbackRows, "user_id,profile_index", true);
+          try {
+            await SupabaseApi.upsert(FALLBACK_TABLE, fallbackRows, "user_id,profile_index", true);
+          } catch (error) {
+            const unknownFlags = /uses_primary_(addons|plugins)/.test(String(error?.message || ""));
+            if (!preserveRows || error?.code !== "PGRST204" || !unknownFlags) throw error;
+            const unsupportedField = String(error.message).match(/uses_primary_(?:addons|plugins)/)[0];
+            const supportedRows = fallbackRows.map((row) =>
+              Object.fromEntries(Object.entries(row).filter(([key]) => key !== unsupportedField))
+            );
+            await SupabaseApi.upsert(FALLBACK_TABLE, supportedRows, "user_id,profile_index", true);
+          }
         }
       } catch (primaryError) {
         if (!shouldTryLegacyTable(primaryError)) {

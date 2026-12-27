@@ -25,8 +25,8 @@ function normalizeProfile(profile, index = 0) {
     avatarId: profile?.avatarId || profile?.avatar_id || null,
     avatarUrl: String(profile?.avatarUrl || profile?.avatar_url || "").trim() || null,
     isPrimary: Boolean(profile?.isPrimary || normalizedIndex === 1),
-    usesPrimaryAddons: Boolean(profile?.usesPrimaryAddons),
-    usesPrimaryPlugins: Boolean(profile?.usesPrimaryPlugins)
+    usesPrimaryAddons: Boolean(profile?.usesPrimaryAddons ?? profile?.uses_primary_addons),
+    usesPrimaryPlugins: Boolean(profile?.usesPrimaryPlugins ?? profile?.uses_primary_plugins)
   };
 }
 
@@ -179,5 +179,16 @@ export const ProfileManager = {
       return "1";
     }
     return String(raw);
+  },
+
+  getSetupSharing(profileId = this.getActiveProfileId()) {
+    if (String(profileId) === "1") return { addons: false, plugins: false, setup: false };
+    const profiles = LocalStore.get(PROFILES_KEY, []);
+    const profile = (Array.isArray(profiles) ? profiles : []).find(
+      (entry) => String(entry.id ?? entry.profileIndex ?? entry.profile_index) === String(profileId)
+    );
+    const addons = (profile?.usesPrimaryAddons ?? profile?.uses_primary_addons) === true;
+    const plugins = (profile?.usesPrimaryPlugins ?? profile?.uses_primary_plugins) === true;
+    return { addons, plugins, setup: addons && plugins };
   }
 };

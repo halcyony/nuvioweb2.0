@@ -226,6 +226,9 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     },
 
     render() {
+      if (CollectionsStore.isHomeShared()) {
+        return `<p>${escapeHtml(t("profile_edit_main_setup"))}</p>`;
+      }
       const statusClass = state.statusTone ? ` is-${state.statusTone}` : "";
       const rows = state.isLoading
         ? '<p class="desktop-home-catalog-empty">Loading catalogs and collections…</p>'

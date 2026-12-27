@@ -9,6 +9,7 @@ import { HomeCatalogStore } from "../../data/local/homeCatalogStore.js";
 import { CollectionsStore, buildCollectionHomeKey } from "../../data/local/collectionsStore.js";
 import { LayoutPreferences } from "../../data/local/layoutPreferences.js";
 import { ProfileManager } from "./profileManager.js";
+import { SyncHydrationState } from "./syncHydrationState.js";
 import {
   buildCatalogDisableKey,
   buildCatalogOrderKey,
@@ -478,7 +479,7 @@ async function fetchBestRemotePayload(profileId, localPayload) {
   return selected ? withNewestStandaloneSettings(selected, rows) : null;
 }
 
-function applyPayload(profileId, payload = {}) {
+function applyPayload(profileId, payload = {}, { rowsOnly = false } = {}) {
   const sortedItems = (payload.items || [])
     .map((item, index) => normalizeSyncItem(item, index))
     .filter(itemHasIdentity)
@@ -508,7 +509,7 @@ function applyPayload(profileId, payload = {}) {
       },
       { silentSync: true }
     );
-    if (Object.prototype.hasOwnProperty.call(payload, HIDE_UNRELEASED_CONTENT_KEY)) {
+    if (!rowsOnly && Object.prototype.hasOwnProperty.call(payload, HIDE_UNRELEASED_CONTENT_KEY)) {
       LayoutPreferences.setForProfile(
         profileId,
         { hideUnreleasedContent: Boolean(payload.hide_unreleased_content) },
@@ -554,6 +555,21 @@ export const HomeCatalogSettingsSyncService = {
 
   isSyncingFromRemote(profileId = null) {
     return this.syncingFromRemoteProfiles.has(resolveProfileId(profileId));
+  },
+
+  async pullSharedRows(profileId) {
+    const context = await SyncHydrationState.capture(profileId);
+    try {
+      const localPayload = await buildLocalPayload(1);
+      const remote = await retryRead(() => fetchBestRemotePayload(1, localPayload));
+      if (!(await SyncHydrationState.isCurrent(context)) ||
+        !CollectionsStore.isHomeShared(profileId)) return false;
+      applyPayload(1, remote?.payload || {}, { rowsOnly: true });
+      return true;
+    } catch (error) {
+      console.warn("Shared home row settings could not be loaded", error);
+      return false;
+    }
   },
 
   async pushPendingAfterInitialPull(profileId = null) {
@@ -628,6 +644,8 @@ export const HomeCatalogSettingsSyncService = {
       return false;
     }
     const resolvedProfileId = resolveProfileId(profileId);
+    if (CollectionsStore.isHomeShared(resolvedProfileId) ||
+      (resolvedProfileId === 1 && CollectionsStore.isHomeShared())) return false;
     const pushToken = currentPullToken(resolvedProfileId);
     const pendingVersion = pendingPushVersion(pushToken);
     if (this.isSyncingFromRemote(resolvedProfileId)) {
@@ -755,6 +773,7 @@ export const HomeCatalogSettingsSyncService = {
       return Promise.resolve(false);
     }
     const resolvedProfileId = resolveProfileId(profileId);
+    if (CollectionsStore.isHomeShared(resolvedProfileId)) return Promise.resolve(false);
     const pullToken = currentPullToken(resolvedProfileId);
     markPendingPush(pullToken);
     if (!pullToken || !this.completedInitialPullTokens.has(pullToken)) {

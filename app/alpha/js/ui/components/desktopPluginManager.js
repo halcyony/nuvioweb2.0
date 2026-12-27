@@ -1,4 +1,5 @@
 import { AuthManager } from "../../core/auth/authManager.js";
+import { ProfileManager } from "../../core/profile/profileManager.js";
 import { PluginManager } from "../../core/player/pluginManager.js";
 import { PluginSyncService } from "../../core/profile/pluginSyncService.js";
 import { isRepoUrl } from "../../core/plugins/pluginRepo.js";
@@ -369,6 +370,9 @@ export function createDesktopPluginManager({ requestRender } = {}) {
     },
 
     render() {
+      if (ProfileManager.getSetupSharing().setup) {
+        return `<p>${escapeHtml(t("profile_edit_main_setup"))}</p>`;
+      }
       const statusClass = state.statusTone ? ` is-${state.statusTone}` : "";
       const sources = state.isLoading
         ? `<p class="desktop-plugin-empty">${escapeHtml(t("plugin_loading", {}, "Loading plugin repositories…"))}</p>`

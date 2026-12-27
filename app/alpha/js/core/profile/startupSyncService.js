@@ -62,6 +62,20 @@ function settledValue(settled, fallback = null) {
   return settled?.status === "fulfilled" ? settled.value : fallback;
 }
 
+async function pullHomeSetup(profileId, context) {
+  const { addons, plugins } = ProfileManager.getSetupSharing?.(profileId) || {};
+  if (addons && plugins && CollectionsStore.isHomeShared(profileId)) {
+    const own = await CollectionSyncService.pull(profileId, { acceptEmpty: true });
+    if (!(await SyncHydrationState.isCurrent(context))) return false;
+    if (succeeded(own) && CollectionsStore.isHomeShared(profileId)) {
+      await CollectionSyncService.pull(1, { acceptEmpty: true });
+      if (!(await SyncHydrationState.isCurrent(context))) return false;
+      return HomeCatalogSettingsSyncService.pullSharedRows(profileId);
+    }
+  }
+  return HomeCatalogSettingsSyncService.pull(profileId);
+}
+
 // Async work belongs to one start/stop lifecycle, even when profile IDs repeat.
 let lifecycleGeneration = 0;
 let pendingCriticalHydration = null; // { profileId, generation, promise }
@@ -85,7 +99,7 @@ async function hydrateCriticalHomeUncached(resolvedProfileId) {
   const [profileSettings, homeCatalog, addons] = AuthManager.isAuthenticated
     ? await Promise.allSettled([
         ProfileSettingsSyncService.pull(resolvedProfileId),
-        HomeCatalogSettingsSyncService.pull(resolvedProfileId),
+        pullHomeSetup(resolvedProfileId, syncContext),
         LibrarySyncService.pull(),
         // A device new to this account has no tiles yet, and Home without them
         // looks like another app. Later starts show the stored ones at once.

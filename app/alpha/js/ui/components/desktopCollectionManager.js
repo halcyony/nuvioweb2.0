@@ -2,6 +2,7 @@ import { bindListReorderDrag, deferWhileReordering } from "./listReorderDrag.js"
 import { Router } from "../navigation/router.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
 import { CollectionsStore } from "../../data/local/collectionsStore.js";
+import { I18n } from "../../i18n/index.js";
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -84,6 +85,9 @@ export function createDesktopCollectionManager({ requestRender } = {}) {
     toggle() { state.expanded = !state.expanded; load(); },
     get expanded() { return state.expanded; },
     render() {
+      if (CollectionsStore.isHomeShared()) {
+        return `<p>${escapeHtml(I18n.t("profile_edit_main_setup"))}</p>`;
+      }
       const rows = state.collections.length
         ? state.collections.map((collection, index) => `
           <article class="desktop-collection-manager-row" data-desktop-collection-row>

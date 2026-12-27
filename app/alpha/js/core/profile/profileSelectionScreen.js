@@ -836,6 +836,13 @@ export const ProfileSelectionScreen = {
                        tabindex="0"/>
               </label>
 
+              ${this.editorState.profileId !== "1" ? `
+                <button class="profile-editor-action profile-overlay-focusable"
+                        type="button" role="switch" aria-checked="${Boolean(this.editorState.shareSetup)}"
+                        data-action="toggle-share-setup" data-focus-key="editor:share-setup" tabindex="0">
+                  ${escapeHtml(t("profile_share_setup", {}, "Same setup as the main profile"))}
+                </button>
+              ` : ""}
               ${this.renderEditorProfileActions()}
             </div>
 
@@ -1653,6 +1660,7 @@ export const ProfileSelectionScreen = {
     this.deleteProfileId = null;
     this.editorState = {
       mode: "create",
+      shareSetup: true,
       profileId: null,
       originalName: "",
       originalAvatarUrl: null,
@@ -1675,6 +1683,7 @@ export const ProfileSelectionScreen = {
     this.deleteProfileId = null;
     this.editorState = {
       mode: "edit",
+      shareSetup: profile.usesPrimaryAddons && profile.usesPrimaryPlugins,
       profileId: String(profile.id),
       originalName: String(profile.name || ""),
       originalAvatarUrl: String(profile.avatarUrl || "").trim() || null,
@@ -2173,6 +2182,10 @@ export const ProfileSelectionScreen = {
       }
       success = await ProfileManager.updateProfile({
         ...existing,
+        ...(editorState.shareSetupChanged && !existing.isPrimary ? {
+          usesPrimaryAddons: editorState.shareSetup,
+          usesPrimaryPlugins: editorState.shareSetup
+        } : {}),
         name: trimmedName,
         avatarColorHex: editorState.selectedColorHex || getDefaultProfileColor(),
         avatarId: editorState.selectedAvatarId || null,
@@ -2184,6 +2197,8 @@ export const ProfileSelectionScreen = {
     } else {
       success = await ProfileManager.createProfile({
         name: trimmedName,
+        usesPrimaryAddons: editorState.shareSetup === true,
+        usesPrimaryPlugins: editorState.shareSetup === true,
         avatarColorHex: editorState.selectedColorHex || getDefaultProfileColor(),
         avatarId: editorState.selectedAvatarId || null,
         avatarUrl: null
@@ -2191,7 +2206,11 @@ export const ProfileSelectionScreen = {
     }
 
     if (success !== false) {
-      await ProfileSyncService.push();
+      await ProfileSyncService.push({ preserveRows: true });
+      if (editorState.mode === "create" && editorState.shareSetup && focusProfileId) {
+        const { copyPrimaryProfileSettings } = await import("../setup/phoneSetupService.js");
+        await copyPrimaryProfileSettings(focusProfileId);
+      }
       await this.refreshProfilePinStates();
     }
     await this.reloadProfiles(`profile:${focusProfileId}`);
@@ -2249,6 +2268,13 @@ export const ProfileSelectionScreen = {
     }
     if (action === "submit-editor") {
       await this.submitEditor();
+      return;
+    }
+    if (action === "toggle-share-setup" && this.editorState) {
+      this.editorState.shareSetup = !this.editorState.shareSetup;
+      this.editorState.shareSetupChanged = true;
+      this.pendingFocusKey = "editor:share-setup";
+      this.render();
       return;
     }
     if (action === "select-avatar-category" && this.editorState) {

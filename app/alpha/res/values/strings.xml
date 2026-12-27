@@ -1382,6 +1382,8 @@
     <string name="profile_avatar_category_gaming">Gaming</string>
     <string name="profile_add_new">Add Profile</string>
     <string name="profile_cancel">Cancel</string>
+    <string name="profile_share_setup">Same setup as the main profile</string>
+    <string name="profile_edit_main_setup">Edit this setup from the main profile.</string>
     <string name="profile_save">Save</string>
     <string name="profile_pin_title">Profile PIN lock</string>
     <string name="profile_pin_badge">PIN protected</string>

@@ -287,6 +287,11 @@ function setupProviderCredentialForegroundLifecycle() {
     if (!wasBackgrounded) return;
     wasBackgrounded = false;
     ProviderCredentialSyncService.requestForegroundPull();
+    if (AuthManager.isAuthenticated && ProfileManager.getSetupSharing().addons) {
+      void StartupSyncService.hydrateCriticalHome().catch((error) =>
+        console.warn("Shared profile setup refresh failed", error)
+      );
+    }
     // Watching on another device is the whole point of a tracking provider, so
     // coming back to the app has to re-check. Nothing did: the screen stayed
     // mounted the entire time it was backgrounded, so no mount and no layer

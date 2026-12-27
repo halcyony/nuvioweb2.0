@@ -1,6 +1,7 @@
 import { addMissingRows } from "../../core/addons/suggestedRowOrder.js";
 import { createProfileScopedStore } from "./profileScopedStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
+import { CollectionsStore } from "./collectionsStore.js";
 
 const KEY = "homeCatalogPrefs";
 
@@ -97,10 +98,14 @@ export const HomeCatalogStore = {
   },
 
   get() {
-    return store.get();
+    return this.getForProfile(CollectionsStore.getHomeProfileId());
   },
 
   setForProfile(profileId, partial, options = {}) {
+    const resolvedProfileId = String(profileId ?? ProfileManager.getActiveProfileId() ?? "1");
+    if (!options.silentSync && CollectionsStore.isHomeShared(resolvedProfileId)) {
+      return Promise.resolve(false);
+    }
     const current = this.getForProfile(profileId);
     const next = normalizeHomeCatalogPrefs({
       ...current,
@@ -113,7 +118,6 @@ export const HomeCatalogStore = {
     ) {
       return Promise.resolve(null);
     }
-    const resolvedProfileId = String(profileId ?? ProfileManager.getActiveProfileId() ?? "1");
     store.replaceForProfile(profileId, next, options);
     if (!options.silentNotify) {
       notifyChange(resolvedProfileId, options.reason || "set");
@@ -155,7 +159,7 @@ export const HomeCatalogStore = {
     const savedSet = new Set(saved);
     const missing = unique(keys || []).filter((key) => key && !savedSet.has(key));
     const next = addMissingRows(saved, missing, nameByKey);
-    if (!sameArray(current.order, next)) {
+    if (!CollectionsStore.isHomeShared() && !sameArray(current.order, next)) {
       this.set({ order: next }, { silentSync: true, silentNotify: true });
     }
     return next;

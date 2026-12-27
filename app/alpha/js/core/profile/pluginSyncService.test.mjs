@@ -51,7 +51,9 @@ function installDeps({ storedSources, remoteRows = [] }) {
   const calls = { rpc: [], upsert: [], deleted: [] };
   globalThis.__pluginSyncDeps__ = {
     AuthManager: { isAuthenticated: true, getEffectiveUserId: async () => "user-1" },
-    ProfileManager: { getActiveProfileId: () => 1, getProfiles: async () => [] },
+    ProfileManager: {
+      getActiveProfileId: () => 1, getProfiles: async () => [], getSetupSharing: () => ({ plugins: false })
+    },
     LocalStore: { get: (key, fallback) => (store.has(key) ? structuredClone(store.get(key)) : fallback), set: (key, value) => store.set(key, structuredClone(value)) },
     SyncHydrationState: {
       capture: async () => ({}),

@@ -295,7 +295,7 @@ async function saveCollections(profileId, incoming, replace) {
   return CollectionSyncService.push(profileId);
 }
 
-async function saveSettings(profileId, settings) {
+function applyLookSettings(profileId, settings) {
   const { [WEB_LOOK]: look = {}, ...features } = settings;
   importProfileSettingsFeatures(profileId, features);
   const silent = { silentSync: true };
@@ -311,10 +311,35 @@ async function saveSettings(profileId, settings) {
     },
     silent
   );
+}
+
+async function saveSettings(profileId, settings) {
+  applyLookSettings(profileId, settings);
   // Quick Setup asks what the other phone has already answered.
-  ExperienceModeStore.setForProfile(profileId, { addonSetupSkipped: true }, silent);
-  ExperienceModeStore.markQuickSetupSeen(profileId, silent);
+  ExperienceModeStore.setForProfile(profileId, { addonSetupSkipped: true }, { silentSync: true });
+  ExperienceModeStore.markQuickSetupSeen(profileId, { silentSync: true });
   return ProfileSettingsSyncService.push(profileId, { migration: true });
+}
+
+export async function copyPrimaryProfileSettings(profileId) {
+  const context = await SyncHydrationState.capture(profileId);
+  const [key] = await Promise.all([
+    ProviderCredentialSyncService.readTmdbKey(1).catch(() => TmdbSettingsStore.getForProfile(1).apiKey),
+    ProfileSettingsSyncService.pull(1, { readOnly: true }),
+    ProfileSettingsSyncService.pull(profileId, { readOnly: true })
+  ]);
+  if (!(await SyncHydrationState.isCurrent(context))) return;
+  const source = readSettings(1);
+  const settings = { [WEB_LOOK]: source[WEB_LOOK] };
+  for (const { feature, key: field } of SETUP_SETTING_FIELDS) {
+    if (feature === WEB_LOOK || source[feature]?.[field] === undefined) continue;
+    (settings[feature] ??= {})[field] = source[feature][field];
+  }
+  applyLookSettings(profileId, settings);
+  await Promise.all([
+    ProfileSettingsSyncService.push(profileId, { migration: true }),
+    saveTmdbKey(profileId, key, true)
+  ]);
 }
 
 async function saveTmdbKey(profileId, key, replace) {

@@ -189,6 +189,8 @@ export const CollectionSyncService = {
       return false;
     }
     const resolvedProfileId = resolveProfileId(profileId);
+    if (CollectionsStore.isHomeShared(resolvedProfileId) ||
+      (resolvedProfileId === 1 && CollectionsStore.isHomeShared())) return false;
     try {
       const syncContext = context || (await SyncHydrationState.capture(resolvedProfileId));
       if (automatic && !(await SyncHydrationState.allowsAutomaticPush(syncContext, "collections"))) {
@@ -238,7 +240,7 @@ export const CollectionSyncService = {
     }
   },
 
-  async pull(profileId = null, { context = null } = {}) {
+  async pull(profileId = null, { context = null, acceptEmpty = false } = {}) {
     if (!AuthManager.isAuthenticated) {
       return false;
     }
@@ -259,7 +261,7 @@ export const CollectionSyncService = {
         return { result: SyncPullResult.FAILED, items: CollectionsStore.getForProfile(resolvedProfileId) };
       }
       const blob = Array.isArray(rows) ? rows[0] || null : rows || null;
-      if (!blob) {
+      if (!blob && !acceptEmpty) {
         await SyncHydrationState.completePull(syncContext, "collections", SyncPullResult.FAILED);
         return { result: SyncPullResult.FAILED, items: CollectionsStore.getForProfile(resolvedProfileId) };
       }
