@@ -60,6 +60,7 @@ import {
   renderModernHeroMetaLine,
   renderModernHomeLayout
 } from "./modernHomeLayout.js";
+import { isRecommendationRow } from "../../../core/addons/suggestedRowOrder.js";
 import { applySectionScopedUpdate } from "./homeSectionUpdate.js";
 import {
   captureReusableRenderState,
@@ -785,7 +786,7 @@ function normalizeAnimatedCollectionAssetUrl(value) {
 
 // A phone held upright: the hero shows three lines of synopsis and no "more".
 function isCompactHero() {
-  return Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches);
+  return Boolean(globalThis.matchMedia?.("(max-width: 640px), (any-pointer: coarse) and (orientation: portrait)")?.matches);
 }
 
 function isCollectionFolderItem(item = {}) {
@@ -2687,8 +2688,10 @@ export function createPosterCardMarkup(
   // The addon declares the shape of its own artwork on each entry. Following
   // it is the default, because a catalog that ships wide images has already
   // said which way round it wants to be read.
+  const drawnAsTile = layoutMode === "modern" && Boolean(rowData?.drawnAsTiles);
   const useLandscapePoster =
-    layoutMode === "modern" && shouldDrawCardLandscape(cardOrientation, normalized.posterShape);
+    drawnAsTile ||
+    (layoutMode === "modern" && shouldDrawCardLandscape(cardOrientation, normalized.posterShape));
   const landscapeVisualSrc = firstNonEmpty(
     preferredLandscapePosterSrc,
     normalized.background,
@@ -2717,10 +2720,10 @@ export function createPosterCardMarkup(
       );
   const expandedVisualSrc = firstNonEmpty(backdropSrc, posterSrc);
   const expandedClass = isExpanded ? " is-expanded" : "";
-  const landscapeClass = useLandscapePoster ? " is-landscape" : "";
+  const landscapeClass = `${useLandscapePoster ? " is-landscape" : ""}${drawnAsTile ? " is-drawn-as-tile" : ""}`;
   const focusableClass = isLoading ? "" : " focusable";
   const loadingClass = isLoading ? " home-poster-card-loading" : "";
-  const shouldShowLabels = showLabels && !isLoading && !suppressPosterText;
+  const shouldShowLabels = showLabels && !isLoading && !suppressPosterText && !drawnAsTile;
   const watchedBadge =
     !isLoading && isTitleItemWatched(normalized, watchedTitleIds) ? renderTitleWatchedBadge() : "";
   const titleWidths = [116, 128, 104, 132, 120, 140, 110, 124, 136, 112];
@@ -2782,7 +2785,7 @@ export function createPosterCardMarkup(
             ? `
           <div class="home-poster-landscape-copy" aria-hidden="true">
             ${
-              normalized.logo
+              normalized.logo && !drawnAsTile
                 ? // Catalog logo URLs are guessed from the id rather than
                   // listed, so a good share of them 404. A card is better
                   // with no logo than with a hole where one failed.
@@ -9756,11 +9759,13 @@ export const HomeScreen = {
 
     // Seed missing order keys from manifest order before progressive requests
     // can add rows in network-completion order.
-    HomeCatalogStore.ensureOrderKeys(
-      uniqueCatalogDescriptors.map((catalog) =>
-        buildCatalogOrderKey(catalog.addonId, catalog.type, catalog.catalogId)
-      )
+    const catalogNames = new Map(
+      uniqueCatalogDescriptors.map((catalog) => [
+        buildCatalogOrderKey(catalog.addonId, catalog.type, catalog.catalogId),
+        catalog.catalogName
+      ])
     );
+    HomeCatalogStore.ensureOrderKeys([...catalogNames.keys()], catalogNames);
 
     const initialCatalogLoad = this.getInitialCatalogLoadCount();
     const initialDescriptors = uniqueCatalogDescriptors.slice(0, initialCatalogLoad);
@@ -10424,10 +10429,19 @@ export const HomeScreen = {
       [...catalogRows, ...collectionRows].map((row) => [row.homeCatalogKey, row])
     );
     const allKeys = Array.from(rowMap.keys());
-    const orderedKeys = HomeCatalogStore.ensureOrderKeys(allKeys);
+    const orderedKeys = HomeCatalogStore.ensureOrderKeys(
+      allKeys,
+      new Map(Array.from(rowMap, ([key, row]) => [key, row.collectionTitle || row.catalogName]))
+    );
     const homeCatalogPrefs = HomeCatalogStore.get();
     const disabledKeys = new Set(homeCatalogPrefs.disabled || []);
     const customTitles = homeCatalogPrefs.customTitles || {};
+    // Between rows of picture tiles, recommendations are drawn as tiles too.
+    // Without any tiles they stay the posters every other row has.
+    const blend = (row) =>
+      collectionRows.length && row.rowKind !== "collection" && isRecommendationRow(row.catalogName)
+        ? { ...row, drawnAsTiles: true }
+        : row;
     const applyCustomTitle = (row) => {
       const customTitle = String(customTitles[row?.homeCatalogKey] || "").trim();
       return customTitle ? { ...row, catalogName: customTitle } : row;
@@ -10443,6 +10457,7 @@ export const HomeScreen = {
       .map((key) => rowMap.get(key))
       .filter(Boolean)
       .filter((row) => !isRowDisabled(row))
+      .map(blend)
       .map(applyCustomTitle);
     return [...pinnedTopRows, ...orderedRows];
   },

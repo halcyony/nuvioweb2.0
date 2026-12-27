@@ -1,3 +1,4 @@
+import { addMissingRows } from "./suggestedRowOrder.js";
 export function catalogRequiresExtras(catalog) {
   // Catalogs that cannot be requested without extra params (required search,
   // genre, ...) belong to the search/discover screens, not the home screen.
@@ -107,7 +108,11 @@ export function buildOrderedHomeCatalogItems(
     (key, index, array) => array.indexOf(key) === index && entryByKey.has(key)
   );
   const savedSet = new Set(savedValid);
-  const effectiveOrder = [...savedValid, ...defaultOrderKeys.filter((key) => !savedSet.has(key))];
+  const effectiveOrder = addMissingRows(
+    savedValid,
+    defaultOrderKeys.filter((key) => !savedSet.has(key)),
+    new Map(defaultEntries.map((entry) => [entry.key, entry.originalCatalogName]))
+  );
 
   function isEntryDisabled(entry) {
     return disabledSet.has(entry.disableKey) || disabledSet.has(entry.key);

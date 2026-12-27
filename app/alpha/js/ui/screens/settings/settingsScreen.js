@@ -4994,18 +4994,6 @@ export const SettingsScreen = {
           subtitle: t("settings.layout.hideUnreleased.subtitle"),
           checked: Boolean(model.layout.hideUnreleasedContent)
         })}
-        ${
-          isDesktopBrowser
-            ? this.renderCollapsibleRow({
-                focusKey: "layout:toggle:homeCatalogs",
-                title: "Catalogs & Collections",
-                subtitle: "Reorder Home catalog and collection rows.",
-                expanded: Boolean(expanded.homeCatalogs),
-                bodyHtml: expanded.homeCatalogs ? this.desktopHomeCatalogManager?.render() || "" : "",
-                classes: "settings-collapsible-home-catalogs"
-              })
-            : ""
-        }
       </div>
     `;
 
@@ -5239,6 +5227,14 @@ export const SettingsScreen = {
     const desktopLayoutGroups = `
       <div class="settings-group-card settings-group-card-fill">
         <div class="settings-stack">
+          ${this.renderCollapsibleRow({
+            focusKey: "layout:toggle:homeCatalogs",
+            title: t("settings_home_rows_title", {}, "Home rows"),
+            subtitle: t("settings_home_rows_subtitle", {}, "Change the order of the rows on Home, or hide some."),
+            expanded: Boolean(expanded.homeCatalogs),
+            bodyHtml: expanded.homeCatalogs ? this.desktopHomeCatalogManager?.render() || "" : "",
+            classes: "settings-collapsible-home-catalogs"
+          })}
           ${this.renderCollapsibleRow({
             focusKey: "layout:toggle:navPlacement",
             title: t("settings_nav_placement_title", {}, "Navigation"),

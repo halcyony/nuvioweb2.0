@@ -8,7 +8,7 @@ const IPHONE =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
 test.use({ viewport: { width: 428, height: 730 }, userAgent: IPHONE, hasTouch: true, isMobile: true, serviceWorkers: "block" });
 
-async function rows(context) {
+async function rows(context, catalogs = []) {
   await context.addInitScript(() => Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 4 }));
   const film = { id: "tt9000001", type: "movie", name: "Original Fixture", description: "A long story about very little. ".repeat(40) };
   await context.route(`${ADDON}/**`, (route) => {
@@ -16,7 +16,7 @@ async function rows(context) {
     if (path === "/manifest.json")
       return route.fulfill({ headers: cors, json: {
         id: "example.rows", version: "1.0.0", name: "Rows", types: ["movie"], idPrefixes: ["tt"],
-        resources: ["catalog", "meta"], catalogs: [{ type: "movie", id: "films", name: "Films" }]
+        resources: ["catalog", "meta"], catalogs: [{ type: "movie", id: "films", name: "Films" }, ...catalogs]
       } });
     return route.fulfill({ headers: cors, json: path.startsWith("/catalog/") ? { metas: [film] } : { meta: film } });
   });
@@ -58,4 +58,44 @@ test("a tile made of TMDB lists works through the server, without a key on the p
   expect(asked).toContain("/tmdb/3/discover/movie");
   expect(direct).toBe(0);
   expect(account.unexpected).toEqual([]);
+});
+
+test("Home starts in the suggested order, and one arranged by hand gets it from a button", async ({ page, context }) => {
+  const account = await installFakeAccount(context, { addons: [ADDON] });
+  await rows(context, [{ type: "movie", id: "because", name: "Because you watched Inkheart" }]);
+  const tile = (id, title) => ({ id, title, folders: [{
+    id: `${id}-1`, title: `${title} tile`, tileShape: "LANDSCAPE",
+    sources: [{ provider: "addon", addonId: "example.rows", addonBaseUrl: ADDON, type: "movie", catalogId: "films" }]
+  }] });
+  const kept = { home: null };
+  await context.route("**/rest/v1/rpc/sync_pull_collections", (route) =>
+    route.fulfill({ json: [{ collections_json: [tile("d", "Directors"), tile("g", "Genres"), tile("n", "New & Hot"), tile("m", "Made for You")] }] }));
+  await context.route("**/rest/v1/rpc/sync_pull_home_catalog_settings", (route) => route.fulfill({ json: kept.home ? [{ settings_json: kept.home }] : [] }));
+  await context.route("**/rest/v1/rpc/sync_push_home_catalog_settings", (route) => {
+    kept.home = route.request().postDataJSON().p_settings_json;
+    return route.fulfill({ json: null });
+  });
+  await openSignedInHome(page, { expect });
+  const titles = page.locator("#home .home-row-title");
+  await expect(titles).toHaveText([/^New & Hot/, /^Made for You/, "Because you watched Inkheart", /^Genres/, /^Directors/, /^Films/]);
+  expect(account.unexpected).toEqual([]);
+  // Recommendations are drawn as tiles, the same size as the collection's.
+  const width = (selector) => page.locator(selector).first().evaluate((node) => Math.round(node.getBoundingClientRect().width));
+  expect(await width(".is-drawn-as-tile")).toBe(await width(".home-collection-card"));
+  await expect(page.locator(".is-drawn-as-tile .home-poster-landscape-title").first()).toBeVisible();
+
+  const collection = (order, collection_id) => ({ addon_id: "", type: "", catalog_id: "", enabled: true, order, custom_title: "", is_collection: true, collection_id });
+  kept.home = { items: [collection(0, "g"), collection(1, "n"), collection(2, "d"), collection(3, "m")] };
+  await page.evaluate(() => Object.keys(localStorage).filter((key) => /homeCatalog/i.test(key)).forEach((key) => localStorage.removeItem(key)));
+  await openSignedInHome(page, { expect });
+  await expect(titles.first()).toHaveText(/^Genres/);
+  await page.locator(".desktop-navigation").getByText("Settings", { exact: true }).first().click();
+  await page.locator("#settings").getByText("Layout", { exact: true }).first().click();
+  await page.getByText("Home rows", { exact: true }).first().click();
+  await page.getByRole("button", { name: "Use the suggested order" }).click();
+  await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+  const saved = () => (kept.home?.items || []).filter((item) => item.is_collection).sort((a, b) => a.order - b.order).map((item) => item.collection_id).join("");
+  await expect.poll(saved).toBe("nmgd");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(saved).toBe("gndm");
 });

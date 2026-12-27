@@ -78,6 +78,14 @@ function escapeRegExp(value) {
 
 export function formatCatalogRowTitle(catalogName, type, showTypeSuffix = true) {
   const rawBase = String(catalogName || "").trim();
+  // "Because you watched Inkheart" is a whole sentence, and films and series
+  // under one heading only need telling apart when both are there.
+  if (/^because you watched\b/i.test(rawBase)) return rawBase;
+  if (/^ai recommendations?$/i.test(rawBase)) {
+    return String(type || "").toLowerCase() === "series"
+      ? I18n.t("home_picked_series", {}, { fallback: "Series picked for you" })
+      : I18n.t("home_picked_films", {}, { fallback: "Films picked for you" });
+  }
   const base = rawBase ? rawBase.charAt(0).toUpperCase() + rawBase.slice(1) : "";
   const typeLabel = formatContentTypeLabel(type || "movie", "movie");
   if (!base) {

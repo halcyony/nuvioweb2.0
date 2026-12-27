@@ -3132,6 +3132,12 @@
     <string name="settings.playback.webStartsByItself.title">Start playing by itself</string>
     <string name="settings.playback.webStartsByItself.subtitle">Play starts the best source, and the next episode follows. Turn off to choose from the list every time.</string>
     <string name="player_tap_to_play">Tap to play</string>
+    <string name="home_catalogs_suggested_use">Use the suggested order</string>
+    <string name="home_catalogs_suggested_undo">Undo</string>
+    <string name="home_picked_series">Series picked for you</string>
+    <string name="home_picked_films">Films picked for you</string>
+    <string name="settings_home_rows_title">Home rows</string>
+    <string name="settings_home_rows_subtitle">Change the order of the rows on Home, or hide some.</string>
     <string name="stream_not_here_browser">This browser can\'t play films in the page. Open this address in Safari to watch here.</string>
     <string name="stream_not_here_link">This source can\'t be read by a web page, so it needs a player app.</string>
     <string name="stream_none_plays_here">None of these can play in the page, so your player app opens instead.</string>

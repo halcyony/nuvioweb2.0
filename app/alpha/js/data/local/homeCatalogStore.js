@@ -1,3 +1,4 @@
+import { addMissingRows } from "../../core/addons/suggestedRowOrder.js";
 import { createProfileScopedStore } from "./profileScopedStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
 
@@ -147,12 +148,13 @@ export const HomeCatalogStore = {
     return this.set({ customTitles: normalizeCustomTitles(customTitles) }, options);
   },
 
-  ensureOrderKeys(keys) {
+  /** `nameByKey` lets rows nobody arranged yet start in the suggested order. */
+  ensureOrderKeys(keys, nameByKey = new Map()) {
     const current = this.get();
     const saved = unique(current.order || []).filter(Boolean);
     const savedSet = new Set(saved);
     const missing = unique(keys || []).filter((key) => key && !savedSet.has(key));
-    const next = [...saved, ...missing];
+    const next = addMissingRows(saved, missing, nameByKey);
     if (!sameArray(current.order, next)) {
       this.set({ order: next }, { silentSync: true, silentNotify: true });
     }

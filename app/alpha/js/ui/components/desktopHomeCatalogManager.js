@@ -1,10 +1,16 @@
 import { bindListReorderDrag, deferWhileReordering } from "./listReorderDrag.js";
 import { AuthManager } from "../../core/auth/authManager.js";
 import { buildOrderedHomeCatalogItems } from "../../core/addons/homeCatalogs.js";
+import { sortBySuggestedOrder } from "../../core/addons/suggestedRowOrder.js";
+import { I18n } from "../../i18n/index.js";
 import { HomeCatalogStore } from "../../data/local/homeCatalogStore.js";
 import { CollectionsStore } from "../../data/local/collectionsStore.js";
 import { LayoutPreferences } from "../../data/local/layoutPreferences.js";
 import { addonRepository } from "../../data/repository/addonRepository.js";
+
+function t(key, params = {}, fallback = key) {
+  return I18n.t(key, params, { fallback });
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -27,7 +33,8 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     isLoading: false,
     items: [],
     statusMessage: "",
-    statusTone: ""
+    statusTone: "",
+    orderBefore: null
   };
 
   const rerender = async () => {
@@ -110,6 +117,29 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     );
   };
 
+  const useSuggestedOrder = async () => {
+    state.orderBefore = state.items.map((item) => item.key);
+    state.items = sortBySuggestedOrder(state.items, (item) => item.originalCatalogName);
+    await saveOrder();
+  };
+
+  const undoSuggestedOrder = async () => {
+    const before = state.orderBefore || [];
+    state.orderBefore = null;
+    const place = (item) => (before.includes(item.key) ? before.indexOf(item.key) : before.length);
+    state.items = [...state.items].sort((a, b) => place(a) - place(b));
+    await saveOrder();
+  };
+
+  const renderSuggestedOrder = () => {
+    if (state.orderBefore) {
+      return `<button class="desktop-home-catalog-suggest" type="button" data-home-catalog-suggest="undo">${escapeHtml(t("home_catalogs_suggested_undo", {}, "Undo"))}</button>`;
+    }
+    const suggested = sortBySuggestedOrder(state.items, (item) => item.originalCatalogName);
+    if (suggested.every((item, index) => item === state.items[index])) return "";
+    return `<button class="desktop-home-catalog-suggest" type="button" data-home-catalog-suggest="use">${escapeHtml(t("home_catalogs_suggested_use", {}, "Use the suggested order"))}</button>`;
+  };
+
   const toggleVisibility = async (item) => {
     if (!item?.disableKey) return;
     const syncResult = HomeCatalogStore.toggleDisabled(item.disableKey);
@@ -172,7 +202,10 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
       dragOverClass: "is-drag-over",
       bodyClass: "desktop-home-catalog-dragging",
       onMove: moveItem,
-      onDrop: () => saveOrder()
+      onDrop: () => {
+        state.orderBefore = null;
+        return saveOrder();
+      }
     });
   };
 
@@ -212,6 +245,7 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
               }</span>
             </div>
             ${state.statusMessage ? `<p class="desktop-home-catalog-status${statusClass}" role="status">${escapeHtml(state.statusMessage)}</p>` : ""}
+            ${state.isLoading ? "" : renderSuggestedOrder()}
             <div class="desktop-home-catalog-list">${rows}</div>
           </section>
         </div>
@@ -221,6 +255,9 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     bind(container) {
       container.querySelectorAll("[data-home-catalog-toggle]").forEach((node) => {
         node.addEventListener("change", () => void toggleVisibility(state.items[Number(node.dataset.homeCatalogToggle || -1)]));
+      });
+      container.querySelector("[data-home-catalog-suggest]")?.addEventListener("click", (event) => {
+        void (event.currentTarget.dataset.homeCatalogSuggest === "undo" ? undoSuggestedOrder() : useSuggestedOrder());
       });
       bindDrag(container);
     }

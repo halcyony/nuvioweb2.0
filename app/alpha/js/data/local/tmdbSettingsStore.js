@@ -127,7 +127,9 @@ export const TmdbSettingsStore = {
 // runtime configuration. It is intentionally excluded from profile-settings
 // sync because provider credential sync owns this value.
 export function getEffectiveTmdbApiKey() {
-  return getDirectTmdbApiKey() || (TMDB_ON_SERVER ? SERVER_KEY_NAME : "");
+  // The server's key first: a mistyped or expired one on this device would
+  // otherwise empty every TMDB row although the server's works.
+  return TMDB_ON_SERVER ? SERVER_KEY_NAME : getDirectTmdbApiKey();
 }
 
 // Stands in for the key the server adds. Never a key itself.
@@ -138,9 +140,9 @@ export function getDirectTmdbApiKey() {
   return String(TmdbSettingsStore.get().apiKey || "").trim() || String(TMDB_API_KEY || "").trim();
 }
 
-/** Where TMDB requests go: straight there with an own key, else through the server. */
+/** Where TMDB requests go: through the server when it has a key, else straight there. */
 export function getTmdbApiBaseUrl() {
-  return getDirectTmdbApiKey() || !TMDB_ON_SERVER
-    ? "https://api.themoviedb.org/3"
-    : `${globalThis.location?.origin || ""}/tmdb/3`;
+  return TMDB_ON_SERVER
+    ? `${globalThis.location?.origin || ""}/tmdb/3`
+    : "https://api.themoviedb.org/3";
 }
