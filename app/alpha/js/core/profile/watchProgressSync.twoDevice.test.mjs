@@ -193,6 +193,84 @@ const at = (fraction) => Math.round(RUNTIME_MS * fraction);
 const positionsFor = (items, contentId) =>
   items.filter((item) => item.contentId === contentId).map((item) => item.positionMs);
 
+async function builtInPlayer(position) {
+  const { PlayerController } = await import("../player/playerController.js");
+  return {
+    ...PlayerController,
+    currentItemId: movie(0).contentId,
+    video: { currentTime: position / 1000, duration: RUNTIME_MS / 1000, pause() {}, play() {} },
+    setPlaybackRecoveryPaused() {},
+    pushProgressIfDue() {}
+  };
+}
+
+for (const action of ["timer", "hide", "leave a restored position", "hide after a finish", "rewind"]) {
+  test(`a stale built-in player: ${action}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const cloud = createCloud();
+    const a = await createDevice(`idle-a-${action}`, cloud);
+    const b = await createDevice(`idle-b-${action}`, cloud);
+    const player = await builtInPlayer(at(0.3));
+    t.after(() => player.stopProgressSaveTimer());
+    await play(a, movie(0.3));
+    await a.run((service) => service.push());
+    await b.run((service) => service.pull());
+    if (action !== "leave a restored position") {
+      await a.run(async () => {
+        player.startProgressSaveTimer();
+        player.pause();
+        await a.service.push();
+      });
+    } else {
+      player.video.currentTime = 0;
+      player.seekToSeconds(at(0.3) / 1000, { restoringProgress: true });
+    }
+
+    if (action === "hide after a finish") {
+      await finish(b, movie(0.8));
+    } else {
+      await play(b, movie(0.8));
+    }
+    await b.run((service) => service.push());
+
+    await a.run(async (service) => {
+      if (action === "timer") {
+        t.mock.timers.tick(5000);
+        assert.equal(player.progressSaveTimer, null);
+      } else {
+        if (action === "rewind") player.seekToSeconds(at(0.2) / 1000);
+        await player.flushCurrentProgress({ forceCloudSync: true });
+      }
+      await service.push();
+    });
+    assert.equal(
+      cloud.progress.get(movie(0).contentId)?.position,
+      action === "hide after a finish" ? undefined : at(action === "rewind" ? 0.2 : 0.8)
+    );
+  });
+}
+
+test("restoring on a new copy changes the local source without publishing old progress", async () => {
+  const cloud = createCloud();
+  const a = await createDevice("source-a", cloud);
+  const b = await createDevice("source-b", cloud);
+  await play(a, { ...movie(0.3), streamIdentity: "first-copy" });
+  await a.run((service) => service.push());
+  await b.run((service) => service.pull());
+  await play(b, movie(0.8));
+  await b.run((service) => service.push());
+
+  const player = await builtInPlayer(0);
+  player.currentStreamIdentity = "next-copy";
+  await a.run(async (service) => {
+    player.seekToSeconds(at(0.3) / 1000, { restoringProgress: true });
+    await player.flushCurrentProgress({ forceCloudSync: true });
+    await service.push();
+  });
+  assert.equal((await a.localProgress())[0].streamIdentity, "next-copy");
+  assert.equal(cloud.progress.get(movie(0).contentId).position, at(0.8));
+});
+
 test("the harness reaches the real service and a shared cloud", async () => {
   const cloud = createCloud();
   const deviceA = await createDevice("probe", cloud);

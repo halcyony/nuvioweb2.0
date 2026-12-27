@@ -37,6 +37,8 @@ export const PlayerController = {
   currentPlaybackHeaders: {},
   currentPlaybackMediaSourceType: null,
   lastProgressSnapshot: null,
+  lastInternalProgress: null,
+  awaitingProgressRestore: false,
   lastKnownDurationSeconds: 0,
   playbackEngineAttempts: new Map(),
   playRequestToken: 0,
@@ -756,7 +758,7 @@ export const PlayerController = {
     return null;
   },
 
-  seekToSeconds(targetSeconds) {
+  seekToSeconds(targetSeconds, { restoringProgress = false } = {}) {
     const seconds = Number(targetSeconds || 0);
     if (!Number.isFinite(seconds) || seconds < 0) {
       return false;
@@ -767,10 +769,33 @@ export const PlayerController = {
     }
     try {
       this.video.currentTime = seconds;
+      if (restoringProgress) {
+        this.rememberRestoredProgress(seconds);
+      }
       return true;
     } catch (_) {
       return false;
     }
+  },
+
+  rememberRestoredProgress(seconds) {
+    const context = this.createProgressContext();
+    this.lastInternalProgress = {
+      key: this.buildProgressSnapshotKey(context),
+      positionMs: Math.floor(seconds * 1000)
+    };
+    if (!this.shouldSuppressOfflineProgress()) {
+      watchProgressRepository.rememberStreamIdentity(
+        context.itemId, context.videoId, context.streamIdentity
+      );
+    }
+  },
+
+  finishProgressRestore() {
+    if (this.awaitingProgressRestore && !this.lastInternalProgress) {
+      this.rememberRestoredProgress(this.getCurrentTimeSeconds());
+    }
+    this.awaitingProgressRestore = false;
   },
 
   isPlaybackEnded() {
@@ -1980,7 +2005,9 @@ export const PlayerController = {
       const durationMs = Math.floor(this.getDurationSeconds() * 1000);
       const completedMs =
         durationMs > 0 ? durationMs : Math.floor(this.getCurrentTimeSeconds() * 1000);
-      this.flushProgress(completedMs, durationMs > 0 ? durationMs : completedMs, false, context);
+      this.flushProgress(completedMs, durationMs > 0 ? durationMs : completedMs, false, context, {
+        ended: true
+      });
     });
 
     listen("error", (e) => {
@@ -2083,6 +2110,7 @@ export const PlayerController = {
       mediaSourceType = null,
       forceEngine = null,
       streamIdentity = null,
+      awaitingProgressRestore = false,
       offlinePlayback = false,
       canRecoverPlayback = false,
       recoveryRemainingMs,
@@ -2116,6 +2144,8 @@ export const PlayerController = {
     // transition through their initial metadata events.
     this.lastKnownDurationSeconds = 0;
     this.lastProgressSnapshot = null;
+    this.lastInternalProgress = null;
+    this.awaitingProgressRestore = awaitingProgressRestore;
     this.playbackSessionActive = true;
     this.applyStartupAudioGateToVideo();
 
@@ -2221,11 +2251,8 @@ export const PlayerController = {
     this.startProgressSaveTimer();
   },
 
-  // One owner for the periodic save, because three places decide whether it
-  // should be running: play() starts a session, a handoff stops it while
-  // another app owns playback, and resume() takes playback back. When starting
-  // it lived inline in play() alone, resume() after a handoff left it off for
-  // the rest of the session.
+  // Only active playback needs periodic saves. Pausing or handing off leaves
+  // lifecycle saves available for a deliberate seek or a last bit of viewing.
   startProgressSaveTimer() {
     this.stopProgressSaveTimer();
     this.progressSaveTimer = setInterval(() => {
@@ -2250,10 +2277,10 @@ export const PlayerController = {
     if (!this.video) return;
 
     this.setPlaybackRecoveryPaused(true);
-
+    this.video.pause();
+    this.stopProgressSaveTimer();
     this.flushCurrentProgress({ forceCloudSync: true });
 
-    this.video.pause();
     this.isPlaying = false;
   },
 
@@ -2647,7 +2674,7 @@ export const PlayerController = {
     durationMs,
     clear = false,
     context = null,
-    { allowCloudSync = true, externalAuthoritative = false } = {}
+    { allowCloudSync = true, externalAuthoritative = false, ended = false } = {}
   ) {
     const active = context || this.createProgressContext();
     if (!active?.itemId) {
@@ -2659,6 +2686,13 @@ export const PlayerController = {
     const safeDuration = Number(durationMs || 0);
     if (!externalAuthoritative && this.shouldSuppressStaleInternalProgress(active, safePosition))
       return true;
+    const key = PlayerController.buildProgressSnapshotKey(active);
+    if (!externalAuthoritative && !clear && !ended &&
+      (this.awaitingProgressRestore ||
+        (this.lastInternalProgress?.key === key &&
+          this.lastInternalProgress.positionMs === Math.trunc(safePosition)))) {
+      return true;
+    }
     const hasFiniteDuration = Number.isFinite(safeDuration) && safeDuration > 0;
     const hasReachedMinimumSyncPosition =
       Number.isFinite(safePosition) && safePosition >= MIN_PROGRESS_SYNC_DURATION_MS;
@@ -2677,6 +2711,9 @@ export const PlayerController = {
 
     if (clear || isCompleted) {
       if (isCompleted) {
+        if (!externalAuthoritative) {
+          this.lastInternalProgress = { key, positionMs: Math.trunc(safePosition) };
+        }
         return this.completePlayback(active, { allowCloudSync, externalAuthoritative });
       } else {
         await watchProgressRepository.removeProgress(active.itemId, active.videoId || null);
@@ -2695,6 +2732,9 @@ export const PlayerController = {
       return false;
     }
 
+    if (!externalAuthoritative) {
+      this.lastInternalProgress = { key, positionMs: Math.trunc(safePosition) };
+    }
     await watchProgressRepository.saveProgress(
       {
         contentId: active.itemId,

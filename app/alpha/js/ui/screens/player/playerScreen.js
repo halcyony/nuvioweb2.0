@@ -6059,7 +6059,10 @@ export const PlayerScreen = {
       return;
     }
     PlayerController.setStartupPresentationAudioMuted?.(true);
-    return Promise.resolve(PlayerController.play(playbackUrl, context)).catch((error) => {
+    return Promise.resolve(PlayerController.play(playbackUrl, {
+      ...context,
+      awaitingProgressRestore: Boolean(this.pendingPlaybackRestore)
+    })).catch((error) => {
       if (!this.isActiveMountToken(mountToken) || this.isExternalFrameMode()) {
         return;
       }
@@ -9979,7 +9982,7 @@ export const PlayerScreen = {
     this.skipIntroSuppressedUntil = 0;
   },
 
-  seekPlaybackSeconds(seconds, { preserveSkipIntroSuppression = false } = {}) {
+  seekPlaybackSeconds(seconds, { preserveSkipIntroSuppression = false, restoringProgress = false } = {}) {
     if (!preserveSkipIntroSuppression) {
       this.clearSkipIntroSeekSuppression();
     }
@@ -9989,7 +9992,7 @@ export const PlayerScreen = {
     this.seekLoading = true;
     this.updateLoadingVisibility();
     if (typeof PlayerController.seekToSeconds === "function") {
-      const didSeek = Boolean(PlayerController.seekToSeconds(seconds));
+      const didSeek = Boolean(PlayerController.seekToSeconds(seconds, { restoringProgress }));
       if (!didSeek) {
         this.clearSeekLoading();
       }
@@ -10009,6 +10012,7 @@ export const PlayerScreen = {
       return;
     }
     this.pendingPlaybackRestore = null;
+    PlayerController.finishProgressRestore();
     const currentSeconds = this.getPlaybackCurrentSeconds();
     this.startupPlaybackBaselineSeconds = Number.isFinite(currentSeconds) ? currentSeconds : null;
     this.startupPlaybackHasAdvanced = false;
@@ -10078,7 +10082,7 @@ export const PlayerScreen = {
     restore.lastAttemptAt = now;
     restore.attempts = Number(restore.attempts || 0) + 1;
 
-    const didSeek = this.seekPlaybackSeconds(targetSeconds);
+    const didSeek = this.seekPlaybackSeconds(targetSeconds, { restoringProgress: true });
     if (!didSeek && restore.attempts >= 8) {
       this.finalizePendingPlaybackRestore(restore);
     }
