@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bestStartingSource, chooseSourceToPlayHere, otherSourcesToTry } from "./playHere.js";
+import { bestStartingSource, chooseSourceToPlayHere, wasNotDelivered, otherSourcesToTry } from "./playHere.js";
 
 const source = (id, title) => ({ id, url: `https://files.example/${id}`, title });
 const good = { container: "matroska", switchable: true, video: { codec: "avc1", playable: true }, audio: [{ codec: "ec-3", playable: true }] };
@@ -85,4 +85,14 @@ test("a loose match for another title never starts by itself", async () => {
   assert.equal(isAnotherTitle(episode, { itemType: "series", season: 1, episode: 2 }), true);
   assert.equal(isAnotherTitle(file("Show.S01E01-E02.1080p.mkv"), { itemType: "series", season: 1, episode: 2 }), false);
   assert.equal(isAnotherTitle(file("Show.Complete.Season.1.mkv"), { itemType: "series", season: 1, episode: 2 }), false);
+});
+
+test("says why nothing plays: a format this browser lacks is not a failed download", async () => {
+  const film = { name: "1080p (nzb)", title: "DTS", url: "https://files.example/a.mkv" };
+  const silent = async () => ({ video: { codec: "avc1", playable: true }, audio: [{ codec: "dtsc", channels: 6 }] });
+  const { reasons } = await chooseSourceToPlayHere({ selected: film, probe: silent });
+  assert.match(reasons[0], /^no-sound: .*DTS/);
+  assert.equal(wasNotDelivered(reasons), false);
+  const refused = async () => { throw Object.assign(new Error("HTTP 500"), { reason: "http" }); };
+  assert.equal(wasNotDelivered((await chooseSourceToPlayHere({ selected: film, probe: refused })).reasons), true);
 });

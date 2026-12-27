@@ -1073,6 +1073,8 @@ function applyTrailerAudioPreferences(source, prefs = {}) {
   return source;
 }
 
+const HOME_ACCOUNT_WAIT_MS = 15000;
+
 function withTimeout(promise, ms, fallbackValue) {
   let timer = null;
   return Promise.race([
@@ -9160,6 +9162,7 @@ export const HomeScreen = {
       // Settings can change catalog order or visibility while Home is unmounted.
       // Reapply the canonical profile-scoped preferences before rendering the
       // cached rows, so returning Home reflects the change immediately.
+      this.collections = CollectionsStore.get();
       this.rows = this.sortAndFilterRows(this.rows, this.collections);
       this.invalidateNavigationModel();
       // The preserved continueWatchingDisplay predates whatever just played
@@ -9246,12 +9249,22 @@ export const HomeScreen = {
       // for Home's actual first paint instead of guessing how long that
       // takes. Resolves once catalog rows/hero are ready — it does not wait
       // for Continue Watching's own background enrichment.
-      this.initialLoadPromise = StartupSyncService.hydrateCriticalHome(activeProfileId)
+      const waiting = {};
+      this.awaitingAccount = waiting;
+      // A phone with a bad connection still gets a Home; what arrives after
+      // this redraws it.
+      this.initialLoadPromise = withTimeout(
+        StartupSyncService.hydrateCriticalHome(activeProfileId),
+        HOME_ACCOUNT_WAIT_MS,
+        null
+      )
         .catch((error) => {
           console.warn("Home critical hydration failed", error);
           return null;
         })
         .then(() => {
+          if (this.awaitingAccount === waiting) this.awaitingAccount = null;
+          this.accountChangedWhileCovered = false;
           if (String(ProfileManager.getActiveProfileId() || "") !== activeProfileId) {
             return null;
           }
@@ -9282,7 +9295,9 @@ export const HomeScreen = {
     if (this.unsubscribeCollectionStoreChanges) return;
     this.unsubscribeCollectionStoreChanges = CollectionsStore.subscribe(({ profileId }) => {
       const activeProfileId = String(ProfileManager.getActiveProfileId() || "");
-      if (String(profileId || "") !== activeProfileId || Router.getCurrent() !== "home") {
+      if (String(profileId || "") !== activeProfileId) return;
+      if (Router.getCurrent() !== "home") {
+        this.accountChangedWhileCovered = true;
         return;
       }
       this.collections = CollectionsStore.getForProfile(activeProfileId);
@@ -9312,7 +9327,13 @@ export const HomeScreen = {
   },
 
   scheduleCatalogHydrationRefresh() {
-    if (this.catalogHydrationRefreshTimer || Router.getCurrent() !== "home") {
+    // The first load waits for the whole account: the add-ons alone would show
+    // every row they have, also the hidden ones.
+    if (this.catalogHydrationRefreshTimer || this.awaitingAccount) {
+      return;
+    }
+    if (Router.getCurrent() !== "home") {
+      this.accountChangedWhileCovered = true;
       return;
     }
     const profileId = String(ProfileManager.getActiveProfileId() || "");
@@ -9461,6 +9482,10 @@ export const HomeScreen = {
       this.deferredRenderPending = true;
     }
     this.refreshPersonalPicks();
+    if (this.accountChangedWhileCovered && !this.isInitialHomeLoading) {
+      this.accountChangedWhileCovered = false;
+      this.scheduleCatalogHydrationRefresh();
+    }
     // A render was owed while Home was covered, and its data is already correct
     // -- paint it now rather than leaving the old row standing until a network
     // refresh happens to finish.

@@ -85,7 +85,7 @@ import {
 import { resolveExternalHandoffMediaUrl } from "../../components/externalHandoffMediaUrl.js";
 import { resolveExternalResumeSeconds } from "../../components/externalPlayerResume.js";
 import { showBrowserExternalPlayerDialog } from "../../components/browserExternalPlayerDialog.js";
-import { bestStartingSource, chooseSourceToPlayHere, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
+import { bestStartingSource, chooseSourceToPlayHere, isAnotherTitle, isUsenetSource, wasNotDelivered } from "../../../core/streams/playHere.js";
 import { isTvBrowser } from "../../../platform/tvBrowser.js";
 import { showDialogUnlessPageLeft } from "../../components/directPlayerLaunch.js";
 import { clearExternalPlaybackHandoff } from "../../components/browserExternalPlaybackHandoff.js";
@@ -3061,13 +3061,20 @@ export const StreamScreen = {
     return streams.filter((stream) => !isAnotherTitle(stream, { itemType: normalizeType(itemType), season, episode }));
   },
 
-  explainWhyNotHere(stream) {
+  explainWhyNotHere(stream, reasons = []) {
     if (!canPlayFilesHere()) {
       return t("stream_not_here_browser", {}, "This browser can't play films in the page. Open this address in Safari to watch here.");
     }
     if (!isUsenetSource(stream)) {
       return t("stream_not_here_link", {}, "This source can't be read by a web page, so it needs a player app.");
     }
+    // An indexer that refuses or a server that fails is not the file's fault,
+    // and a player app would get the same answer.
+    if (wasNotDelivered(reasons)) {
+      return t("stream_not_delivered", { count: reasons.length }, "The server didn't deliver these files ({{count}} tried). A player app gets the same answer; try again later or pick another.");
+    }
+    const formats = [...new Set(reasons.map((why) => /^(?:no-sound|video-unplayable): (.+)/.exec(why)?.[1]).filter(Boolean))].slice(0, 2);
+    if (formats.length) return t("stream_format_not_here", { formats: formats.join(", ") }, "These can't play in the page yet: {{formats}}.");
     return t("stream_none_plays_here", {}, "None of these can play in the page, so your player app opens instead.");
   },
 
@@ -3224,8 +3231,9 @@ export const StreamScreen = {
         getBrowserExternalPlayerPreference(PlayerSettingsStore.get().browserExternalPlayer) !== "disabled"
       ) {
         this.showListInstead();
-        this.whyNotHere = this.explainWhyNotHere(selected);
+        this.whyNotHere = this.explainWhyNotHere(selected, choice.reasons);
         this.showStreamToast(this.whyNotHere);
+        if (wasNotDelivered(choice.reasons)) return;
       }
     }
     // Browser Player → Sources owns its own provider filters. Preserve the

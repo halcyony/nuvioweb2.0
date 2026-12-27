@@ -90,10 +90,11 @@ export function bestStartingSource(streams = []) {
   );
 }
 
-/** "yes", "no", "slow" (no answer in time) or "unknown" (not a plain file, or not readable). */
+/** Answers { verdict, why }: "yes", "no", "slow" (no answer in time) or "unknown" (not a plain file, or not readable). */
 async function look(stream, probe, timeoutMs, mustRead) {
   const url = playabilityProbeUrl(stream);
-  if (!url) return "unknown";
+  const says = (verdict, why = "") => ({ verdict, why });
+  if (!url) return says("unknown");
   const controller = new AbortController();
   let timer;
   let timedOut = false;
@@ -106,16 +107,18 @@ async function look(stream, probe, timeoutMs, mustRead) {
   });
   try {
     const report = await Promise.race([probe(url, { signal: controller.signal }), timeout]);
-    if (timedOut) return "slow";
+    if (timedOut) return says("slow");
     const hint = classifyStreamProbe(report);
-    if (!hint) return "unknown";
+    if (!hint) return says("unknown");
     // "Change audio track" is handled by starting on a track that plays.
-    return ["plays-here", "audio-converted", "change-audio"].includes(hint.reason) ? "yes" : "no";
+    return ["plays-here", "audio-converted", "change-audio"].includes(hint.reason)
+      ? says("yes")
+      : says("no", `${hint.reason}: ${hint.detail}`);
   } catch (error) {
-    if (timedOut) return "slow";
+    if (timedOut) return says("slow");
     // Safari can only play an MKV it may read, so "not allowed to read" is a no.
-    if (mustRead && ["cors", "no-range", "no-size", "no-cues"].includes(error?.reason)) return "no";
-    return error?.reason === "http" ? "no" : "unknown";
+    if (mustRead && ["cors", "no-range", "no-size", "no-cues"].includes(error?.reason)) return says("no", error.reason);
+    return error?.reason === "http" ? says("no", `http: ${error.message}`) : says("unknown");
   } finally {
     clearTimeout(timer);
   }
@@ -137,11 +140,19 @@ export async function chooseSourceToPlayHere({
   timeoutMs = LOOK_TIMEOUT_MS
 }) {
   const first = await look(selected, probe, timeoutMs, mustRead);
-  if (first !== "no") return { stream: selected, verdict: first, switched: false };
+  if (first.verdict !== "no") return { stream: selected, verdict: first.verdict, switched: false };
+  const reasons = [first.why];
   for (const stream of otherSourcesToTry(selected, streams)) {
     if (!isCurrent()) break;
     onTryOther(stream);
-    if ((await look(stream, probe, timeoutMs, mustRead)) === "yes") return { stream, verdict: "yes", switched: true };
+    const answer = await look(stream, probe, timeoutMs, mustRead);
+    if (answer.verdict === "yes") return { stream, verdict: "yes", switched: true };
+    reasons.push(answer.why || answer.verdict);
   }
-  return { stream: selected, verdict: "no", switched: false };
+  return { stream: selected, verdict: "no", switched: false, reasons };
+}
+
+/** True when nothing was wrong with the files, they just never came. */
+export function wasNotDelivered(reasons = []) {
+  return reasons.length > 0 && reasons.every((why) => /^(?:http|slow|no-size)/.test(why));
 }

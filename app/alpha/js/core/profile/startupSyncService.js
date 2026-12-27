@@ -1,3 +1,4 @@
+import { CollectionsStore } from "../../data/local/collectionsStore.js";
 import { AuthManager } from "../auth/authManager.js";
 import { addonRepository } from "../../data/repository/addonRepository.js";
 import { ProfileManager } from "./profileManager.js";
@@ -85,7 +86,10 @@ async function hydrateCriticalHomeUncached(resolvedProfileId) {
     ? await Promise.allSettled([
         ProfileSettingsSyncService.pull(resolvedProfileId),
         HomeCatalogSettingsSyncService.pull(resolvedProfileId),
-        LibrarySyncService.pull()
+        LibrarySyncService.pull(),
+        // A device new to this account has no tiles yet, and Home without them
+        // looks like another app. Later starts show the stored ones at once.
+        CollectionsStore.getForProfile(resolvedProfileId).length ? null : CollectionSyncService.pull(resolvedProfileId)
       ])
     : [
         { status: "fulfilled", value: false },

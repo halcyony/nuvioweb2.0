@@ -1,3 +1,4 @@
+import { retryRead } from "../network/retryRead.js";
 import { AuthManager } from "../auth/authManager.js";
 import { LocalStore } from "../storage/localStore.js";
 import { SessionStore } from "../storage/sessionStore.js";
@@ -582,7 +583,7 @@ export const HomeCatalogSettingsSyncService = {
         return false;
       }
       const localPayload = await buildLocalPayload(resolvedProfileId);
-      const remote = await fetchBestRemotePayload(resolvedProfileId, localPayload);
+      const remote = await retryRead(() => fetchBestRemotePayload(resolvedProfileId, localPayload));
       // Do not let a profile A response arriving after a switch overwrite
       // profile B's mounted Home configuration.
       if (!isActiveProfile(resolvedProfileId)) {
