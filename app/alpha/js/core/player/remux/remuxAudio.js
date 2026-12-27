@@ -18,6 +18,10 @@ export { createEmbeddedSubtitleLoader, listTextSubtitleTracks };
 // for an MP4 with its index at the end, that index. Past this it gives up.
 export const PLAYABILITY_PROBE_BYTES = 8 * 1024 * 1024;
 
+function subtitleCodecs(demuxer) {
+  return demuxer.tracks.filter((track) => track.kind === "subtitle").map((track) => String(track.codec || "").toLowerCase());
+}
+
 export { RemuxSession, RemuxUnavailableError, canRemuxInThisBrowser, canTranscodeInThisBrowser, isRemuxTrackPlayable };
 
 export function sniffContainer(head) {
@@ -199,7 +203,18 @@ function budgetedFetch(fetchImpl, signal, budget) {
  * this browser can do with its tracks. Throws RemuxUnavailableError when the
  * file can't be read here; the caller then shows no label.
  */
-export async function probeStreamPlayability(
+export async function probeStreamPlayability(url, options = {}) {
+  try {
+    const probe = await readStreamPlayability(url, options);
+    if (!options.signal?.aborted) rememberPlaybackReport(url, probe, classifyStreamProbe(probe)?.reason);
+    return probe;
+  } catch (error) {
+    rememberPlaybackReportFailure(url, options.signal?.aborted ? { reason: "slow" } : error);
+    throw error;
+  }
+}
+
+async function readStreamPlayability(
   url,
   {
     fetchImpl = globalThis.fetch,
@@ -209,20 +224,9 @@ export async function probeStreamPlayability(
     openSource = openHttpSource
   } = {}
 ) {
-  try {
-    if (!canRemuxInThisBrowser()) throw new RemuxUnavailableError("no-mse");
-    const source = await openSource(url, { fetchImpl: budgetedFetch(fetchImpl, signal, byteBudget) });
-    const probe = await inspectSourcePlayability(source, { canTranscode });
-    if (!signal?.aborted) rememberPlaybackReport(url, probe, classifyStreamProbe(probe)?.reason);
-    return probe;
-  } catch (error) {
-    rememberPlaybackReportFailure(url, signal?.aborted ? { reason: "slow" } : error);
-    throw error;
-  }
-}
-
-function subtitleCodecs(demuxer) {
-  return demuxer.tracks.filter((track) => track.kind === "subtitle").map((track) => String(track.codec || "").toLowerCase());
+  if (!canRemuxInThisBrowser()) throw new RemuxUnavailableError("no-mse");
+  const source = await openSource(url, { fetchImpl: budgetedFetch(fetchImpl, signal, byteBudget) });
+  return inspectSourcePlayability(source, { canTranscode });
 }
 
 export async function inspectSourcePlayability(source, { canTranscode = canTranscodeInThisBrowser } = {}) {
