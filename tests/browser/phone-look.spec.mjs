@@ -102,3 +102,24 @@ test("Home starts in the suggested order, and one arranged by hand gets it from 
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(saved).toBe("gndm");
 });
+
+test("a missing add-on is named after a second try, and Close is remembered", async ({ page, context }) => {
+  await installFakeAccount(context, { addons: [ADDON, "https://down.example.invalid", "https://apps.example.invalid"] });
+  await rows(context);
+  let tries = 0;
+  await context.route("https://down.example.invalid/**", (route) => { tries += 1; return route.abort(); });
+  // Answers, but without leave for a web page to read it.
+  await context.route("https://apps.example.invalid/**", (route) => route.fulfill({ json: { id: "x" } }));
+  await openSignedInHome(page, { expect });
+  await expect(page.locator(".home-hero-description")).toContainText("A long story");
+  await expect(page.locator(".home-notice")).toHaveCount(0);
+  await expect(page.locator(".home-notice")).toContainText("No answer from down.example.invalid", { timeout: 15000 });
+  await expect(page.locator(".home-notice")).not.toContainText("apps.example.invalid");
+  expect(tries).toBeGreaterThan(1);
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".home-notice")).toHaveCount(0);
+  await page.reload();
+  await openSignedInHome(page, { expect });
+  await page.waitForTimeout(7000);
+  await expect(page.locator(".home-notice")).toHaveCount(0);
+});

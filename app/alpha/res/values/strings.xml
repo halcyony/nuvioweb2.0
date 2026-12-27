@@ -3138,6 +3138,9 @@
     <string name="home_picked_films">Films picked for you</string>
     <string name="settings_home_rows_title">Home rows</string>
     <string name="settings_home_rows_subtitle">Change the order of the rows on Home, or hide some.</string>
+    <string name="home_notice_apps_only_title">Not available in a web page</string>
+    <string name="home_notice_apps_only_text">{{names}} only works in the Nuvio app. Everything else works here.</string>
+    <string name="home_notice_failed_names">No answer from {{names}}. The rest still works. Check your internet, then try again.</string>
     <string name="stream_not_here_browser">This browser can\'t play films in the page. Open this address in Safari to watch here.</string>
     <string name="stream_not_here_link">This source can\'t be read by a web page, so it needs a player app.</string>
     <string name="stream_none_plays_here">None of these can play in the page, so your player app opens instead.</string>

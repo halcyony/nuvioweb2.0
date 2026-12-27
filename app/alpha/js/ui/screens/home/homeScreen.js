@@ -6,6 +6,7 @@ import { watchProgressCardKey } from "../../../domain/model/watchProgress.js";
 import { Router } from "../../navigation/router.js";
 import { ensureSpatialFocusVisible, ScreenUtils } from "../../navigation/screen.js";
 import { addonRepository } from "../../../data/repository/addonRepository.js";
+import { answersOnlyApps, dismissNotice, hostName, isNoticeDismissed } from "./missingAddons.js";
 import { focusHomeNotice, renderHomeNotice, resolveHomeNotice } from "./homeNotice.js";
 import { catalogRepository } from "../../../data/repository/catalogRepository.js";
 import { watchProgressRepository } from "../../../data/repository/watchProgressRepository.js";
@@ -142,6 +143,7 @@ import {
   HOME_MODERN_HERO_BACKDROP_CROSSFADE_MS,
   HOME_PERF_DEBUG,
   HOME_RETURN_FOCUS_STATE_KEY,
+  HOME_ADDON_RETRY_DELAY_MS,
   HOME_ROW_RETRY_TIMEOUT_MS,
   HOME_ROW_TIMEOUT_MS
 } from "./homeConstants.js";
@@ -9711,6 +9713,7 @@ export const HomeScreen = {
     };
     this.failedCatalogKeys = new Set();
     this.homeNoticeDismissed = false;
+    void this.checkMissingAddons(addons, token);
     this.collections = CollectionsStore.get();
     const catalogDescriptors = [];
 
@@ -10293,6 +10296,51 @@ export const HomeScreen = {
     await this.loadData({ background: false, preserveReturnState: false, reason });
   },
 
+  /**
+   * Finds out which add-ons are missing, asks them once more, and only then
+   * lets Home say so. One that answers the second time brings its rows along.
+   */
+  async checkMissingAddons(addons, token) {
+    const isCurrent = () => token === this.homeLoadToken && Router.getCurrent() === "home";
+    const known = new Set(addons.map((addon) => addonRepository.canonicalizeUrl(addon.baseUrl)));
+    const missing = addonRepository
+      .getInstalledAddonUrls()
+      .filter((url) => addonRepository.isAddonEnabled(url) && !known.has(addonRepository.canonicalizeUrl(url)));
+    this.homeMissingAddons = { checking: false, names: [], onlyApps: false };
+    if (!Platform.isBrowser() || !missing.length) return;
+    this.homeMissingAddons = { checking: true, names: [], onlyApps: false };
+    await new Promise((resolve) => setTimeout(resolve, HOME_ADDON_RETRY_DELAY_MS));
+    if (!isCurrent()) return;
+    const answers = await Promise.all(missing.map((url) => addonRepository.fetchAddon(url, { force: true }).catch(() => null)));
+    if (!isCurrent()) return;
+    this.homeAddonReloads = Number(this.homeAddonReloads || 0) + 1;
+    // An add-on that keeps coming and going must not reload Home forever.
+    if (answers.some((answer) => answer?.status === "success") && this.homeAddonReloads <= 2) {
+      await this.reloadHomeContent({ reason: "retry" });
+      return;
+    }
+    const onlyApps = await Promise.all(missing.map((url) => answersOnlyApps(addonRepository.buildManifestUrl(url))));
+    if (!isCurrent()) return;
+    // One that is down matters more than one that never works in a page.
+    const down = missing.filter((_, index) => !onlyApps[index]);
+    this.homeMissingAddons = {
+      checking: false,
+      names: [
+        ...new Set(
+          (down.length ? down : missing).map((url) => addonRepository.getAddonDisplayNameOverride(url) || hostName(url))
+        )
+      ],
+      onlyApps: !down.length
+    };
+    this.render();
+  },
+
+  homeNoticeNames(failedRows = []) {
+    return [
+      ...new Set([...(this.homeMissingAddons?.names || []), ...failedRows.map((row) => row.addonName).filter(Boolean)])
+    ];
+  },
+
   runHomeNoticeAction(action) {
     if (action === "openSetupLink") {
       Router.navigate("phoneSetup", { paste: true });
@@ -10303,6 +10351,7 @@ export const HomeScreen = {
       this.reloadHomeContent({ reason: "retry" });
     } else if (action === "dismissHomeNotice") {
       this.homeNoticeDismissed = true;
+      dismissNotice(this.homeNoticeShownNames || []);
       this.render();
     }
   },
@@ -10811,12 +10860,18 @@ export const HomeScreen = {
       `;
     }
 
+    const failedHomeRows = (this.rows || []).filter((row) => !visibleRows.includes(row));
+    this.homeNoticeShownNames = this.homeNoticeNames(failedHomeRows);
     const homeNotice =
       Platform.isBrowser() && !this.homeNoticeDismissed
         ? resolveHomeNotice({
             configuredAddons: this.homeAddonCounts?.configured ?? null,
             loadedAddons: this.homeAddonCounts?.loaded,
-            failedRows: (this.rows || []).length - visibleRows.length,
+            failedRows: failedHomeRows.length,
+            names: this.homeNoticeShownNames,
+            checking: Boolean(this.homeMissingAddons?.checking),
+            dismissed: isNoticeDismissed(this.homeNoticeShownNames),
+            onlyApps: Boolean(this.homeMissingAddons?.onlyApps) && !failedHomeRows.length,
             hasContent: Boolean(
               visibleRows.length ||
                 continueWatchingRows.main.length ||

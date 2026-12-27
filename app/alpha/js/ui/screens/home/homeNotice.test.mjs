@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { answersOnlyApps } from "./missingAddons.js";
 import { renderHomeNotice, resolveHomeNotice } from "./homeNotice.js";
 
 const t = (key, params, fallback) => fallback;
@@ -49,4 +50,20 @@ test("a new account gets one card: a setup link first, then adding an add-on", (
     [...html.matchAll(/data-action="(\w+)">([^<]+)</g)].map((match) => match.slice(1)),
     [["openSetupLink", "Use a setup link"], ["openAddonSettings", "Add an add-on"]]
   );
+});
+
+test("with something to watch, a failure waits for its second try and stays closed once closed", () => {
+  const input = { configuredAddons: 2, loadedAddons: 1, hasContent: true, names: ["Rows"] };
+  assert.equal(render({ ...input, checking: true }), "");
+  assert.equal(render({ ...input, dismissed: true }), "");
+  assert.match(render(input), /No answer from/);
+  assert.notEqual(render({ ...input, hasContent: false, dismissed: true }), "");
+});
+
+test("an add-on that only answers apps is named as such, without a useless Try again", async () => {
+  const html = render({ configuredAddons: 2, loadedAddons: 1, hasContent: true, names: ["Rows"], onlyApps: true });
+  assert.match(html, /only works in the Nuvio app/);
+  assert.doesNotMatch(html, /retryHomeLoad/);
+  assert.equal(await answersOnlyApps("https://a.example.invalid", { fetchImpl: async () => ({ type: "opaque" }) }), true);
+  assert.equal(await answersOnlyApps("https://a.example.invalid", { fetchImpl: async () => { throw new TypeError("down"); } }), false);
 });

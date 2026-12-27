@@ -3,7 +3,11 @@ export function resolveHomeNotice({
   configuredAddons = null,
   loadedAddons = 0,
   failedRows = 0,
-  hasContent = false
+  hasContent = false,
+  names = [],
+  checking = false,
+  dismissed = false,
+  onlyApps = false
 } = {}) {
   // Not known until the add-on list has been read.
   if (configuredAddons === null) return null;
@@ -11,7 +15,9 @@ export function resolveHomeNotice({
     return hasContent ? null : { kind: "no-addons", compact: false };
   }
   if (failedRows > 0 || loadedAddons < configuredAddons) {
-    return { kind: "failed", compact: hasContent };
+    // With something to watch, a hiccup is retried before it is worth a word.
+    if (hasContent && (checking || dismissed)) return null;
+    return { kind: "failed", compact: hasContent, names, onlyApps: hasContent && onlyApps };
   }
   return null;
 }
@@ -21,14 +27,21 @@ export function renderHomeNotice(notice, { t, escapeHtml }) {
   const button = (action, label) =>
     `<button type="button" class="home-notice-button focusable" data-action="${action}">${escapeHtml(label)}</button>`;
   const failed = notice.kind === "failed";
-  const title = failed
+  const names = (notice.names || []).join(", ");
+  const title = failed && notice.onlyApps
+    ? t("home_notice_apps_only_title", {}, "Not available in a web page")
+    : failed
     ? t("home_notice_failed_title", {}, "Something did not load")
     : t("home_notice_no_addons_title", {}, "Nothing to watch yet");
-  const text = failed
+  const text = failed && notice.onlyApps
+    ? t("home_notice_apps_only_text", { names }, "{{names}} only works in the Nuvio app. Everything else works here.")
+    : failed && names
+    ? t("home_notice_failed_names", { names }, "No answer from {{names}}. The rest still works. Check your internet, then try again.")
+    : failed
     ? t("home_notice_failed_text", {}, "An add-on did not answer. Check your internet, then try again.")
     : t("home_notice_no_addons_text", {}, "Add-ons bring films and series to this page. Use a setup link from another phone, or add one here.");
   const actions = failed
-    ? button("retryHomeLoad", t("home_notice_retry", {}, "Try again")) +
+    ? (notice.onlyApps ? "" : button("retryHomeLoad", t("home_notice_retry", {}, "Try again"))) +
       (notice.compact ? button("dismissHomeNotice", t("home_notice_dismiss", {}, "Close")) : "")
     : button("openSetupLink", t("home_notice_setup_link", {}, "Use a setup link")) +
       button("openAddonSettings", t("home_notice_add", {}, "Add an add-on"));
