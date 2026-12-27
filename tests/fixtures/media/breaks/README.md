@@ -1,0 +1,2 @@
+`film.mkv.gz`: 40 seconds of FFmpeg's own test picture and tone (H.264 filled up to 800 kbit/s, AAC), CC0. Big enough to break halfway, small when packed. Made with
+`ffmpeg -f lavfi -i testsrc=s=160x90:r=12:d=40 -f lavfi -i sine=f=330:d=40 -c:v libx264 -preset medium -b:v 800k -minrate 800k -maxrate 800k -bufsize 800k -x264-params nal-hrd=cbr:filler=1 -g 24 -pix_fmt yuv420p -c:a aac -b:a 24k -ac 2 film.mkv && gzip -9n film.mkv`.

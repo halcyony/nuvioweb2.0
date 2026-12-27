@@ -38,6 +38,8 @@ import { PlayerSettingsStore } from "../../../data/local/playerSettingsStore.js"
 import { StreamBadgeSettingsStore } from "../../../data/local/streamBadgeSettingsStore.js";
 import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
+import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
+import { MAX_OTHER_SOURCES, findNextCopy, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
 import { selectAutoPlayStream } from "../../../core/streams/streamAutoPlaySelector.js";
 import { fullSubtitleScore, saysFullDialogue, withFullSubtitles } from "../../../core/player/fullSubtitles.js";
 import { metaRepository } from "../../../data/repository/metaRepository.js";
@@ -2328,6 +2330,9 @@ export const PlayerScreen = {
     this.maxSilentAudioFallbackCount = 1;
     this.lastPlaybackErrorAt = 0;
     this.failedPlaybackUrls = new Set();
+    this.copiesTried = Number(params?.copiesTried || 0);
+    this.nextCopySearch = null;
+    this.nextCopyGaveUpFor = "";
     this.failedPlaybackStreamIds = new Set();
     this.playbackStallTimer = null;
     this.lastPlaybackProgressAt = Date.now();
@@ -8832,6 +8837,7 @@ export const PlayerScreen = {
           });
           return;
         }
+        if (this.tryNextCopy(() => void onError(event))) return;
         this.markPlaybackSourceFailed(this.activePlaybackUrl);
         const startupErrorMessage = this.getStartupErrorMessage(
           mediaErrorCode,
@@ -8855,6 +8861,7 @@ export const PlayerScreen = {
         return;
       }
 
+      if (this.tryNextCopy(() => void onError(event))) return;
       this.markPlaybackSourceFailed(this.activePlaybackUrl);
 
       this.clearPlaybackStallGuard();
@@ -8889,6 +8896,7 @@ export const PlayerScreen = {
       ["waiting", onWaiting],
       ["playing", onPlaying],
       ["error", onError],
+      ["copytrouble", () => this.tryNextCopy()],
       ["pause", onPause],
       ["playbackneedstap", onNeedsTap],
       ["progress", onProgress],
@@ -10983,6 +10991,107 @@ export const PlayerScreen = {
     await this.playStreamCandidate(selected, { preservePlaybackState: true });
   },
 
+  showCopyStatus(text = "") {
+    [this.uiRefs?.loadingStatus, this.uiRefs?.bufferingStatus].forEach((node) => {
+      if (!node) return;
+      node.textContent = text;
+      node.classList.toggle("hidden", !text);
+    });
+  },
+
+  endNextCopySearch() {
+    if (!this.nextCopySearch) return;
+    this.nextCopySearch = null;
+    this.showCopyStatus("");
+  },
+
+  /**
+   * The usenet copy that was playing broke down: goes on with another one from
+   * the same place. Returns false when that is not possible, so the caller
+   * reports the failure. `giveUp` runs when the search ends without a copy.
+   */
+  tryNextCopy(giveUp = null) {
+    const url = this.activePlaybackUrl;
+    const failed = this.getStreamCandidateByUrl(url) || this.getCurrentStreamCandidate();
+    const settings = PlayerSettingsStore.get();
+    if (
+      !Environment.isBrowser() || this.offlineObjectUrl || !url || !failed || !isUsenetSource(failed) ||
+      // Who picks sources by hand also picks the next one.
+      settings.webStartsByItself === false || !playsInPageFirst(settings)
+    ) {
+      return false;
+    }
+    if (this.nextCopySearch) {
+      this.nextCopySearch.giveUp = giveUp || this.nextCopySearch.giveUp;
+      return true;
+    }
+    if (this.nextCopyGaveUpFor === url || this.copiesTried >= MAX_OTHER_SOURCES) return false;
+    this.markPlaybackSourceFailed(url);
+    const search = { giveUp, wasPaused: Boolean(this.paused) && this.hasPresentedPlaybackFrame };
+    this.nextCopySearch = search;
+    const position = () => Math.max(Number(this.getPlaybackCurrentSeconds() || 0), Number(this.pendingPlaybackRestore?.timeSeconds || 0));
+    const stoppedAt = position();
+    const isCurrent = () => {
+      if (this.nextCopySearch !== search || this.activePlaybackUrl !== url || !this.isActiveMountToken()) return false;
+      // The copy came back to life by itself.
+      return Boolean(search.giveUp) || !this.hasPresentedPlaybackFrame || position() <= stoppedAt + 1;
+    };
+    if (giveUp) {
+      this.clearPlaybackStallGuard();
+      this.loadingVisible = true;
+      this.updateLoadingVisibility();
+    }
+    const season = this.params?.season;
+    const episode = this.params?.episode;
+    const others = withoutFailedCopies(
+      this.streamCandidates.filter(
+        (stream) =>
+          !this.failedPlaybackUrls?.has(String(stream?.url || "").trim()) &&
+          !isAnotherTitle(stream, { itemType: this.params?.itemType, season, episode })
+      )
+    );
+    const run = async () => {
+      // Without a connection every copy looks broken: do not spend looks on it.
+      const online = await fetch("./nuvio.env.js", { cache: "no-store" }).then((answer) => answer.ok, () => false);
+      if (!online || !isCurrent()) return null;
+      const { probeStreamPlayability } = await import("../../../core/player/remux/remuxAudio.js");
+      const found = await findNextCopy({
+        failed,
+        streams: others,
+        probe: probeStreamPlayability,
+        left: MAX_OTHER_SOURCES - this.copiesTried,
+        isCurrent,
+        onFailed: rememberFailedCopy,
+        onTry: () => {
+          this.copiesTried += 1;
+          this.showCopyStatus(t("player_next_copy", { number: this.copiesTried, most: MAX_OTHER_SOURCES }, "This copy stopped working. Trying another ({{number}} of {{most}})…"));
+        }
+      });
+      return isCurrent() ? found.stream : null;
+    };
+    run()
+      .catch((error) => console.warn("Looking for another copy failed", error))
+      .then((next) => {
+        if (this.nextCopySearch !== search) return;
+        const mine = this.activePlaybackUrl === url && this.isActiveMountToken();
+        this.endNextCopySearch();
+        if (!mine) return;
+        if (!next) {
+          if (!search.giveUp) return;
+          this.nextCopyGaveUpFor = url;
+          this.lastPlaybackErrorAt = 0;
+          search.giveUp();
+          return;
+        }
+        // Another copy could be read, so the connection was not the problem.
+        rememberFailedCopy(failed, "broken");
+        const resumeAt = Math.max(stoppedAt, position());
+        void this.playStreamCandidate(next, { preservePlaybackState: true });
+        this.pendingPlaybackRestore = { ...(this.pendingPlaybackRestore || { attempts: 0, lastAttemptAt: 0 }), paused: search.wasPaused, ...(resumeAt > 1 ? { timeSeconds: resumeAt } : {}) };
+      });
+    return true;
+  },
+
   markPlaybackSourceFailed(url = this.activePlaybackUrl) {
     const normalizedUrl = String(url || "").trim();
     if (normalizedUrl) {
@@ -11160,6 +11269,7 @@ export const PlayerScreen = {
         return;
       }
 
+      if (this.tryNextCopy(() => this.schedulePlaybackStallGuard({ timeoutMs: 1 }))) return;
       this.releaseStartupAudioGate({ resume: false });
       if (startup) {
         this.markPlaybackSourceFailed(this.activePlaybackUrl);
@@ -17845,6 +17955,7 @@ export const PlayerScreen = {
       this.streamCandidatesLoadPromises?.clear?.();
       this.hlsManifestSubtitlePromotionUrls?.clear?.();
       this.failedPlaybackUrls?.clear?.();
+      this.endNextCopySearch();
       this.failedPlaybackStreamIds?.clear?.();
       this.skipIntervalsRequestToken = Number(this.skipIntervalsRequestToken || 0) + 1;
       this.subtitleLoadToken = (this.subtitleLoadToken || 0) + 1;

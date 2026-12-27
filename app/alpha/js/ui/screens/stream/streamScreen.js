@@ -85,6 +85,7 @@ import {
 import { resolveExternalHandoffMediaUrl } from "../../components/externalHandoffMediaUrl.js";
 import { resolveExternalResumeSeconds } from "../../components/externalPlayerResume.js";
 import { showBrowserExternalPlayerDialog } from "../../components/browserExternalPlayerDialog.js";
+import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
 import { bestStartingSource, chooseSourceToPlayHere, isAnotherTitle, isUsenetSource, wasNotDelivered } from "../../../core/streams/playHere.js";
 import { isTvBrowser } from "../../../platform/tvBrowser.js";
 import { showDialogUnlessPageLeft } from "../../components/directPlayerLaunch.js";
@@ -1391,7 +1392,7 @@ export const StreamScreen = {
     const autoPlayMode = String(settings.streamAutoPlayMode || "MANUAL").toUpperCase();
     if (autoPlayMode === "MANUAL" && this.playsInPageFirst() && settings.webStartsByItself !== false) {
       // This browser's own habit, not the account's synced setting.
-      const best = bestStartingSource(this.sourcesForThisTitle());
+      const best = bestStartingSource(withoutFailedCopies(this.sourcesForThisTitle()));
       if (best) {
         this.autoPlayAttempted = true;
         this.cancelAutoPlaySelectionWait();
@@ -3091,8 +3092,9 @@ export const StreamScreen = {
     try {
       const choice = await chooseSourceToPlayHere({
         selected,
-        streams,
+        streams: withoutFailedCopies(streams),
         isCurrent,
+        onFailed: rememberFailedCopy,
         mustRead: Boolean(globalThis.ManagedMediaSource) || getBrowserExternalPlayerPlatform() === "ios",
         probe: async (url, options) =>
           (await import("../../../core/player/remux/remuxAudio.js")).probeStreamPlayability(url, options),
@@ -3219,10 +3221,12 @@ export const StreamScreen = {
     if (!selected) {
       return;
     }
+    let copiesTried = 0;
     if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
       const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered));
       if (!choice) return;
       selected = choice.stream;
+      copiesTried = choice.tried || 0;
       // On iPhone a file that can't be read or played here still has the
       // player app to go to; elsewhere the page is the only player.
       if (choice.verdict !== "no" && canPlayFilesHere()) skipExternalRoute = true;
@@ -3352,6 +3356,7 @@ export const StreamScreen = {
       episode: this.params?.episode == null ? null : Number(this.params.episode),
       episodes: Array.isArray(this.params?.episodes) ? this.params.episodes : [],
       streamCandidates: playerStreamCandidates,
+      copiesTried,
       preferredStreamId: selected.id,
       playbackSourceContext: selected.streamOrigin || {
         addonId: selected.addonId || "",

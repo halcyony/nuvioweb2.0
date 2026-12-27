@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { test, expect } from "@playwright/test";
 import { installFakeAccount, openSignedInHome } from "./fakeAccount.mjs";
 
@@ -190,4 +192,75 @@ test("the subtitle menu names a subtitle add-on that does not answer", async ({ 
   await page.locator("#player").click({ position: { x: 200, y: 200 } });
   await page.locator('#player [data-action="subtitleDialog"]').click({ force: true });
   await expect(page.locator(".player-subtitle-missing")).toContainText("isn't answering");
+});
+
+const FILM = gunzipSync(readFileSync(new URL("../fixtures/media/breaks/film.mkv.gz", import.meta.url)));
+// The index at the very end stays readable; only film data goes missing.
+const isMissing = (start, end) => end > FILM.length * 0.6 && start < FILM.length * 0.98;
+const nzb = (name) => ({ name: "1080p (nzb)", title: `Film 1080p WEB-DL AAC ${name}`, url: `https://nzb.example/${name}`, behaviorHints: { filename: `${name}.mkv` } });
+
+/** Serves the film by ranges; `answer(name, start, end)` may return a status to fail with, or a promise. */
+async function serveCopies(context, answer) {
+  const asked = [];
+  await context.route("https://nzb.example/**", async (route) => {
+    const name = new URL(route.request().url()).pathname.slice(1);
+    const headers = { ...cors, "access-control-expose-headers": "content-range,content-length", "accept-ranges": "bytes", "content-type": "video/x-matroska" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: { ...headers, "access-control-allow-headers": "range" } });
+    const [, from = "0", to = ""] = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range || "") || [];
+    const start = Number(from), end = Math.min(FILM.length - 1, to ? Number(to) : FILM.length - 1);
+    if (!asked.includes(name)) asked.push(name);
+    const status = await answer(name, start, end);
+    if (status) return route.fulfill({ status, headers }).catch(() => {});
+    return route.fulfill({ status: 206, headers: { ...headers, "content-range": `bytes ${start}-${end}/${FILM.length}` }, body: FILM.subarray(start, end + 1) }).catch(() => {});
+  });
+  return asked;
+}
+
+test("a copy that breaks halfway gives way to the next one at the same place, and is not tried again", async ({ page, context }) => {
+  test.setTimeout(90000);
+  let broken = false;
+  // The second half of the first copy never comes: first slowly, then not at all.
+  const asked = await serveCopies(context, async (name, start, end) => {
+    if (name === "dead") return 404;
+    if (name !== "first" || !isMissing(start, end)) return 0;
+    while (!broken) await new Promise((resolve) => setTimeout(resolve, 100));
+    return 404;
+  });
+  const opened = await start(page, context, [nzb("first"), nzb("dead"), nzb("second")]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(4);
+  expect(asked).toEqual(["first"]);
+  const stoppedAt = (await player(page)).time;
+  broken = true;
+  await expect.poll(() => asked.includes("second"), { timeout: 40000 }).toBe(true);
+  // Moving again: the first moment that counts is already past where it stopped.
+  const resumedAt = await page.locator("#videoPlayer").evaluate((video) => new Promise((resolve) => {
+    let last = -1;
+    const timer = setInterval(() => {
+      if (!video.paused && video.readyState >= 3 && last > 0.2 && video.currentTime > last) { clearInterval(timer); resolve(video.currentTime); }
+      last = video.currentTime;
+    }, 100);
+  }));
+  expect(resumedAt).toBeGreaterThan(stoppedAt - 1);
+  expect(resumedAt).toBeLessThan(35);
+  await expect.poll(() => page.locator("#videoPlayer").evaluate((video) => !video.paused)).toBe(true);
+  expect(asked).toEqual(["first", "dead", "second"]);
+  expect(opened.filter((url) => url.startsWith("outplayer:"))).toEqual([]);
+  const kept = await page.evaluate(() => localStorage.failedCopies);
+  expect(Object.keys(JSON.parse(kept))).toHaveLength(1);
+  expect(kept).not.toMatch(/first|nzb/);
+});
+
+test("when the connection is gone, no other copy is spent on it", async ({ page, context }) => {
+  let broken = false;
+  const asked = await serveCopies(context, async (name, start, end) => {
+    if (!isMissing(start, end)) return 0;
+    while (!broken) await new Promise((resolve) => setTimeout(resolve, 100));
+    return 404;
+  });
+  await start(page, context, [nzb("first"), nzb("second")]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(1);
+  await context.route("**/nuvio.env.js", (route) => route.abort());
+  broken = true;
+  await page.waitForTimeout(9000);
+  expect(asked).toEqual(["first"]);
 });

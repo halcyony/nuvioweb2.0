@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bestStartingSource, chooseSourceToPlayHere, wasNotDelivered, otherSourcesToTry } from "./playHere.js";
+import { findNextCopy, bestStartingSource, chooseSourceToPlayHere, wasNotDelivered, otherSourcesToTry } from "./playHere.js";
 
 const source = (id, title) => ({ id, url: `https://files.example/${id}`, title });
 const good = { container: "matroska", switchable: true, video: { codec: "avc1", playable: true }, audio: [{ codec: "ec-3", playable: true }] };
@@ -14,10 +14,10 @@ const truehd = source("thd", "Film 1080p BluRay TrueHD 7.1");
 const plain = source("plain", "Film 1080p");
 const low = source("low", "Film 720p WEB-DL AAC");
 
-test("others: same picture size first, never DTS or TrueHD, three at most", () => {
+test("others: same picture size first, never DTS or TrueHD, five at most", () => {
   assert.deepEqual(
     otherSourcesToTry(dts, [truehd, dts, web4k, plain, low, web]).map((s) => s.id),
-    ["web", "plain", "low"]
+    ["web", "plain", "low", "web4k"]
   );
 });
 
@@ -95,4 +95,18 @@ test("says why nothing plays: a format this browser lacks is not a failed downlo
   assert.equal(wasNotDelivered(reasons), false);
   const refused = async () => { throw Object.assign(new Error("HTTP 500"), { reason: "http" }); };
   assert.equal(wasNotDelivered((await chooseSourceToPlayHere({ selected: film, probe: refused })).reasons), true);
+});
+
+test("a copy that broke gives way to the next usenet copy that can be read, inside the limit", async () => {
+  const nzb = (id, title = "Film 1080p WEB-DL AAC (nzb)") => ({ id, url: `https://files.example/${id}`, title });
+  const probe = async (url) => {
+    if (url.endsWith("dead")) throw Object.assign(new Error("HTTP 500"), { reason: "http" });
+    return url.endsWith("silent") ? badSound : good;
+  };
+  const failed = nzb("a");
+  const streams = [failed, { ...web, id: "rd" }, nzb("dead"), nzb("silent"), nzb("b")];
+  const noted = [];
+  const found = await findNextCopy({ failed, streams, probe, onFailed: (stream, kind) => noted.push([stream.id, kind]) });
+  assert.deepEqual([found.stream.id, found.tried, noted], ["b", 3, [["silent", "format"]]]);
+  assert.deepEqual(await findNextCopy({ failed, streams, probe, left: 2 }), { stream: null, tried: 2 });
 });

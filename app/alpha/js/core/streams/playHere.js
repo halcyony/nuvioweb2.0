@@ -5,7 +5,8 @@
 
 import { classifyStreamProbe, playabilityProbeUrl } from "./streamPlayability.js";
 
-export const MAX_OTHER_SOURCES = 3;
+// One film may cost this many looks at other copies, before and during it.
+export const MAX_OTHER_SOURCES = 5;
 const LOOK_TIMEOUT_MS = 20000;
 
 // Sound formats no browser plays. Only used to choose which others to try.
@@ -124,6 +125,37 @@ async function look(stream, probe, timeoutMs, mustRead) {
   }
 }
 
+/** Only a format is certain from one look; a refused download may work later. */
+function noteFailure(stream, why, onFailed) {
+  if (/^(?:no-sound|video-unplayable)/.test(why || "")) onFailed(stream, "format");
+}
+
+/**
+ * Looks for a copy to go on with after the one that was playing broke down.
+ * Resolves with { stream, tried }; stream is null when none of them plays.
+ */
+export async function findNextCopy({
+  failed,
+  streams = [],
+  probe,
+  left = MAX_OTHER_SOURCES,
+  isCurrent = () => true,
+  onTry = () => {},
+  onFailed = () => {},
+  timeoutMs = LOOK_TIMEOUT_MS
+}) {
+  let tried = 0;
+  for (const stream of otherSourcesToTry(failed, streams.filter(isUsenetSource), left)) {
+    if (!isCurrent()) break;
+    tried += 1;
+    onTry(stream, tried);
+    const answer = await look(stream, probe, timeoutMs, true);
+    if (answer.verdict === "yes") return { stream, tried };
+    noteFailure(stream, answer.why, onFailed);
+  }
+  return { stream: null, tried };
+}
+
 /**
  * Resolves with { stream, verdict, switched }. `verdict` is "yes" when the
  * header says it plays, "slow" when a Usenet file is still being fetched (the
@@ -137,19 +169,24 @@ export async function chooseSourceToPlayHere({
   isCurrent = () => true,
   onTryOther = () => {},
   mustRead = false,
-  timeoutMs = LOOK_TIMEOUT_MS
+  timeoutMs = LOOK_TIMEOUT_MS,
+  onFailed = () => {}
 }) {
   const first = await look(selected, probe, timeoutMs, mustRead);
   if (first.verdict !== "no") return { stream: selected, verdict: first.verdict, switched: false };
   const reasons = [first.why];
+  noteFailure(selected, first.why, onFailed);
+  let tried = 0;
   for (const stream of otherSourcesToTry(selected, streams)) {
     if (!isCurrent()) break;
-    onTryOther(stream);
+    tried += 1;
+    onTryOther(stream, tried);
     const answer = await look(stream, probe, timeoutMs, mustRead);
-    if (answer.verdict === "yes") return { stream, verdict: "yes", switched: true };
+    if (answer.verdict === "yes") return { stream, verdict: "yes", switched: true, tried };
     reasons.push(answer.why || answer.verdict);
+    noteFailure(stream, answer.why, onFailed);
   }
-  return { stream: selected, verdict: "no", switched: false, reasons };
+  return { stream: selected, verdict: "no", switched: false, reasons, tried };
 }
 
 /** True when nothing was wrong with the files, they just never came. */

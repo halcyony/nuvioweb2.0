@@ -3159,6 +3159,7 @@
     <string name="home_line_subtitles">{{names}} isn\'t answering, so its subtitles are missing for now.</string>
     <string name="stream_not_here_browser">This browser can\'t play films in the page. Open this address in Safari to watch here.</string>
     <string name="stream_not_here_link">This source can\'t be read by a web page, so it needs a player app.</string>
+    <string name="player_next_copy">This copy stopped working. Trying another ({{number}} of {{most}})…</string>
     <string name="stream_not_delivered">The server didn\'t deliver these files ({{count}} tried). A player app gets the same answer; try again later or pick another.</string>
     <string name="stream_format_not_here">These can\'t play in the page yet: {{formats}}.</string>
     <string name="stream_none_plays_here">None of these can play in the page, so your player app opens instead.</string>

@@ -1034,6 +1034,7 @@ export const PlayerController = {
             // that played on since the last one earns a new set of tries.
             const played = time - startTime > 30;
             const next = played ? 1 : restarts + 1;
+            if (next === 2) this.emitVideoEvent("copytrouble");
             if (next > 3) failed(error);
             else this.startRemuxPlayback(url, { mimeType, playToken, startTime: time, restarts: next });
           }
@@ -1053,6 +1054,7 @@ export const PlayerController = {
             failed(error);
             return;
           }
+          if (waits === 1) this.emitVideoEvent("copytrouble");
           state.waitTimer = setTimeout(() => {
             if (current()) this.startRemuxPlayback(url, { mimeType, playToken, startTime, restarts, waits: waits + 1 });
           }, 5000);
