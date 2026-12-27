@@ -276,7 +276,7 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
     },
 
     render() {
-      if (ProfileManager.getSetupSharing().addons) {
+      if (ProfileManager.getSetupSharing().setup) {
         return `<p>${escapeHtml(I18n.t("profile_edit_main_setup"))}</p>`;
       }
       const cards = state.isLoading

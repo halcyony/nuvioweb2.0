@@ -182,14 +182,13 @@ export const ProfileManager = {
   },
 
   getSetupSharing(profileId = this.getActiveProfileId()) {
-    if (String(profileId) === "1") return { addons: false, plugins: false };
+    if (String(profileId) === "1") return { addons: false, plugins: false, setup: false };
     const profiles = LocalStore.get(PROFILES_KEY, []);
     const profile = (Array.isArray(profiles) ? profiles : []).find(
       (entry) => String(entry.id ?? entry.profileIndex ?? entry.profile_index) === String(profileId)
     );
-    return {
-      addons: (profile?.usesPrimaryAddons ?? profile?.uses_primary_addons) === true,
-      plugins: (profile?.usesPrimaryPlugins ?? profile?.uses_primary_plugins) === true
-    };
+    const addons = (profile?.usesPrimaryAddons ?? profile?.uses_primary_addons) === true;
+    const plugins = (profile?.usesPrimaryPlugins ?? profile?.uses_primary_plugins) === true;
+    return { addons, plugins, setup: addons && plugins };
   }
 };

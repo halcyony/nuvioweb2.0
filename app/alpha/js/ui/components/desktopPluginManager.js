@@ -370,7 +370,7 @@ export function createDesktopPluginManager({ requestRender } = {}) {
     },
 
     render() {
-      if (ProfileManager.getSetupSharing().plugins) {
+      if (ProfileManager.getSetupSharing().setup) {
         return `<p>${escapeHtml(t("profile_edit_main_setup"))}</p>`;
       }
       const statusClass = state.statusTone ? ` is-${state.statusTone}` : "";

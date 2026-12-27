@@ -271,7 +271,7 @@ export const PluginSyncService = {
       if (!AuthManager.isAuthenticated) {
         return false;
       }
-      if (ProfileManager.getSetupSharing().plugins) return false;
+      if (ProfileManager.getSetupSharing().setup) return false;
       const profileId = await resolvePluginProfileId();
       const syncContext = context || (await SyncHydrationState.capture(profileId));
       if (automatic && !(await SyncHydrationState.allowsAutomaticPush(syncContext, "plugins"))) {
