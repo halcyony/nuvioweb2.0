@@ -6242,7 +6242,6 @@ export const PlayerScreen = {
               ${escapeHtml(t("external_player_title", {}, "Open in another player"))}
             </button>
           ` : ""}
-          ${Environment.isBrowser() ? `<button type="button" class="player-startup-error-button" data-copy-playback-report>${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button>` : ""}
         </div>
         ${detailLines.length || this.startupFailureExport ? `
           <details class="player-startup-error-more" data-player-error-details>
@@ -6253,6 +6252,7 @@ export const PlayerScreen = {
             ${this.startupFailureExport ? `<a class="player-startup-error-export" download="nuvio-playback-diagnostic.json" href="data:application/json;charset=utf-8,${encodeURIComponent(this.startupFailureExport)}" data-diagnostic-export>${escapeHtml(t("player_export_diagnostics", {}, "Export redacted diagnostics"))}</a>` : ""}
           </details>
         ` : ""}
+        ${Environment.isBrowser() ? `<div class="player-startup-error-actions"><button type="button" class="player-startup-error-button" data-copy-playback-report>${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button></div>` : ""}
       </div>
     `;
     overlay.querySelector("[data-player-error-details]")?.addEventListener("click", event => event.stopPropagation());
