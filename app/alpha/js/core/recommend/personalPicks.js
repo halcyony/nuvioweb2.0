@@ -69,6 +69,9 @@ export function pickFor({ seeds, type, library, extra = [], seen = new Set(), li
   const pool = new Map([...extra, ...byKey.values()].filter((title) => title.type === type && !seen.has(title.key)).map((title) => [title.key, title]));
   const liked = seeds.filter((seed) => seed.weight > 0);
   const disliked = seeds.filter((seed) => seed.weight < 0);
+  // Films from long before anything they liked are a gamble.
+  const oldest = Math.min(...liked.map((seed) => seed.title.year || 2000));
+  const age = (title) => (title.year ? Math.min(0.6, Math.max(0, oldest - 10 - title.year) * 0.012) : 0);
   const near = (seed, title) =>
     likeness(seed.title, title, weights) + (seed.suggested?.includes(title.key) ? TMDB_BONUS : 0);
   const lanes = groupSeeds(liked, weights).map((group) => {
@@ -80,7 +83,7 @@ export function pickFor({ seeds, type, library, extra = [], seen = new Set(), li
       const total = group.reduce((sum, seed) => sum + seed.weight, 0);
       // Without a score it has too few votes to be sure about.
       const quality = title.score ? (title.score - 7.2) * 0.12 : -0.06;
-      ranked.push({ title, score: fit / Math.sqrt(total) - against + quality });
+      ranked.push({ title, score: fit / Math.sqrt(total) - against + quality - age(title) });
     });
     ranked.sort((a, b) => b.score - a.score);
     return { group, ranked, share: Math.sqrt(group.reduce((sum, seed) => sum + seed.weight, 0)), given: 0 };
@@ -116,16 +119,16 @@ export function inferTags(alike, { byKey }) {
 }
 
 /**
- * What the history says: finished counts fully, a few episodes a little, and a
- * title left early more than a month ago slightly against. Saved titles are not
- * suggested again. Newest first.
+ * What the history says: finished counts fully, a few episodes a little. Leaving
+ * a title early never counts against it. Saved titles are not suggested again.
+ * Newest first.
  */
 export function seedsFromHistory({ watched = [], progress = [], saved = [] }, now = Date.now()) {
   const titles = new Map();
   const entryFor = (item) => {
     const type = item.contentType === "movie" ? "movie" : "series";
     const key = `${type}:${item.contentId}`;
-    if (!titles.has(key)) titles.set(key, { id: item.contentId, type, name: "", at: 0, done: new Set(), share: 0 });
+    if (!titles.has(key)) titles.set(key, { id: item.contentId, type, name: "", at: 0, done: new Set() });
     return titles.get(key);
   };
   const episode = (item) => `${item.season ?? ""}:${item.episode ?? ""}`;
@@ -142,7 +145,6 @@ export function seedsFromHistory({ watched = [], progress = [], saved = [] }, no
     const share = item.durationMs > 0 ? item.positionMs / item.durationMs : 0;
     entry.name ||= item.title || item.name || "";
     entry.at = Math.max(entry.at, Number(item.updatedAt) || 0);
-    entry.share = Math.max(entry.share, share);
     if (share >= 0.85) entry.done.add(episode(item));
   });
   const entries = [...titles.values()].map((entry) => {
@@ -151,8 +153,7 @@ export function seedsFromHistory({ watched = [], progress = [], saved = [] }, no
     if (entry.type === "movie") weight = entry.done.size ? 1 : 0;
     else if (entry.whole) weight = 1;
     else weight = Math.min(1, entry.done.size * 0.2);
-    if (!weight && entry.share > 0.02 && entry.share < 0.3 && age > 30) weight = -0.3;
-    return { id: entry.id, type: entry.type, name: entry.name, at: entry.at, weight: weight > 0 ? weight / (1 + age / 730) : weight };
+    return { id: entry.id, type: entry.type, name: entry.name, at: entry.at, weight: weight / (1 + age / 730) };
   });
   entries.sort((a, b) => b.at - a.at);
   const seenNames = new Set(entries.map((entry) => `${entry.type}:${plainTitle(entry.name)}`));

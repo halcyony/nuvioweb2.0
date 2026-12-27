@@ -5259,7 +5259,7 @@ export const SettingsScreen = {
         title: t(key, {}, title),
         subtitle: unknown.length
           ? t("settings_picks_unknown", { names: unknown.join(", ") }, "Not found: {{names}}")
-          : t("settings_picks_names_subtitle", {}, "Type names with commas in between."),
+          : t("settings_picks_names_subtitle", {}, "The thumb on a title's page adds it here too."),
         value: String(PersonalPicks.names(which).length)
       });
     };
@@ -5268,7 +5268,7 @@ export const SettingsScreen = {
         <div class="settings-stack">
           ${this.renderToggleRow({
             focusKey: "layout:picks",
-            title: t("settings_picks_title", {}, "My picks (test)"),
+            title: t("settings_picks_title", {}, "My picks"),
             subtitle: t(
               "settings_picks_subtitle",
               {},

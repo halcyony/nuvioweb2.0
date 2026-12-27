@@ -49,6 +49,7 @@ import {
 } from "../../../data/repository/traktAuthService.js";
 import { Environment } from "../../../platform/environment.js";
 import { Platform } from "../../../platform/index.js";
+import { PersonalPicks } from "../../../core/recommend/personalPicksService.js";
 import { getBrowserVerticalScrollOwner } from "../../navigation/browserScrollPosition.js";
 import { TRAKT_API_URL, TRAKT_CLIENT_ID, YOUTUBE_PROXY_URL } from "../../../config.js";
 import { I18n } from "../../../i18n/index.js";
@@ -983,6 +984,10 @@ function renderLibraryGlyph(isSaved = false) {
 
 function renderWatchedBadgeGlyph(className = "series-watched-badge-svg") {
   return `<svg class="${className}" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17Z" fill="currentColor"/></svg>`;
+}
+
+function renderThumbGlyph(which) {
+  return `<svg class="series-btn-svg" viewBox="0 0 24 24" aria-hidden="true"${which === "notForMe" ? ' style="transform:rotate(180deg)"' : ""}><path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z" fill="currentColor"/></svg>`;
 }
 
 function renderWatchedGlyph(isWatched = false) {
@@ -4354,6 +4359,7 @@ export const MetaDetailsScreen = {
               ${renderLibraryGlyph(this.isSavedInLibrary)}
             </button>
             ${showWatchedButton ? `<button class="series-circle-btn focusable${this.isMarkedWatched ? " is-selected" : ""}" data-action="toggleWatched" aria-label="${escapeAttribute(this.isMarkedWatched ? t("common.markUnwatched", {}, "Mark Unwatched") : t("common.markWatched", {}, "Mark Watched"))}">${renderWatchedGlyph(this.isMarkedWatched)}</button>` : ""}
+            ${this.renderThumbs()}
             ${trailerButton}
             ${this.renderHeroOfflineSubtitleButton()}
             ${downloadedIndicator}
@@ -4363,6 +4369,33 @@ export const MetaDetailsScreen = {
       </section>
       ${heroMetaBelowArtwork ? `<section class="detail-hero-meta-section">${heroMeta}</section>` : ""}
     `;
+  },
+
+  /** Thumbs feed the rows picked on this device, so they go when those are off. */
+  renderThumbs() {
+    if (!Platform.isBrowser() || !PersonalPicks.isOn()) return "";
+    const current = PersonalPicks.thumbFor(this.params?.itemType || this.meta?.type, this.params?.itemId);
+    return [
+      ["loved", "thumbUp", t("detail_thumb_up", {}, "Loved it")],
+      ["notForMe", "thumbDown", t("detail_thumb_down", {}, "Not for me")]
+    ]
+      .map(
+        ([which, action, label]) =>
+          `<button class="series-circle-btn focusable${current === which ? " is-selected" : ""}" data-action="${action}" aria-pressed="${current === which}" aria-label="${escapeAttribute(label)}" title="${escapeAttribute(label)}">${renderThumbGlyph(which)}</button>`
+      )
+      .join("");
+  },
+
+  async toggleThumbFromHero(which) {
+    const focusRestore = this.captureDetailFocus();
+    const itemId = this.params?.itemId;
+    await PersonalPicks.setThumb(which, {
+      type: this.params?.itemType || this.meta?.type,
+      id: itemId,
+      tmdbId: resolveMetaTmdbId(this.meta, this.params),
+      name: this.meta?.name || this.params?.fallbackTitle || ""
+    });
+    if (this.params?.itemId === itemId && this.meta) this.render(this.meta, focusRestore);
   },
 
   getActiveResumeProgress() {
@@ -8727,6 +8760,8 @@ export const MetaDetailsScreen = {
           "playFromBeginning",
           "toggleLibrary",
           "toggleWatched",
+          "thumbUp",
+          "thumbDown",
           "toggleTrailer",
           "sendOfflineSubtitle"
         ].includes(action)
@@ -8746,6 +8781,8 @@ export const MetaDetailsScreen = {
         void this.toggleLibraryFromHero();
       } else if (action === "toggleWatched") {
         void this.toggleWatchedFromHero();
+      } else if (action === "thumbUp" || action === "thumbDown") {
+        void this.toggleThumbFromHero(action === "thumbUp" ? "loved" : "notForMe");
       } else if (action === "toggleTrailer") {
         void this.openDesktopTrailerModal();
       } else if (action === "sendOfflineSubtitle") {
@@ -12497,6 +12534,11 @@ export const MetaDetailsScreen = {
 
     if (action === "toggleWatched") {
       await this.toggleWatchedFromHero();
+      return;
+    }
+
+    if (action === "thumbUp" || action === "thumbDown") {
+      await this.toggleThumbFromHero(action === "thumbUp" ? "loved" : "notForMe");
       return;
     }
 

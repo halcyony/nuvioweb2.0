@@ -18758,3 +18758,14 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
 .desktop-browser .home-line .material-icons { font-size: 20px; }
 .desktop-browser #player .player-subtitle-missing { padding: 0 4px 10px; color: rgba(255, 255, 255, 0.7); font-size: 13px; line-height: 1.4; }
 @media (min-width: 768px) and (min-height: 501px) { .desktop-browser .home-line { bottom: 24px; } }
+
+/* Own addition: thumbs that feed the rows picked on this device. */
+.desktop-browser #detail .series-circle-btn[data-action^="thumb"].is-selected,
+.desktop-browser #detail .series-circle-btn[data-action^="thumb"].is-selected.focused {
+  border-color: #fff;
+  background: #fff;
+  color: #111;
+}
+@media (max-width: 480px) {
+  .desktop-browser #detail .series-detail-actions { flex-wrap: wrap; }
+}

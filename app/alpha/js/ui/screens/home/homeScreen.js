@@ -9454,6 +9454,13 @@ export const HomeScreen = {
       this.retireCompletedContinueWatchingCards()
     )
       this.deferredRenderPending = true;
+    // A title was rated, or new rows were worked out, while Home was covered.
+    if (this.shownPicksRevision !== PersonalPicks.revision && !this.isInitialHomeLoading) {
+      this.rows = this.sortAndFilterRows(this.rows, this.collections);
+      this.invalidateNavigationModel();
+      this.deferredRenderPending = true;
+    }
+    this.refreshPersonalPicks();
     // A render was owed while Home was covered, and its data is already correct
     // -- paint it now rather than leaving the old row standing until a network
     // refresh happens to finish.
@@ -10506,6 +10513,7 @@ export const HomeScreen = {
       .map((collection) => buildCollectionHomeRow(collection))
       .filter((row) => Array.isArray(row?.result?.data?.items) && row.result.data.items.length);
     const picksOn = Platform.isBrowser() && PersonalPicks.isOn();
+    this.shownPicksRevision = PersonalPicks.revision;
     // This device's own rows never enter the synced order of rows. While they
     // are on, an add-on's recommendations step aside, so the two can be compared.
     const catalogRows = (Array.isArray(rows) ? rows : []).filter(
@@ -10536,8 +10544,8 @@ export const HomeScreen = {
     };
     const pickTitles = {
       because: (about) => t("picks_because", { title: about }, "Because you watched {{title}}"),
-      series: () => t("picks_series", {}, "My picks: series"),
-      movie: () => t("picks_films", {}, "My picks: films")
+      series: () => t("picks_series", {}, "Series picked for you"),
+      movie: () => t("picks_films", {}, "Films picked for you")
     };
     const pickRows = (picksOn ? PersonalPicks.savedRows() : []).map((row) => ({
       addonBaseUrl: "",

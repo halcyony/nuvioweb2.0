@@ -1,4 +1,4 @@
-// The "My picks (test)" rows: gathers what this profile watched, asks TMDB what is
+// The "My picks" rows: gathers what this profile watched, asks TMDB what is
 // alike, and keeps the finished rows for the day. Everything stays on this device.
 import { LocalStore } from "../storage/localStore.js";
 import { ProfileManager } from "../profile/profileManager.js";
@@ -14,12 +14,21 @@ const VERSION = 1;
 const ROW_LENGTH = 18;
 const MAX_SEEDS = 40;
 const ASKED_SEEDS = 14;
+const ENOUGH = 2.5;
 const DAY = 86400000;
 
 const profileId = () => String(ProfileManager.getActiveProfileId() || "1");
 const mine = () => LocalStore.get(STORE_KEY, {})?.[profileId()] || {};
-const save = (patch) => LocalStore.set(STORE_KEY, { ...LocalStore.get(STORE_KEY, {}), [profileId()]: { ...mine(), ...patch } });
+const save = (patch) => {
+  PersonalPicks.revision += 1;
+  LocalStore.set(STORE_KEY, { ...LocalStore.get(STORE_KEY, {}), [profileId()]: { ...mine(), ...patch } });
+};
+const nameOf = (title) => title.typed || title.name;
 const kind = (type) => (String(type) === "movie" ? "movie" : "series");
+
+const isSame = (title, type, id) =>
+  title.type === kind(type) && (title.page === String(id) || `tmdb:${title.id}` === String(id) ||
+    String((LocalStore.get(IDS_KEY, {}) || {})[`${title.type}:${id}`] || "") === String(title.id));
 
 let libraryPromise = null;
 let running = null;
@@ -128,12 +137,16 @@ async function cardFor(title) {
 }
 
 async function build(history, taste) {
+  const signals = seedsFromHistory(history);
+  // One or two titles say too little to choose rows by.
+  const weight = signals.entries.reduce((sum, entry) => sum + Math.max(0, entry.weight), 0);
+  if (weight + (taste.loved || []).length * 1.5 < ENOUGH) return [];
   const library = await loadLibrary();
   const ids = LocalStore.get(IDS_KEY, {}) || {};
   const loved = taste.loved || [];
   const notForMe = taste.notForMe || [];
   const known = (title) => library.byKey.get(title.key) || title;
-  const { entries, seenNames } = seedsFromHistory(history);
+  const { entries, seenNames } = signals;
   // Older titles past the limit are still recognised by their names below.
   const resolved = (await inTurns(entries.slice(0, 150), async (entry) => ({ ...entry, title: await resolveTitle(entry, library, ids) }))).filter((entry) => entry.title);
   LocalStore.set(IDS_KEY, ids);
@@ -180,19 +193,30 @@ async function build(history, taste) {
 }
 
 export const PersonalPicks = {
-  isOn: () => Boolean(mine().on),
+  /** Goes up with every change, so a screen can tell that its rows are old. */
+  revision: 0,
+
+  // On until somebody switches it off.
+  isOn: () => mine().on !== false,
   setOn: (on) => save({ on: Boolean(on) }),
   /** kind is "loved" or "notForMe". */
-  names: (which) => (mine()[which] || []).map((title) => (title.typed || title.name)).filter((name, index, all) => all.indexOf(name) === index),
+  names: (which) => (mine()[which] || []).map(nameOf).filter((name, index, all) => all.indexOf(name) === index),
 
   /** Returns the names nobody could place. */
   async setNames(which, text) {
-    const names = [...new Set(String(text || "").split(/[,;，；\n]+/).map((name) => name.trim()).filter(Boolean))].slice(0, 60);
-    const library = await loadLibrary();
+    // A name with a comma of its own ("I, Robot") is taken out whole first.
     const before = mine()[which] || [];
+    let rest = `, ${String(text || "").replace(/\s*[;，；\n]+\s*/g, ", ")}, `;
+    const whole = before.map(nameOf).filter((name) => {
+      if (!name.includes(",") || !rest.includes(`, ${name}, `)) return false;
+      rest = rest.replace(`, ${name}, `, ", ");
+      return true;
+    });
+    const names = [...new Set([...whole, ...rest.split(",").map((name) => name.trim()).filter(Boolean)])].slice(0, 200);
+    const library = await loadLibrary();
     const unknown = [];
     const found = await inTurns(names, async (typed) => {
-      const kept = before.filter((title) => title.typed === typed);
+      const kept = before.filter((title) => nameOf(title) === typed);
       const titles = kept.length ? kept : (await findByName(typed, library)).map(({ key, type, id, name, tags }) => ({ key, type, id, name, tags: library.byKey.has(key) ? [] : tags, typed }));
       if (!titles.length) unknown.push(typed);
       return titles;
@@ -201,12 +225,41 @@ export const PersonalPicks = {
     return unknown;
   },
 
+  /** "loved", "notForMe" or "" for one title. id is the one its page was opened with. */
+  thumbFor: (type, id) => ["loved", "notForMe"].find((which) => (mine()[which] || []).some((title) => isSame(title, type, id))) || "",
+
+  /** Sets a thumb, or takes it away when it was already set. */
+  async setThumb(which, { type, id, tmdbId, name }) {
+    const next = PersonalPicks.thumbFor(type, id) === which ? "" : which;
+    const without = (list) => (list || []).filter((title) => !isSame(title, type, id));
+    const { loved, notForMe } = mine();
+    const lists = { loved: without(loved), notForMe: without(notForMe) };
+    if (next) {
+      const ids = LocalStore.get(IDS_KEY, {}) || {};
+      const library = await loadLibrary().catch(() => ({ byKey: new Map() }));
+      const title = await resolveTitle({ type, id: tmdbId ? `tmdb:${tmdbId}` : id, name }, library, ids);
+      if (!title) return false;
+      LocalStore.set(IDS_KEY, ids);
+      const same = (other) => other.key !== title.key;
+      lists.loved = lists.loved.filter(same);
+      lists.notForMe = lists.notForMe.filter(same);
+      lists[next].push({ key: title.key, type: title.type, id: title.id, name: title.name || name, tags: [], page: String(id) });
+    }
+    // Rated is dealt with: it leaves the rows at once, the new ones follow.
+    const rows = (mine().rows || []).map((row) => ({
+      ...row,
+      items: next ? row.items.filter((item) => !(kind(item.type) === kind(type) && (item.id === String(id) || (name && item.name === name)))) : row.items
+    }));
+    save({ ...lists, rows });
+    return true;
+  },
+
   /** What was worked out last; may be a day old. */
-  savedRows: () => (mine().on ? mine().rows || [] : []),
+  savedRows: () => (PersonalPicks.isOn() ? mine().rows || [] : []),
 
   /** Works the rows out again when something changed. Resolves to true when they are new. */
   async refresh() {
-    if (!mine().on) return false;
+    if (!PersonalPicks.isOn()) return false;
     const owner = profileId();
     if (running?.owner === owner) return running.task;
     const task = (async () => {
