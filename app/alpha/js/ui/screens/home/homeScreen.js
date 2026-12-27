@@ -6,8 +6,17 @@ import { watchProgressCardKey } from "../../../domain/model/watchProgress.js";
 import { Router } from "../../navigation/router.js";
 import { ensureSpatialFocusVisible, ScreenUtils } from "../../navigation/screen.js";
 import { addonRepository } from "../../../data/repository/addonRepository.js";
-import { answersOnlyApps, dismissNotice, hostName, isNoticeDismissed, isQuietAddon, rememberQuietAddons } from "./missingAddons.js";
-import { focusHomeNotice, renderHomeNotice, resolveHomeNotice } from "./homeNotice.js";
+import {
+  answersOnlyApps,
+  bindSwipeAway,
+  dismissNotice,
+  forgetDismissed,
+  hostName,
+  isNoticeDismissed,
+  isQuietAddon,
+  rememberQuietAddons
+} from "./missingAddons.js";
+import { focusHomeNotice, renderHomeLine, renderHomeNotice, resolveHomeNotice } from "./homeNotice.js";
 import { catalogRepository } from "../../../data/repository/catalogRepository.js";
 import { watchProgressRepository } from "../../../data/repository/watchProgressRepository.js";
 import { watchedItemsRepository } from "../../../data/repository/watchedItemsRepository.js";
@@ -9032,6 +9041,13 @@ export const HomeScreen = {
   async mount(params = {}, navigationContext = {}) {
     const mountStart = HOME_PERF_DEBUG ? homePerfNow() : 0;
     this.container = document.getElementById("home");
+    if (Platform.isBrowser() && !this.homeLineSwipeBound) {
+      this.homeLineSwipeBound = true;
+      bindSwipeAway(this.container, ".home-line", () => this.dismissHomeLine());
+      this.container.addEventListener("click", (event) => {
+        if (event.target.closest?.('[data-action="dismissHomeLine"]')) this.dismissHomeLine();
+      });
+    }
     this.bindCollectionStoreSubscription();
     this.bindCatalogHydrationSubscriptions();
     this.bindContinueWatchingStoreSubscriptions();
@@ -10311,9 +10327,10 @@ export const HomeScreen = {
       .filter(
         (url) =>
           addonRepository.isAddonEnabled(url) &&
-          !isQuietAddon(url) &&
           !known.has(addonRepository.canonicalizeUrl(url))
       );
+    const label = (url) => addonRepository.getAddonDisplayNameOverride(url) || hostName(url);
+    forgetDismissed(addons.map((addon) => label(addon.baseUrl)));
     this.homeMissingAddons = { checking: false, names: [], onlyApps: false };
     if (!Platform.isBrowser() || !missing.length) return;
     this.homeMissingAddons = { checking: true, names: [], onlyApps: false };
@@ -10322,23 +10339,25 @@ export const HomeScreen = {
     const answers = await Promise.all(missing.map((url) => addonRepository.fetchAddon(url, { force: true }).catch(() => null)));
     if (!isCurrent()) return;
     this.homeAddonReloads = Number(this.homeAddonReloads || 0) + 1;
+    const answered = missing.filter((_, index) => answers[index]?.status === "success");
     // An add-on that keeps coming and going must not reload Home forever.
-    if (answers.some((answer) => answer?.status === "success") && this.homeAddonReloads <= 2) {
+    if (answered.some((url) => !isQuietAddon(url)) && this.homeAddonReloads <= 2) {
       await this.reloadHomeContent({ reason: "retry" });
       return;
     }
-    const onlyApps = await Promise.all(missing.map((url) => answersOnlyApps(addonRepository.buildManifestUrl(url))));
+    // The player asks the same list for subtitles, so a late one joins it.
+    if (answered.length) await addonRepository.rebuildInstalledAddons();
+    const silent = missing.filter((url) => !answered.includes(url));
+    const loud = silent.filter((url) => !isQuietAddon(url));
+    const onlyApps = await Promise.all(loud.map((url) => answersOnlyApps(addonRepository.buildManifestUrl(url))));
     if (!isCurrent()) return;
     // One that is down matters more than one that never works in a page.
-    const down = missing.filter((_, index) => !onlyApps[index]);
+    const down = loud.filter((_, index) => !onlyApps[index]);
     this.homeMissingAddons = {
       checking: false,
-      names: [
-        ...new Set(
-          (down.length ? down : missing).map((url) => addonRepository.getAddonDisplayNameOverride(url) || hostName(url))
-        )
-      ],
-      onlyApps: !down.length
+      names: [...new Set((down.length ? down : loud).map(label))],
+      lineNames: [...new Set(silent.filter(isQuietAddon).map(label))],
+      onlyApps: loud.length > 0 && !down.length
     };
     this.render();
   },
@@ -10347,6 +10366,11 @@ export const HomeScreen = {
     return [
       ...new Set([...(this.homeMissingAddons?.names || []), ...failedRows.map((row) => row.addonName).filter(Boolean)])
     ];
+  },
+
+  dismissHomeLine() {
+    dismissNotice(this.homeMissingAddons?.lineNames || []);
+    this.container?.querySelector(".home-line")?.remove();
   },
 
   runHomeNoticeAction(action) {
@@ -10888,7 +10912,10 @@ export const HomeScreen = {
             )
           })
         : null;
-    const homeNoticeMarkup = renderHomeNotice(homeNotice, { t, escapeHtml });
+    const lineNames = (this.homeMissingAddons?.lineNames || []).filter((name) => !isNoticeDismissed([name]));
+    const homeNoticeMarkup =
+      renderHomeNotice(homeNotice, { t, escapeHtml }) ||
+      (Platform.isBrowser() ? renderHomeLine(lineNames, { t, escapeHtml }) : "");
 
     const routeEnterClass = this.homeRouteEnterPending
       ? this.pendingCollectionRouteReturnAnimation

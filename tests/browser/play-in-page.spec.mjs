@@ -13,8 +13,8 @@ const cors = { "access-control-allow-origin": "*" };
 
 test.use({ userAgent: IPHONE, viewport: { width: 393, height: 852 }, hasTouch: true });
 
-async function start(page, context, streams, { answerAfterMs = 0 } = {}) {
-  await installFakeAccount(context, { addons: [ADDON], startsByItself: true });
+async function start(page, context, streams, { answerAfterMs = 0, addons = [] } = {}) {
+  await installFakeAccount(context, { addons: [ADDON, ...addons], startsByItself: true });
   await context.addInitScript(() => {
     window.ManagedMediaSource = window.MediaSource;
   });
@@ -179,4 +179,15 @@ test("when an episode ends the next one starts by itself, and Back goes to the s
   await expect(page.locator("#player")).toContainText(/S1\s?E2|Part 2/);
   await page.goBack();
   await expect(page.locator('button[data-action="playDefault"]')).toBeVisible();
+});
+
+test("the subtitle menu names a subtitle add-on that does not answer", async ({ page, context }) => {
+  await context.route("https://opensubtitles-v3.strem.io/**", (route) => route.abort());
+  await start(page, context, [{ name: "1080p", title: "Film 1080p WEB-DL AAC", url: `${MEDIA}/multi-audio.mkv` }], {
+    addons: ["https://opensubtitles-v3.strem.io"]
+  });
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(0.3);
+  await page.locator("#player").click({ position: { x: 200, y: 200 } });
+  await page.locator('#player [data-action="subtitleDialog"]').click({ force: true });
+  await expect(page.locator(".player-subtitle-missing")).toContainText("isn't answering");
 });

@@ -37,7 +37,14 @@ export function isNoticeDismissed(names) {
 }
 
 export function dismissNotice(names) {
-  LocalStore.set(DISMISSED_KEY, [...new Set(names)]);
+  LocalStore.set(DISMISSED_KEY, [...new Set([...LocalStore.get(DISMISSED_KEY, []), ...names])]);
+}
+
+/** Once an add-on answers again, a later failure is news again. */
+export function forgetDismissed(names) {
+  const closed = LocalStore.get(DISMISSED_KEY, []);
+  const left = closed.filter((name) => !names.includes(name));
+  if (left.length !== closed.length) LocalStore.set(DISMISSED_KEY, left);
 }
 
 /** Remembers which add-ons bring only subtitles, for the day one does not load. */
@@ -52,8 +59,33 @@ export function rememberQuietAddons(addons) {
   if (quiet.size !== before) LocalStore.set(QUIET_KEY, [...quiet]);
 }
 
-/** Home has no rows from a subtitle add-on, so it says nothing when one is missing. */
+/** Home has no rows from a subtitle add-on: a missing one gets a line, not a box. */
 export function isQuietAddon(url) {
   const host = hostName(url);
   return /(?:^|[.-])opensubtitles/i.test(host) || LocalStore.get(QUIET_KEY, []).includes(host);
+}
+
+/** Lets a finger push `selector` out of the way sideways. Returns the undo. */
+export function bindSwipeAway(container, selector, onAway) {
+  let held = null;
+  const down = (event) => {
+    const node = event.target?.closest?.(selector);
+    if (node && !event.target.closest("button")) held = { node, id: event.pointerId, x: event.clientX };
+  };
+  const move = (event) => {
+    if (!held || event.pointerId !== held.id) return;
+    const shift = event.clientX - held.x;
+    held.node.style.transform = `translateX(${shift}px)`;
+    held.node.style.opacity = String(Math.max(0.2, 1 - Math.abs(shift) / 220));
+  };
+  const up = (event) => {
+    if (!held || event.pointerId !== held.id) return;
+    const { node, x } = held;
+    held = null;
+    if (event.type === "pointerup" && Math.abs(event.clientX - x) > 70) onAway();
+    else node.removeAttribute("style");
+  };
+  const listeners = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: up };
+  Object.entries(listeners).forEach(([type, listener]) => container.addEventListener(type, listener));
+  return () => Object.entries(listeners).forEach(([type, listener]) => container.removeEventListener(type, listener));
 }

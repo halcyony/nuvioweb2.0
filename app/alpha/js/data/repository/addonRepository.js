@@ -229,6 +229,17 @@ export class AddonRepository {
     });
   }
 
+  hasFailed(url) {
+    return this.manifestErrorCache.has(this.canonicalizeUrl(url));
+  }
+
+  /** Reads the list again from what is known by now, for an add-on that answered late. */
+  rebuildInstalledAddons() {
+    this.installedAddonsCache = null;
+    this.installedAddonsCacheKey = "";
+    return this.getInstalledAddons();
+  }
+
   getAddonEnabledStates() {
     return this.readProfileScopedValue(
       ADDON_ENABLED_STATES_KEY,

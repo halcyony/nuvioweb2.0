@@ -1,3 +1,4 @@
+import { hostName, isQuietAddon } from "../home/missingAddons.js";
 import { diagnosePlaybackFailure, exportPlaybackDiagnostic } from "../../../core/player/failureDiagnostics.js";
 import { diagnosticExplanation, diagnosticNextAction } from "./failureDiagnosticText.js";
 import { PlayerController } from "../../../core/player/playerController.js";
@@ -2040,6 +2041,18 @@ function uniqueNonEmptyValues(values = []) {
     unique.push(normalized);
   });
   return unique;
+}
+
+// Says why a subtitle someone expects is not in the list.
+function renderMissingSubtitleAddons() {
+  if (!Environment.isBrowser()) return "";
+  const names = addonRepository
+    .getConfiguredAddons()
+    .filter((addon) => addonRepository.hasFailed(addon.baseUrl) && isQuietAddon(addon.baseUrl))
+    .map((addon) => addonRepository.getAddonDisplayNameOverride(addon.baseUrl) || hostName(addon.baseUrl));
+  return names.length
+    ? `<div class="player-subtitle-missing" role="status">${escapeHtml(t("home_line_subtitles", { names: names.join(", ") }, "{{names}} isn't answering, so its subtitles are missing for now."))}</div>`
+    : "";
 }
 
 // Two sources of the same quality often share every word but the file name.
@@ -13771,6 +13784,7 @@ export const PlayerScreen = {
 
     dialog.innerHTML = `
       <div class="player-dialog-title">${escapeHtml(t("subtitle_dialog_title", {}, "Subtitles"))}</div>
+      ${renderMissingSubtitleAddons()}
       <div class="player-subtitle-overlay-grid">
         <div class="player-subtitle-rail player-subtitle-language-rail">
           ${languages

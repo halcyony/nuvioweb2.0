@@ -124,12 +124,33 @@ test("a missing add-on is named after a second try, and Close is remembered", as
   await expect(page.locator(".home-notice")).toHaveCount(0);
 });
 
-test("a subtitle add-on that does not answer says nothing on Home", async ({ page, context }) => {
+test("a missing subtitle add-on gets one line, which a swipe removes until it has answered again", async ({ page, context }) => {
   await installFakeAccount(context, { addons: [ADDON, "https://opensubtitles-v3.strem.io"] });
   await rows(context);
-  await context.route("https://opensubtitles-v3.strem.io/**", (route) => route.abort());
+  let up = false;
+  await context.route("https://opensubtitles-v3.strem.io/**", (route) =>
+    up
+      ? route.fulfill({ headers: cors, json: { id: "subs", version: "1.0.0", name: "Subs", types: ["movie"], resources: ["subtitles"], catalogs: [] } })
+      : route.abort());
+  const line = page.locator(".home-line");
   await openSignedInHome(page, { expect });
-  await expect(page.locator(".home-hero-description")).toContainText("A long story");
-  await page.waitForTimeout(8000);
+  await expect(line).toContainText("isn't answering", { timeout: 15000 });
   await expect(page.locator(".home-notice")).toHaveCount(0);
+  const box = await line.boundingBox();
+  await page.mouse.move(box.x + 60, box.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 220, box.y + 15, { steps: 5 });
+  await page.mouse.up();
+  await expect(line).toHaveCount(0);
+  const reload = async () => { await page.reload(); await openSignedInHome(page, { expect }); await page.waitForTimeout(7000); };
+  await reload();
+  await expect(line).toHaveCount(0);
+  up = true;
+  await reload();
+  await expect(line).toHaveCount(0);
+  up = false;
+  await reload();
+  await expect(line).toHaveCount(1);
+  await line.getByRole("button").click();
+  await expect(line).toHaveCount(0);
 });

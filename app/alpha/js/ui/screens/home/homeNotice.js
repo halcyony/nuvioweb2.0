@@ -53,6 +53,16 @@ export function renderHomeNotice(notice, { t, escapeHtml }) {
     </section>`;
 }
 
+/** One line for a missing subtitle add-on: Home itself lacks nothing. */
+export function renderHomeLine(names, { t, escapeHtml }) {
+  if (!names.length) return "";
+  return `
+    <div class="home-line" role="status">
+      <span>${escapeHtml(t("home_line_quiet", { names: names.join(", ") }, "{{names}} isn't answering"))}</span>
+      <button type="button" data-action="dismissHomeLine" aria-label="${escapeHtml(t("home_notice_dismiss", {}, "Close"))}"><span class="material-icons" aria-hidden="true">close</span></button>
+    </div>`;
+}
+
 // The notice sits over an empty page, outside the grid of rows and posters that
 // Home's arrows walk, so it moves between its own buttons. Returns the button
 // that now has the focus, or null when the notice is not the thing to drive.
