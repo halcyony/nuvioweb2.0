@@ -13,7 +13,8 @@ fail() { echo "FAIL $1"; docker logs nuvio-web 2>&1 | tail -20; docker logs nuvi
 curl -fsS $at/ | grep -q "app.bundle.js" || fail page
 curl -fsS -o /dev/null $at/app.bundle.js || fail bundle
 curl -fsSI $at/ | grep -qi "^content-security-policy:" || fail headers
-curl -fsS $at/nuvio.env.js | grep -q "https://account.example" || fail settings
+# Settings are written in base64.
+curl -fsS $at/nuvio.env.js | grep -qF "$(printf %s https://account.example | base64)" || fail settings
 curl -fsS $at/api/external-return/health | grep -q '"ok":true' || fail helper
 [ "$(curl -s -o /dev/null -w '%{http_code}' $at/tmdb/3/movie/11)" = 404 ] || fail "tmdb without a key"
 echo "ok $3"
