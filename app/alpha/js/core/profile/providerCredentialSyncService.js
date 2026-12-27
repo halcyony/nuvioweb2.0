@@ -235,6 +235,13 @@ export const ProviderCredentialSyncService = {
   foregroundPullInFlight: false,
   lastForegroundPullAtMs: 0,
 
+  async readTmdbKey(profileId) {
+    const rows = await pullRows(profileId);
+    const row = rows.find((entry) => entry.provider === TMDB_PROVIDER);
+    const key = parseCredentialJson(row?.credential_json ?? row?.credentialJson)?.[API_KEY_FIELD];
+    return typeof key === "string" ? key.trim() : TmdbSettingsStore.getForProfile(profileId).apiKey;
+  },
+
   queuePush(profileId = null) {
     if (!AuthManager.isAuthenticated) return;
     const resolvedProfileId = resolveProfileId(profileId);

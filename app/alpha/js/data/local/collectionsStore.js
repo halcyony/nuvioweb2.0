@@ -293,11 +293,20 @@ export const CollectionsStore = {
   },
 
   get() {
-    return cloneCollections(this.getState().collections);
+    return this.getForProfile(this.getHomeProfileId());
   },
 
   getForProfile(profileId) {
     return cloneCollections(this.getStateForProfile(profileId).collections);
+  },
+
+  getHomeProfileId(profileId = ProfileManager.getActiveProfileId()) {
+    const { addons, plugins } = ProfileManager.getSetupSharing(profileId);
+    return addons && plugins && !this.getForProfile(profileId).length ? "1" : String(profileId);
+  },
+
+  isHomeShared(profileId = ProfileManager.getActiveProfileId()) {
+    return this.getHomeProfileId(profileId) !== String(profileId);
   },
 
   subscribe(listener) {
@@ -311,6 +320,7 @@ export const CollectionsStore = {
   replaceForProfile(profileId, collections = [], { silentSync = false } = {}) {
     const resolvedProfileId = resolveProfileId(profileId);
     const previous = this.getForProfile(resolvedProfileId);
+    if (!silentSync && this.isHomeShared(resolvedProfileId)) return previous;
     const normalized = normalizeState({ collections }).collections;
     store.replaceForProfile(resolvedProfileId, { collections: normalized }, { silentSync: true });
     notifyListeners(resolvedProfileId, normalized);

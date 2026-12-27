@@ -38,6 +38,8 @@ function normalizeMdbListSettings(value = {}) {
 
 const store = createProfileScopedStore({
   key: KEY,
+  seedFromPrimary: false,
+  legacyMigration: "active",
   normalize: normalizeMdbListSettings
 });
 

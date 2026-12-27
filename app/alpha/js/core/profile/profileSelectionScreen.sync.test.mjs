@@ -24,6 +24,7 @@ async function loadScreen(dependencies) {
           ["router.js", ["Router"]], ["authManager.js", ["AuthManager"]],
           ["profileManager.js", ["MAX_PROFILES", "ProfileManager"]],
           ["profileSyncService.js", ["ProfileSyncService"]],
+          ["phoneSetupService.js", ["copyPrimaryProfileSettings"]],
           ["startupSyncService.js", ["StartupSyncService"]],
           ["screen.js", ["ScreenUtils"]], ["avatarRepository.js", ["AvatarRepository"]],
           ["index.js", ["I18n"]], ["nuvioDialog.js", ["NuvioDialog"]],

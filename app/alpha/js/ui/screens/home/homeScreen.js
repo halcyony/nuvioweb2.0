@@ -9295,12 +9295,12 @@ export const HomeScreen = {
     if (this.unsubscribeCollectionStoreChanges) return;
     this.unsubscribeCollectionStoreChanges = CollectionsStore.subscribe(({ profileId }) => {
       const activeProfileId = String(ProfileManager.getActiveProfileId() || "");
-      if (String(profileId || "") !== activeProfileId) return;
+      if (![activeProfileId, CollectionsStore.getHomeProfileId()].includes(String(profileId || ""))) return;
       if (Router.getCurrent() !== "home") {
         this.accountChangedWhileCovered = true;
         return;
       }
-      this.collections = CollectionsStore.getForProfile(activeProfileId);
+      this.collections = CollectionsStore.get();
       const catalogRows = (this.rows || []).filter((row) => row?.rowKind !== "collection");
       this.rows = this.sortAndFilterRows(catalogRows, this.collections);
       this.refreshHeroCandidates();
@@ -9319,7 +9319,7 @@ export const HomeScreen = {
     }
     if (!this.unsubscribeHomeCatalogStoreChanges) {
       this.unsubscribeHomeCatalogStoreChanges = HomeCatalogStore.subscribe(({ profileId }) => {
-        if (String(profileId || "") === String(ProfileManager.getActiveProfileId() || "")) {
+        if (String(profileId || "") === CollectionsStore.getHomeProfileId()) {
           this.scheduleCatalogHydrationRefresh();
         }
       });

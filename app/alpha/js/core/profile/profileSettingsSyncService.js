@@ -2250,7 +2250,7 @@ async function canUseSettingsContext(context, profileId, { requireActiveProfile 
 }
 
 export const ProfileSettingsSyncService = {
-  async pull(profileId = null) {
+  async pull(profileId = null, { readOnly = false } = {}) {
     const resolvedProfileId = resolveProfileId(profileId);
     const syncContext = await SyncHydrationState.capture(resolvedProfileId);
     try {
@@ -2268,6 +2268,7 @@ export const ProfileSettingsSyncService = {
         if (!(await SyncHydrationState.completePull(syncContext, "profile-settings", SyncPullResult.SUCCESS_WITH_DATA))) {
           return false;
         }
+        if (readOnly) return didApply;
         const mutations = SyncHydrationState.getPendingSettingsMutations(syncContext);
         const didReplay = replayPendingLocalSettings(resolvedProfileId, mutations);
         if (mutations.length) {
@@ -2305,6 +2306,7 @@ export const ProfileSettingsSyncService = {
           ) {
             return false;
           }
+          if (readOnly) return didApply;
           const mutations = SyncHydrationState.getPendingSettingsMutations(syncContext);
           const didReplay = replayPendingLocalSettings(resolvedProfileId, mutations);
           // This is an intentional desktop namespace migration after a
@@ -2325,7 +2327,7 @@ export const ProfileSettingsSyncService = {
       }
       // A confirmed empty remote scope intentionally preserves local defaults
       // and any real local changes. They can now be synchronized safely.
-      if (hasProfileSettingsCloudSyncPending(resolvedProfileId)) {
+      if (!readOnly && hasProfileSettingsCloudSyncPending(resolvedProfileId)) {
         await this.push(resolvedProfileId, { automatic: true, context: syncContext });
       }
       return false;

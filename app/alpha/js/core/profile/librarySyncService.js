@@ -120,9 +120,11 @@ function applyPulledAddons(rows = []) {
         name: entry.displayName || entry.name || currentNames[cleanUrl] || ""
       };
     }),
-    { replace: true }
+    { replace: true, fromRemote: true }
   );
-  const enabledStatesChanged = addonRepository.setAddonEnabledStates(entries, { replace: true });
+  const enabledStatesChanged = addonRepository.setAddonEnabledStates(entries, {
+    replace: true, fromRemote: true
+  });
   return { urls, changed: displayNamesChanged || enabledStatesChanged };
 }
 
@@ -137,7 +139,7 @@ async function applyRemoteAddonRows(rows, profileId) {
     return null;
   }
   const applied = applyPulledAddons(rows);
-  const orderChanged = await addonRepository.setAddonOrder(applied.urls, { silent: true });
+  const orderChanged = await addonRepository.setAddonOrder(applied.urls, { silent: true, fromRemote: true });
   if (applied.changed || orderChanged) {
     // Remote hydration must update mounted Home and Addons views, but it is not
     // a local mutation and must not schedule a write-back push.
@@ -147,6 +149,7 @@ async function applyRemoteAddonRows(rows, profileId) {
 }
 
 async function restorePendingAddonAdditions(profileId, remoteUrls = []) {
+  if (ProfileManager.getSetupSharing().addons) return remoteUrls;
   const pending = pendingLocalSnapshots.get(String(ProfileManager.getActiveProfileId() || "1"));
   if (!pending) return remoteUrls;
   const beforeUrls = pending.before?.urls || [];
@@ -307,6 +310,7 @@ export const LibrarySyncService = {
       if (!AuthManager.isAuthenticated) {
         return false;
       }
+      if (ProfileManager.getSetupSharing().addons) return false;
       const profileId = await resolveAddonProfileId();
       const syncContext = context || (await SyncHydrationState.capture(profileId));
       if (automatic && !(await SyncHydrationState.allowsAutomaticPush(syncContext, "addons"))) {

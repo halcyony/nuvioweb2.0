@@ -60,6 +60,8 @@ function normalizeTmdbSettings(value = {}) {
 
 const store = createProfileScopedStore({
   key: KEY,
+  seedFromPrimary: false,
+  legacyMigration: "active",
   normalize: normalizeTmdbSettings
 });
 
