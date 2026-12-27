@@ -1,5 +1,5 @@
 import { createProfileScopedStore } from "./profileScopedStore.js";
-import { TMDB_API_KEY } from "../../config.js";
+import { TMDB_API_KEY, TMDB_ON_SERVER } from "../../config.js";
 
 const KEY = "tmdbSettings";
 
@@ -127,5 +127,20 @@ export const TmdbSettingsStore = {
 // runtime configuration. It is intentionally excluded from profile-settings
 // sync because provider credential sync owns this value.
 export function getEffectiveTmdbApiKey() {
+  return getDirectTmdbApiKey() || (TMDB_ON_SERVER ? SERVER_KEY_NAME : "");
+}
+
+// Stands in for the key the server adds. Never a key itself.
+const SERVER_KEY_NAME = "server";
+
+/** A key this browser holds itself, for whatever has to call TMDB directly. */
+export function getDirectTmdbApiKey() {
   return String(TmdbSettingsStore.get().apiKey || "").trim() || String(TMDB_API_KEY || "").trim();
+}
+
+/** Where TMDB requests go: straight there with an own key, else through the server. */
+export function getTmdbApiBaseUrl() {
+  return getDirectTmdbApiKey() || !TMDB_ON_SERVER
+    ? "https://api.themoviedb.org/3"
+    : `${globalThis.location?.origin || ""}/tmdb/3`;
 }

@@ -1,5 +1,5 @@
 import { safeApiCall } from "../../core/network/safeApiCall.js";
-import { getEffectiveTmdbApiKey } from "../local/tmdbSettingsStore.js";
+import { getDirectTmdbApiKey } from "../local/tmdbSettingsStore.js";
 import { imdbRequestIdFor } from "../../core/streams/imdbRequestId.js";
 import { describeSource } from "../../core/streams/sourceCapabilities.js";
 import { addonRepository } from "./addonRepository.js";
@@ -256,7 +256,7 @@ class StreamRepository {
       mediaType,
       season: options?.season ?? null,
       episode: options?.episode ?? null,
-      tmdbApiKey: getEffectiveTmdbApiKey(),
+      tmdbApiKey: getDirectTmdbApiKey(),
       onGroup: typeof onGroup === "function" ? (result) => onGroup(toGroup(result)) : null
     });
     return pluginResults.map(toGroup);

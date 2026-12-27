@@ -2,7 +2,7 @@ import { imageFallbackAttribute } from "../../imageFallback.js";
 import { Router } from "../../navigation/router.js";
 import { ScreenUtils } from "../../navigation/screen.js";
 import { setBrowserDocumentTitle } from "../../navigation/browserDocumentTitle.js";
-import { getEffectiveTmdbApiKey, TmdbSettingsStore } from "../../../data/local/tmdbSettingsStore.js";
+import { getEffectiveTmdbApiKey, getTmdbApiBaseUrl, TmdbSettingsStore } from "../../../data/local/tmdbSettingsStore.js";
 import { Environment } from "../../../platform/environment.js";
 import { Platform } from "../../../platform/index.js";
 import { I18n } from "../../../i18n/index.js";
@@ -17,7 +17,6 @@ import { renderLoadingIndicator } from "../../components/loadingIndicator.js";
 import { bindBrowserCardTouchIntent } from "../../components/browserCardTouchIntent.js";
 import { bindMediaContextMenu } from "../../components/mediaContextActions.js";
 
-const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w780";
 const POSTER_HOLD_DELAY_MS = 650;
 
@@ -105,7 +104,7 @@ export const CastDetailScreen = {
       return null;
     }
     const language = settings.language || "en-US";
-    const url = `${TMDB_BASE_URL}/search/person?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}&query=${encodeURIComponent(name)}`;
+    const url = `${getTmdbApiBaseUrl()}/search/person?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}&query=${encodeURIComponent(name)}`;
     const response = await fetch(url);
     if (!response.ok) {
       return null;
@@ -152,7 +151,7 @@ export const CastDetailScreen = {
       }
 
       const language = settings.language || "en-US";
-      const url = `${TMDB_BASE_URL}/person/${encodeURIComponent(personId)}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}&append_to_response=combined_credits,images`;
+      const url = `${getTmdbApiBaseUrl()}/person/${encodeURIComponent(personId)}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}&append_to_response=combined_credits,images`;
       const response = await fetch(url);
       if (!response.ok) {
         this.renderError("Failed to load cast details.");

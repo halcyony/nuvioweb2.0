@@ -1,10 +1,9 @@
 import {
-  getEffectiveTmdbApiKey,
+  getEffectiveTmdbApiKey, getTmdbApiBaseUrl,
   normalizeTmdbLanguageCode,
   TmdbSettingsStore
 } from "../../data/local/tmdbSettingsStore.js";
 
-const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_SIZES = {
   poster: "w342",
   // A portrait hero fills a phone screen with this one image, so it needs more
@@ -179,7 +178,7 @@ function rankTmdbVideoCandidates(results = []) {
 }
 
 async function fetchTmdbVideos({ type, tmdbId, apiKey, language }) {
-  const url = `${TMDB_BASE_URL}/${type}/${encodeURIComponent(String(tmdbId))}/videos?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}`;
+  const url = `${getTmdbApiBaseUrl()}/${type}/${encodeURIComponent(String(tmdbId))}/videos?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}`;
   const response = await fetch(url);
   if (!response.ok) {
     return [];
@@ -262,7 +261,7 @@ export const TmdbMetadataService = {
     const lang = normalizeTmdbLanguageCode(language || settings.language);
     const imageLanguages = buildTmdbImageLanguageFilter(lang);
     const params = `api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}&append_to_response=images,credits,release_dates,content_ratings,videos,external_ids&include_image_language=${encodeURIComponent(imageLanguages)}`;
-    const url = `${TMDB_BASE_URL}/${type}/${encodeURIComponent(String(tmdbId))}?${params}`;
+    const url = `${getTmdbApiBaseUrl()}/${type}/${encodeURIComponent(String(tmdbId))}?${params}`;
 
     const response = await fetch(url);
     if (!response.ok) {
@@ -344,7 +343,7 @@ export const TmdbMetadataService = {
     }
 
     const lang = normalizeTmdbLanguageCode(language || settings.language);
-    const url = `${TMDB_BASE_URL}/tv/${encodeURIComponent(String(tmdbId))}/season/${encodeURIComponent(String(seasonNumber))}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}`;
+    const url = `${getTmdbApiBaseUrl()}/tv/${encodeURIComponent(String(tmdbId))}/season/${encodeURIComponent(String(seasonNumber))}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}`;
     const response = await fetch(url);
     if (!response.ok) {
       return [];
@@ -381,7 +380,7 @@ export const TmdbMetadataService = {
 
     const entries = await Promise.all(
       seasons.map(async (seasonNumber) => {
-        const url = `${TMDB_BASE_URL}/tv/${encodeURIComponent(String(tmdbId))}/season/${encodeURIComponent(String(seasonNumber))}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}`;
+        const url = `${getTmdbApiBaseUrl()}/tv/${encodeURIComponent(String(tmdbId))}/season/${encodeURIComponent(String(seasonNumber))}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}`;
         const response = await fetch(url);
         if (!response.ok) {
           return [];
@@ -415,7 +414,7 @@ export const TmdbMetadataService = {
     }
 
     const lang = normalizeTmdbLanguageCode(language || settings.language);
-    const url = `${TMDB_BASE_URL}/collection/${encodeURIComponent(String(collectionId))}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}`;
+    const url = `${getTmdbApiBaseUrl()}/collection/${encodeURIComponent(String(collectionId))}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}`;
     const response = await fetch(url);
     if (!response.ok) {
       return [];
@@ -443,7 +442,7 @@ export const TmdbMetadataService = {
 
     const type = resolveType(contentType);
     const lang = normalizeTmdbLanguageCode(language || settings.language);
-    const url = `${TMDB_BASE_URL}/${type}/${encodeURIComponent(String(tmdbId))}/recommendations?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}&page=1`;
+    const url = `${getTmdbApiBaseUrl()}/${type}/${encodeURIComponent(String(tmdbId))}/recommendations?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}&page=1`;
     const response = await fetch(url);
     if (!response.ok) {
       return [];

@@ -1,3 +1,4 @@
+import { getBrowserExternalPlayerPlatform } from "./ui/components/browserExternalPlayer.js";
 import "./core/diagnostics/consoleDebugBuffer.js";
 import { detailWatchedEnrichmentService } from "./data/repository/detailWatchedEnrichmentService.js";
 import { Router } from "./ui/navigation/router.js";
@@ -158,7 +159,10 @@ function renderFatalError(error) {
 function isLowEndDevice() {
   const hardware = Number(globalThis.navigator?.hardwareConcurrency || 0);
   const memory = Number(globalThis.navigator?.deviceMemory || 0);
-  const lowCpu = Number.isFinite(hardware) && hardware > 0 && hardware <= 4;
+  // Safari reports 4 cores or fewer on every iPhone and iPad, the fastest included,
+  // so there the number says nothing and would switch all movement off.
+  const appleTouch = getBrowserExternalPlayerPlatform() === "ios";
+  const lowCpu = !appleTouch && Number.isFinite(hardware) && hardware > 0 && hardware <= 4;
   const lowMem = Number.isFinite(memory) && memory > 0 && memory <= 2;
   return lowCpu || lowMem;
 }

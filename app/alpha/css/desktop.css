@@ -18257,6 +18257,15 @@ html.desktop-browser #detail .detail-morelike-card:focus-visible .detail-morelik
     line-clamp: 3;
   }
 
+  /* Safari only counts lines in a box of this kind. */
+  .desktop-browser .home-screen-shell.home-screen-shell.desktop-navigation-enabled .home-hero-description:not(.is-empty) {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+  }
+
   .desktop-browser .home-screen-shell.home-layout-modern .home-hero-copy .home-hero-title-text {
     padding-bottom: 0.16em;
     line-height: 1.1;
@@ -18549,4 +18558,65 @@ html.nuvio-tv-browser.desktop-browser .home-notice-button.focused {
 @media (max-width: 767px) {
   /* The floating Back button sits over the panel's top left corner. */
   .desktop-browser #player .player-sources-header { padding-left: 48px; }
+}
+
+/* Own additions: more of the page on a phone. */
+@media (max-width: 640px) {
+  html.desktop-browser { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+  /* Safari zooms the whole page into a field with smaller text, and stays there. */
+  html.desktop-browser :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { font-size: 16px !important; }
+}
+
+@media (max-width: 600px) and (orientation: portrait) {
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-card,
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .home-modern-hero-card {
+    height: min(66dvh, 540px);
+    min-height: min(66dvh, 540px);
+  }
+
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .home-row-title { font-size: 20px; }
+
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .home-modern-catalogs { gap: 20px; }
+
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .home-modern-catalogs .home-collection-card.is-collection-landscape {
+    --own-tile-width: clamp(150px, 45vw, 210px);
+    flex-basis: var(--own-tile-width);
+    min-width: var(--own-tile-width);
+    max-width: var(--own-tile-width);
+  }
+}
+
+/* Own additions: movement. Pages fade in, their content settles, and what is
+   pressed gives way. Off for people who asked their device for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes own-page-in { from { opacity: 0; } }
+  @keyframes own-rise { from { opacity: 0; transform: translateY(14px); } }
+
+  html.desktop-browser :is(#home, #search, #library, #settings, #detail, #folderDetail, #catalogSeeAll, #castDetail, #stream, #account, #profileSelection, #phoneSetup) {
+    animation: own-page-in 240ms ease-out;
+  }
+
+  html.desktop-browser:not(.nuvio-tv-browser) :is(.home-poster-frame, .home-continue-media, .detail-morelike-poster-wrap, .library-grid-poster, .search-result-poster-wrap, .discover-card-poster, .seeall-card-poster-wrap) {
+    transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 200ms ease, border-color 140ms ease;
+  }
+
+  html.desktop-browser:not(.nuvio-tv-browser) .focusable:active :is(.home-poster-frame, .home-continue-media, .detail-morelike-poster-wrap, .library-grid-poster, .search-result-poster-wrap, .discover-card-poster, .seeall-card-poster-wrap) {
+    transform: scale(0.96);
+    filter: brightness(0.86);
+  }
+
+  html.desktop-browser:not(.nuvio-tv-browser) :is(.desktop-hero-details-button, .desktop-navigation-item, .phone-setup-button, .detail-play-button) {
+    transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 200ms ease, color 200ms ease;
+  }
+
+  html.desktop-browser:not(.nuvio-tv-browser) :is(.desktop-hero-details-button, .desktop-navigation-item, .phone-setup-button, .detail-play-button):active {
+    transform: scale(0.94);
+  }
+}
+
+/* Own addition: the ring on a card's picture is a shadow, which the rule at the
+   top of this file only takes off the card itself. */
+html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-poster-frame, .home-continue-media, .home-seeall-card-inner) {
+  box-shadow: none !important;
 }

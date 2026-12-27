@@ -1,5 +1,5 @@
 import {
-  getEffectiveTmdbApiKey,
+  getEffectiveTmdbApiKey, getTmdbApiBaseUrl,
   normalizeTmdbLanguageCode,
   TmdbSettingsStore
 } from "../../data/local/tmdbSettingsStore.js";
@@ -12,7 +12,6 @@ export {
   sortPersonCreditsByPopularity
 } from "./tmdbPersonCreditUtils.js";
 
-const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const TMDB_PROFILE_BASE_URL = "https://image.tmdb.org/t/p/w500";
 
 function imageUrl(path, baseUrl) {
@@ -35,7 +34,7 @@ export const TmdbPersonService = {
     const settings = TmdbSettingsStore.get();
     const apiKey = getEffectiveTmdbApiKey();
     const lang = normalizeTmdbLanguageCode(language || settings.language);
-    const url = `${TMDB_BASE_URL}/person/${encodeURIComponent(normalizedId)}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}&append_to_response=combined_credits`;
+    const url = `${getTmdbApiBaseUrl()}/person/${encodeURIComponent(normalizedId)}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}&append_to_response=combined_credits`;
     const response = await fetch(url);
     if (!response.ok) return null;
     const data = await response.json();

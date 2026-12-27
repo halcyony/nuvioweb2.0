@@ -1,6 +1,5 @@
-import { getEffectiveTmdbApiKey, TmdbSettingsStore } from "../../data/local/tmdbSettingsStore.js";
+import { getEffectiveTmdbApiKey, getTmdbApiBaseUrl, TmdbSettingsStore } from "../../data/local/tmdbSettingsStore.js";
 
-const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 
 function getContentType(type) {
   const normalized = String(type || "").toLowerCase();
@@ -40,7 +39,7 @@ export const TmdbService = {
     }
 
     const contentType = getContentType(type);
-    const url = `${TMDB_BASE_URL}/find/${encodeURIComponent(normalizedIdPart)}?external_source=imdb_id&api_key=${encodeURIComponent(apiKey)}`;
+    const url = `${getTmdbApiBaseUrl()}/find/${encodeURIComponent(normalizedIdPart)}?external_source=imdb_id&api_key=${encodeURIComponent(apiKey)}`;
     const response = await fetch(url);
     if (!response.ok) {
       return null;
@@ -64,7 +63,7 @@ export const TmdbService = {
     }
 
     const contentType = getContentType(type);
-    const url = `${TMDB_BASE_URL}/${contentType}/${encodeURIComponent(numericId)}/external_ids?api_key=${encodeURIComponent(apiKey)}`;
+    const url = `${getTmdbApiBaseUrl()}/${contentType}/${encodeURIComponent(numericId)}/external_ids?api_key=${encodeURIComponent(apiKey)}`;
     const response = await fetch(url);
     if (!response.ok) {
       return null;

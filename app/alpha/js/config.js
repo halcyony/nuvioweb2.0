@@ -74,6 +74,8 @@ export const DONATIONS_BASE_URL = String(runtimeEnv.DONATIONS_BASE_URL || "").tr
 export const DONATIONS_DONATE_URL = String(runtimeEnv.DONATIONS_DONATE_URL || "").trim();
 export const SPONSOR_NAMES = String(runtimeEnv.SPONSOR_NAMES || "").trim() || "ragmehos.";
 export const TMDB_API_KEY = String(runtimeEnv.TMDB_API_KEY || "").trim();
+// The server holds a TMDB key and answers /tmdb/3/… with it. The key stays there.
+export const TMDB_ON_SERVER = String(runtimeEnv.TMDB_ON_SERVER || "") === "true";
 export const TRAKT_CLIENT_ID = String(runtimeEnv.TRAKT_CLIENT_ID || "").trim();
 export const TRAKT_API_URL = "https://api.trakt.tv/";
 export const SIMKL_CLIENT_ID = String(runtimeEnv.SIMKL_CLIENT_ID || "").trim();

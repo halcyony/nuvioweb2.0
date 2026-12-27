@@ -34,7 +34,10 @@ export function installBrowserFocusModality() {
   globalThis.addEventListener(
     "keydown",
     (event) => {
-      if (NAVIGATION_KEYS.has(event.key)) show();
+      // A phone's keyboard and its password filling send Tab and arrows too.
+      const typing = event.target?.matches?.("input, textarea, [contenteditable]");
+      const touchOnly = globalThis.matchMedia?.("(hover: none) and (pointer: coarse)")?.matches;
+      if (NAVIGATION_KEYS.has(event.key) && !(typing && touchOnly)) show();
     },
     true
   );

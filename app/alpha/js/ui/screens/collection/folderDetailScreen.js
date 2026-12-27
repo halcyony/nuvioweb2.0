@@ -8,7 +8,7 @@ import { watchedItemsRepository } from "../../../data/repository/watchedItemsRep
 import { CollectionsStore } from "../../../data/local/collectionsStore.js";
 import { LayoutPreferences } from "../../../data/local/layoutPreferences.js";
 import { TmdbService } from "../../../core/tmdb/tmdbService.js";
-import { getEffectiveTmdbApiKey, TmdbSettingsStore } from "../../../data/local/tmdbSettingsStore.js";
+import { getEffectiveTmdbApiKey, getTmdbApiBaseUrl, TmdbSettingsStore } from "../../../data/local/tmdbSettingsStore.js";
 import { TmdbMetadataService } from "../../../core/tmdb/tmdbMetadataService.js";
 import { TRAKT_API_URL, TRAKT_CLIENT_ID } from "../../../config.js";
 import {
@@ -40,7 +40,6 @@ import {
 import { bindBrowserHorizontalTabScroll } from "../../components/browserHorizontalTabScroll.js";
 import { getSidebarProfileState } from "../../components/sidebarNavigation.js";
 
-const TMDB_API_URL = "https://api.themoviedb.org/3";
 const TMDB_POSTER_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w342";
 const TMDB_BACKDROP_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w1280";
 const TRAKT_PAGE_SIZE = 50;
@@ -508,8 +507,9 @@ async function fetchAddonSourceItems(source = {}, page = 1) {
 }
 
 function getTmdbApiKey() {
-  const settings = TmdbSettingsStore.get();
-  return settings.enabled ? getEffectiveTmdbApiKey() : "";
+  // The "TMDB" switch is about extra details on titles. A tile built from TMDB
+  // lists has nothing to show without them, so it only needs a key.
+  return getEffectiveTmdbApiKey();
 }
 
 function getTmdbLanguage() {
@@ -665,7 +665,7 @@ async function fetchTmdbSourceItems(source = {}, page = 1) {
     };
   }
   if (type === "LIST") {
-    const url = `${TMDB_API_URL}/list/${encodeURIComponent(String(source.tmdbId || ""))}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}&page=${encodeURIComponent(String(page))}`;
+    const url = `${getTmdbApiBaseUrl()}/list/${encodeURIComponent(String(source.tmdbId || ""))}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}&page=${encodeURIComponent(String(page))}`;
     const { payload } = await fetchJson(url);
     return {
       items: (Array.isArray(payload?.items) ? payload.items : [])
@@ -676,7 +676,7 @@ async function fetchTmdbSourceItems(source = {}, page = 1) {
     };
   }
   if (type === "PERSON" || type === "DIRECTOR") {
-    const url = `${TMDB_API_URL}/person/${encodeURIComponent(String(source.tmdbId || ""))}/combined_credits?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}`;
+    const url = `${getTmdbApiBaseUrl()}/person/${encodeURIComponent(String(source.tmdbId || ""))}/combined_credits?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}`;
     const { payload } = await fetchJson(url);
     const sourceItems =
       type === "DIRECTOR"
@@ -715,7 +715,7 @@ async function fetchTmdbSourceItems(source = {}, page = 1) {
     );
     params.set("with_status", "0|3|4");
   }
-  const url = `${TMDB_API_URL}/discover/${mediaType}?${params.toString()}`;
+  const url = `${getTmdbApiBaseUrl()}/discover/${mediaType}?${params.toString()}`;
   const { payload } = await fetchJson(url);
   return {
     items: (Array.isArray(payload?.results) ? payload.results : [])

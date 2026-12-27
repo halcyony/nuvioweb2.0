@@ -28,7 +28,7 @@ import { imdbEpisodeRatingsRepository } from "../../../data/repository/imdbEpiso
 import { normalizeEpisodeImdbRating, parseEpisodeRuntimeMinutes } from "./episodeCardMetadata.js";
 import { mdbListRepository } from "../../../data/repository/mdbListRepository.js";
 import {
-  getEffectiveTmdbApiKey,
+  getEffectiveTmdbApiKey, getTmdbApiBaseUrl,
   TmdbSettingsStore
 } from "../../../data/local/tmdbSettingsStore.js";
 import { MdbListSettingsStore } from "../../../data/local/mdbListSettingsStore.js";
@@ -144,7 +144,6 @@ import {
   resolveWatchProgressResumePositionMs
 } from "../../../domain/model/watchProgress.js";
 
-const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const EPISODE_HOLD_DELAY_MS = 650;
 const POSTER_HOLD_DELAY_MS = 650;
 const HERO_HOLD_DELAY_MS = 650;
@@ -3538,7 +3537,7 @@ export const MetaDetailsScreen = {
         ? `&first_air_date_year=${encodeURIComponent(releaseYear)}`
         : `&year=${encodeURIComponent(releaseYear)}`
       : "";
-    const url = `${TMDB_BASE_URL}/search/${type}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(settings.language || "en")}&query=${encodeURIComponent(name)}${yearParam}`;
+    const url = `${getTmdbApiBaseUrl()}/search/${type}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(settings.language || "en")}&query=${encodeURIComponent(name)}${yearParam}`;
     const response = await fetch(url);
     if (!response.ok) {
       return null;

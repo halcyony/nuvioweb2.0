@@ -53,6 +53,9 @@ EOF
   write_value DONATIONS_BASE_URL "${DONATIONS_BASE_URL:-}"; printf ',\n'
   write_value DONATIONS_DONATE_URL "${DONATIONS_DONATE_URL:-}"; printf ',\n'
   write_value SPONSOR_NAMES "${SPONSOR_NAMES:-ragmehos.}"; printf ',\n'
+  # Only whether the server has a key, never the key.
+  case "${TMDB_API_KEY:-}" in ""|*[!0-9a-fA-F]*) tmdb_on_server=false ;; *) tmdb_on_server=true ;; esac
+  write_value TMDB_ON_SERVER "$tmdb_on_server"; printf ',\n'
   write_value TRAKT_CLIENT_ID "${TRAKT_CLIENT_ID:-}"; printf ',\n'
   write_value SIMKL_CLIENT_ID "${SIMKL_CLIENT_ID:-}"; printf ',\n'
   write_value SIMKL_APP_NAME "${SIMKL_APP_NAME:-nuvioweb}"; printf ',\n'
