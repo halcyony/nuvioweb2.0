@@ -1,11 +1,11 @@
-// The order Home starts with when nobody has arranged it: what is new, then what
-// suits the viewer, then ways to browse. Rows are known by name, because the
+// The order Home starts with when nobody has arranged it: what suits the viewer,
+// right below Continue Watching, then what is new, then ways to browse. Rows are known by name, because the
 // same row has another key in every account.
 const SUGGESTED = [
-  /^new (?:&|and) hot$/,
-  /^made for you$/,
   /^because you watched\b/,
   /^ai recommend/,
+  /^new (?:&|and) hot$/,
+  /^made for you$/,
   /^moods$/,
   /^genres$/,
   /^anime$/,

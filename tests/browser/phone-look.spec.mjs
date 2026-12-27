@@ -77,7 +77,7 @@ test("Home starts in the suggested order, and one arranged by hand gets it from 
   });
   await openSignedInHome(page, { expect });
   const titles = page.locator("#home .home-row-title");
-  await expect(titles).toHaveText([/^New & Hot/, /^Made for You/, "Because you watched Inkheart", /^Genres/, /^Directors/, /^Films/]);
+  await expect(titles).toHaveText(["Because you watched Inkheart", /^New & Hot/, /^Made for You/, /^Genres/, /^Directors/, /^Films/]);
   expect(account.unexpected).toEqual([]);
   // Recommendations are drawn as tiles, the same size as the collection's.
   const width = (selector) => page.locator(selector).first().evaluate((node) => Math.round(node.getBoundingClientRect().width));

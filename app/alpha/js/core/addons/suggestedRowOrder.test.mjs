@@ -9,12 +9,12 @@ const names = new Map(Object.entries({
 
 test("a new Home starts in the suggested order, other rows after it", () => {
   assert.deepEqual(addMissingRows([], ["popular", "films", "series", "because", "decades", "moods", "made", "new"], names),
-    ["new", "made", "because", "films", "series", "moods", "decades", "popular"]);
+    ["because", "films", "series", "new", "made", "moods", "decades", "popular"]);
 });
 
 test("rows that arrive later take their place, unless Home was arranged by hand", () => {
   assert.deepEqual(addMissingRows(["because", "films", "popular"], ["new", "decades"], names),
-    ["new", "because", "films", "decades", "popular"]);
+    ["because", "films", "new", "decades", "popular"]);
   assert.deepEqual(addMissingRows(["moods", "new"], ["made", "popular"], names), ["moods", "new", "made", "popular"]);
   assert.deepEqual(addMissingRows(["popular", "x"], ["y"], names), ["popular", "x", "y"]);
 });
