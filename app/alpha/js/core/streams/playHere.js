@@ -182,6 +182,7 @@ async function look(stream, probe, timeoutMs, mustRead, signal) {
     // Safari can only play an MKV it may read, so "not allowed to read" is a no.
     if ((mustRead || isUsenetSource(stream)) && error?.reason === "cors") return says("no", "cors");
     if (mustRead && ["no-range", "no-size", "no-cues"].includes(error?.reason)) return says("no", error.reason);
+    if (error?.reason === "notice") return says("no", `http: ${error.message}`);
     return error?.reason === "http" ? says("no", `http: ${error.message}`) : says("unknown");
   } finally {
     clearTimeout(timer);

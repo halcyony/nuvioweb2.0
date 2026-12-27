@@ -33,6 +33,18 @@ function pause(ms, signal) {
   });
 }
 
+function discard(response) {
+  response.body?.cancel?.().catch(() => {});
+}
+
+/**
+ * AIOStreams answers a film it can't deliver by redirecting to a short clip
+ * that says so (/static/download_failed.mp4). That clip is not the film.
+ */
+function noticeName(address) {
+  return /^https?:\/\/[^/]+\/static\/([\w-]+)\.mp4(?:[?#]|$)/i.exec(address)?.[1] || "";
+}
+
 function parseTotalSize(contentRange) {
   const match = /\/(\d+)\s*$/.exec(String(contentRange || ""));
   return match ? Number(match[1]) : NaN;
@@ -41,7 +53,8 @@ function parseTotalSize(contentRange) {
 /**
  * Opens `url` for ranged reads. Throws RemuxUnavailableError with reason
  * "cors" (fetch refused, usually missing Access-Control-Allow-Origin),
- * "http" (bad status), "no-range" (server ignored Range) or "no-size".
+ * "http" (bad status), "notice" (a clip that explains a failure came instead
+ * of the film), "no-range" (server ignored Range) or "no-size".
  */
 export async function openHttpSource(
   url,
@@ -53,7 +66,7 @@ export async function openHttpSource(
   // After the first answer, read from where the link led: a link that only
   // redirects should not have to work out the file again for every read.
   let address = url;
-  const request = (start, end, signal, method = "GET") =>
+  const send = (start, end, signal, method) =>
     fetchImpl(address, {
       method,
       mode: "cors",
@@ -62,6 +75,21 @@ export async function openHttpSource(
       signal,
       headers: method === "HEAD" ? { ...headers } : { ...headers, Range: `bytes=${start}-${end}` }
     });
+  const request = async (start, end, signal, method = "GET") => {
+    const response = await send(start, end, signal, method);
+    const landed = response.redirected ? String(response.url || "") : "";
+    const notice = noticeName(landed);
+    if (notice) {
+      discard(response);
+      throw new RemuxUnavailableError("notice", notice);
+    }
+    // Safari on iPhone follows a redirect without the Range header, so the
+    // whole file starts coming. Ask again at the address it led to.
+    if (method !== "GET" || response.status !== 200 || !/^https?:/i.test(landed) || landed === address) return response;
+    discard(response);
+    address = landed;
+    return send(start, end, signal, method);
+  };
 
   const controller = new AbortController();
   const opening = combineAbortSignals(controller.signal, sourceSignal);

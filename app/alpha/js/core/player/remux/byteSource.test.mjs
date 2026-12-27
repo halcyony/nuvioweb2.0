@@ -75,3 +75,50 @@ test("reads go to where the link led, and back to the link when that has expired
   assert.equal((await source.read(150000, 150010)).length, 10);
   assert.deepEqual(calls.map(([url]) => url), ["https://a.example/play", direct, direct, "https://a.example/play"]);
 });
+
+// Safari on iPhone drops Range when it follows a redirect (seen in the server's
+// own log on 27 Dec 2026: every page read arrived as "range: null").
+function safari({ lands = "https://a.example/stream/token", expire = () => false } = {}) {
+  const file = Uint8Array.from({ length: 300000 }, (_, i) => i % 251), calls = [], cancelled = [];
+  const fetchImpl = async (url, { headers }) => {
+    const viaLink = url === "https://a.example/play";
+    calls.push(viaLink ? "link" : "file");
+    if (!viaLink && expire(calls.length)) return new Response(null, { status: 410 });
+    const range = viaLink ? null : /bytes=(\d+)-(\d+)/.exec(headers.Range);
+    const start = range ? Number(range[1]) : 0, end = range ? Math.min(Number(range[2]) + 1, file.length) : file.length;
+    const response = new Response(new ReadableStream({
+      start(c) { c.enqueue(file.slice(start, end)); if (range) c.close(); },
+      cancel() { cancelled.push(url); }
+    }), { status: range ? 206 : 200, headers: range ? { "content-range": `bytes ${start}-${end - 1}/${file.length}` } : {} });
+    Object.defineProperties(response, { redirected: { value: viaLink }, url: { value: viaLink ? lands : url } });
+    return response;
+  };
+  return { file, calls, cancelled, fetchImpl };
+}
+
+test("a redirect that loses Range is asked again at its target, and the whole file is stopped", async () => {
+  const { file, calls, cancelled, fetchImpl } = safari();
+  const source = await openHttpSource("https://a.example/play", { fetchImpl, retryDelaysMs: quick });
+  assert.equal(source.size, file.length);
+  assert.deepEqual(await source.read(200000, 200050), file.slice(200000, 200050));
+  assert.deepEqual(calls, ["link", "file", "file"]);
+  assert.deepEqual(cancelled, ["https://a.example/play"]);
+});
+
+test("an expired target is worked out again from the link", async () => {
+  const { file, calls, fetchImpl } = safari({ expire: (n) => n === 3 });
+  const source = await openHttpSource("https://a.example/play", { fetchImpl, retryDelaysMs: quick });
+  assert.deepEqual(await source.read(200000, 200050), file.slice(200000, 200050));
+  assert.deepEqual(calls, ["link", "file", "file", "link", "file"]);
+});
+
+test("a failure clip is not taken for the film", async () => {
+  const { fetchImpl, calls } = safari({ lands: "https://a.example/static/download_failed.mp4" });
+  await assert.rejects(openHttpSource("https://a.example/play", { fetchImpl, retryDelaysMs: quick }), { reason: "notice", message: "download_failed" });
+  assert.deepEqual(calls, ["link"]);
+});
+
+test("a server that ignores Range without redirecting is still refused", async () => {
+  const fetchImpl = async () => new Response(new Uint8Array(10), { status: 200 });
+  await assert.rejects(openHttpSource("https://a.example/f.mkv", { fetchImpl }), { reason: "no-range" });
+});
