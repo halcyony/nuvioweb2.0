@@ -27,6 +27,27 @@ function server({ fail = () => null, redirectTo = "" } = {}) {
 
 const quick = [1, 1, 1];
 
+test("without AbortSignal.any, a source opens and either signal can still cancel a range", async (t) => {
+  const anyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Object.defineProperty(AbortSignal, "any", { ...anyDescriptor, value: undefined });
+  t.after(() => Object.defineProperty(AbortSignal, "any", anyDescriptor));
+  for (const cancelSource of [false, true]) {
+    const fileController = new AbortController();
+    const readController = new AbortController();
+    const { fetchImpl } = server();
+    const source = await openHttpSource("https://a.example/file", {
+      signal: fileController.signal,
+      fetchImpl: (url, init) => init.headers.Range.startsWith("bytes=160000-")
+        ? new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }))
+        : fetchImpl(url, init)
+    });
+    assert.deepEqual(await source.read(150000, 150010, { signal: readController.signal }), FILE.slice(150000, 150010));
+    const held = source.read(160000, 160010, { signal: readController.signal });
+    (cancelSource ? fileController : readController).abort();
+    await assert.rejects(held, { name: "AbortError" });
+  }
+});
+
 test("a dropped connection and a server hiccup are tried again", async () => {
   const { calls, fetchImpl } = server({ fail: (n) => (n === 2 ? new TypeError("Load failed") : n === 3 ? 502 : null) });
   const source = await openHttpSource("https://a.example/f.mkv", { fetchImpl, retryDelaysMs: quick });

@@ -3108,7 +3108,7 @@ export const StreamScreen = {
           if (!this.setStartingLabel(label)) this.showStreamToast(label);
         }
       });
-      return isCurrent() ? { ...choice, recoveryStartedAt: recovery.startedAt, timedOut: recovery.signal.aborted } : null;
+      return isCurrent() ? { ...choice, recoveryRemainingMs: recovery.remainingMs, timedOut: recovery.signal.aborted } : null;
     } finally {
       clearTimeout(slow);
       recovery.finish();
@@ -3228,7 +3228,7 @@ export const StreamScreen = {
       return;
     }
     let copiesTried = 0;
-    let recoveryStartedAt;
+    let recoveryRemainingMs;
     if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
       const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered));
       if (!choice) return;
@@ -3243,7 +3243,7 @@ export const StreamScreen = {
       }
       selected = choice.stream;
       copiesTried = choice.tried || 0;
-      recoveryStartedAt = choice.recoveryStartedAt;
+      recoveryRemainingMs = choice.recoveryRemainingMs;
       // On iPhone a file that can't be read or played here still has the
       // player app to go to; elsewhere the page is the only player.
       if (choice.verdict !== "no" && canPlayFilesHere()) skipExternalRoute = true;
@@ -3374,7 +3374,7 @@ export const StreamScreen = {
       episodes: Array.isArray(this.params?.episodes) ? this.params.episodes : [],
       streamCandidates: playerStreamCandidates,
       copiesTried,
-      recoveryStartedAt,
+      recoveryRemainingMs,
       preferredStreamId: selected.id,
       playbackSourceContext: selected.streamOrigin || {
         addonId: selected.addonId || "",

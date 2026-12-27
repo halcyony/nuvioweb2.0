@@ -40,6 +40,7 @@ import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
 import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
 import { MAX_OTHER_SOURCES, findNextCopy, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
+import { combineAbortSignals } from "../../../core/network/combineAbortSignals.js";
 import { selectAutoPlayStream } from "../../../core/streams/streamAutoPlaySelector.js";
 import { fullSubtitleScore, saysFullDialogue, withFullSubtitles } from "../../../core/player/fullSubtitles.js";
 import { metaRepository } from "../../../data/repository/metaRepository.js";
@@ -2437,7 +2438,7 @@ export const PlayerScreen = {
       });
       void this.startPlayerControllerPlayback(
         this.activePlaybackUrl,
-        { ...this.buildPlaybackContext(sourceCandidate), recoveryStartedAt: params.recoveryStartedAt },
+        { ...this.buildPlaybackContext(sourceCandidate), recoveryRemainingMs: params.recoveryRemainingMs },
         { mountToken, sourceCandidate }
       );
       this.loadManifestTrackDataForCurrentStream(this.activePlaybackUrl);
@@ -8566,6 +8567,7 @@ export const PlayerScreen = {
       if (this.isStartupErrorVisible()) {
         return;
       }
+      PlayerController.setPlaybackRecoveryPaused(false);
       if (this.seekLoading) {
         this.seekLoading = false;
         this.seekLoadingBaselineSeconds = null;
@@ -8621,7 +8623,7 @@ export const PlayerScreen = {
     // instead of a spinner that never ends.
     const onNeedsTap = () => {
       if (this.isStartupErrorVisible()) return;
-      PlayerController.finishPlaybackRecovery();
+      PlayerController.setPlaybackRecoveryPaused(true);
       this.endNextCopySearch();
       this.releaseStartupAudioGate({ resume: false });
       this.clearPlaybackStallGuard();
@@ -8681,9 +8683,8 @@ export const PlayerScreen = {
       }
       this.clearPlaybackStallGuard();
       this.paused = true;
-      if (video.readyState >= 3 && !video.seeking && !this.pendingPlaybackRestore && !PlayerController.remuxAudio?.retryingReads) {
-        PlayerController.finishPlaybackRecovery();
-        this.endNextCopySearch();
+      if (video.readyState >= 3 && !video.seeking && !this.pendingPlaybackRestore) {
+        PlayerController.setPlaybackRecoveryPaused(true);
       }
       this.updateMediaSessionPlaybackState();
       this.setControlsVisible(true, { focus: false });
@@ -11020,6 +11021,7 @@ export const PlayerScreen = {
   endNextCopySearch() {
     if (!this.nextCopySearch) return;
     this.nextCopySearch.controller.abort();
+    this.nextCopySearch.disposeSignal();
     this.nextCopySearch = null;
     this.showCopyStatus("");
   },
@@ -11048,8 +11050,9 @@ export const PlayerScreen = {
     const recoverySignal = PlayerController.beginPlaybackRecovery();
     if (recoverySignal?.aborted) return false;
     this.markPlaybackSourceFailed(url);
-    const search = { giveUp, wasPaused: Boolean(this.paused) && this.hasPresentedPlaybackFrame, controller: new AbortController() };
-    const signal = recoverySignal ? AbortSignal.any([recoverySignal, search.controller.signal]) : search.controller.signal;
+    const controller = new AbortController();
+    const { signal, dispose: disposeSignal } = combineAbortSignals(recoverySignal, controller.signal);
+    const search = { giveUp, wasPaused: Boolean(this.paused) && this.hasPresentedPlaybackFrame, controller, disposeSignal };
     this.nextCopySearch = search;
     const position = () => Math.max(Number(this.getPlaybackCurrentSeconds() || 0), Number(this.pendingPlaybackRestore?.timeSeconds || 0));
     const stoppedAt = position();

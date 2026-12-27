@@ -984,16 +984,21 @@ export const PlayerController = {
     );
   },
 
-  beginPlaybackRecovery(startedAt) {
+  beginPlaybackRecovery(remainingMs) {
     if (!this.canRecoverPlayback) return null;
-    this.playbackRecovery ||= startRecoveryDeadline(startedAt, () => {
-      this.playRequestToken += 1;
-      this.teardownAdaptiveInstances();
-      this.video.pause();
-      this.video.removeAttribute("src");
-      this.video.load();
-      this.lastPlaybackErrorCode = 4;
-      this.emitVideoEvent("error", { mediaErrorCode: 4, recoveryTimedOut: true });
+    this.readRecovery = null;
+    this.playbackRecovery ||= startRecoveryDeadline({
+      remainingMs,
+      paused: this.playbackRecoveryPaused,
+      onExpire: () => {
+        this.playRequestToken += 1;
+        this.teardownAdaptiveInstances();
+        this.video.pause();
+        this.video.removeAttribute("src");
+        this.video.load();
+        this.lastPlaybackErrorCode = 4;
+        this.emitVideoEvent("error", { mediaErrorCode: 4, recoveryTimedOut: true });
+      }
     });
     return this.playbackRecovery.signal;
   },
@@ -1001,7 +1006,28 @@ export const PlayerController = {
   finishPlaybackRecovery() {
     this.playbackRecovery?.finish();
     this.playbackRecovery = null;
+    this.readRecovery = null;
     this.recoveryProgressTime = null;
+  },
+
+  setPlaybackRecoveryPaused(paused) {
+    this.playbackRecoveryPaused = paused;
+    this.playbackRecovery?.setPaused(paused);
+  },
+
+  beginPlaybackReadRetry(state) {
+    state.retryingReads = (state.retryingReads || 0) + 1;
+    this.recoveryProgressTime = null;
+    if (!this.playbackRecovery) {
+      this.beginPlaybackRecovery();
+      this.readRecovery = this.playbackRecovery;
+    }
+    return (succeeded) => {
+      state.retryingReads -= 1;
+      if (this.remuxAudio !== state) return;
+      if (!succeeded) this.readRecovery = null;
+      if (succeeded && !state.retryingReads && this.readRecovery && this.readRecovery === this.playbackRecovery) this.finishPlaybackRecovery();
+    };
   },
 
   notePlaybackRecoveryProgress() {
@@ -1042,13 +1068,7 @@ export const PlayerController = {
         state.module = module;
         return module.openForPlayback(url, {
           signal: state.abortController.signal,
-          onRetry: () => {
-            if (!current()) return null;
-            state.retryingReads = (state.retryingReads || 0) + 1;
-            this.recoveryProgressTime = null;
-            this.beginPlaybackRecovery();
-            return () => { state.retryingReads -= 1; };
-          }
+          onRetry: () => current() ? this.beginPlaybackReadRetry(state) : null
         });
       })
       .then((probe) => {
@@ -2065,7 +2085,7 @@ export const PlayerController = {
       streamIdentity = null,
       offlinePlayback = false,
       canRecoverPlayback = false,
-      recoveryStartedAt,
+      recoveryRemainingMs,
       preserveRecovery = false
     } = {}
   ) {
@@ -2074,10 +2094,13 @@ export const PlayerController = {
     const requestedUrl = String(url || "").trim();
     const playToken = Number(this.playRequestToken || 0) + 1;
     this.playRequestToken = playToken;
-    if (!preserveRecovery) this.finishPlaybackRecovery();
+    if (!preserveRecovery) {
+      this.finishPlaybackRecovery();
+      this.setPlaybackRecoveryPaused(false);
+    }
     this.canRecoverPlayback = canRecoverPlayback;
     this.recoveryProgressTime = null;
-    if (this.beginPlaybackRecovery(recoveryStartedAt)?.aborted) return;
+    if (this.beginPlaybackRecovery(recoveryRemainingMs)?.aborted) return;
 
     await this.flushCurrentProgress({ allowCloudSync: false });
     if (!this.isPlaybackRequestActive(playToken)) {
@@ -2226,6 +2249,8 @@ export const PlayerController = {
   pause() {
     if (!this.video) return;
 
+    this.setPlaybackRecoveryPaused(true);
+
     this.flushCurrentProgress({ forceCloudSync: true });
 
     this.video.pause();
@@ -2234,6 +2259,8 @@ export const PlayerController = {
 
   resume() {
     if (!this.video) return;
+
+    this.setPlaybackRecoveryPaused(false);
 
     // A user explicitly resumed the built-in player after an external return.
     // Its subsequent progress is authoritative again.

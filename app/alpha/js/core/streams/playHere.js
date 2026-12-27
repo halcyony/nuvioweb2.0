@@ -14,13 +14,59 @@ const LOOK_TIMEOUT_MS = 20000;
 const UNPLAYABLE_SOUND = /\b(?:dts(?:[-. ]?(?:hd|x|es))?|truehd)\b/i;
 const HAS_PLAYABLE_SOUND = /\b(?:aac|ddp?\+?|e-?ac-?3|ac-?3|opus|flac|web-?(?:dl|rip)?)/i;
 
-export function startRecoveryDeadline(startedAt = Date.now(), onExpire = () => {}) {
+export function startRecoveryDeadline({ remainingMs = RECOVERY_TIMEOUT_MS, onExpire = () => {}, paused = false } = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => {
+  const page = globalThis.document;
+  const view = page?.defaultView;
+  let remaining = remainingMs;
+  let runningSince = null;
+  let timer;
+  let pageAway = false;
+  let finished = false;
+  const suspended = () => paused || pageAway || page?.hidden;
+  const remainingNow = () => Math.max(0, remaining - (runningSince === null ? 0 : Math.max(0, Date.now() - runningSince)));
+  const stopClock = () => {
+    remaining = remainingNow();
+    runningSince = null;
+    clearTimeout(timer);
+  };
+  const finish = () => {
+    finished = true;
+    stopClock();
+    page?.removeEventListener?.("visibilitychange", syncClock);
+    view?.removeEventListener("pagehide", onPageHide);
+    view?.removeEventListener("pageshow", onPageShow);
+  };
+  const expire = () => {
+    if (suspended()) {
+      // A timer dispatched as the page goes away must not end playback.
+      runningSince = null;
+      return;
+    }
+    finish();
     controller.abort();
     onExpire();
-  }, Math.max(0, startedAt + RECOVERY_TIMEOUT_MS - Date.now()));
-  return { signal: controller.signal, startedAt, finish: () => clearTimeout(timer) };
+  };
+  const syncClock = () => {
+    if (finished) return;
+    if (suspended()) stopClock();
+    else if (runningSince === null) {
+      runningSince = Date.now();
+      timer = setTimeout(expire, remaining);
+    }
+  };
+  const onPageHide = () => { pageAway = true; syncClock(); };
+  const onPageShow = () => { pageAway = false; syncClock(); };
+  page?.addEventListener?.("visibilitychange", syncClock);
+  view?.addEventListener("pagehide", onPageHide);
+  view?.addEventListener("pageshow", onPageShow);
+  syncClock();
+  return {
+    signal: controller.signal,
+    get remainingMs() { return remainingNow(); },
+    setPaused(value) { paused = value; syncClock(); },
+    finish
+  };
 }
 
 function sourceText(stream) {

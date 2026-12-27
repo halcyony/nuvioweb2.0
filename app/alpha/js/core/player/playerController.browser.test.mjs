@@ -12,6 +12,84 @@ const originalDashInstance = PlayerController.dashInstance;
 const originalPlaybackEngine = PlayerController.playbackEngine;
 const originalDashJs = globalThis.dashjs;
 
+function recoveryPlayer() {
+  const events = [];
+  const player = Object.assign(Object.create(PlayerController), {
+    canRecoverPlayback: true,
+    video: createBrowserPlaybackVideo(async () => {}),
+    flushCurrentProgress() {},
+    releaseExternalPlaybackOwnership() {},
+    startProgressSaveTimer() {},
+    emitVideoEvent: (type, detail) => events.push([type, detail])
+  });
+  return { player, events };
+}
+
+test("a paused playback read can recover without tearing down the film", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { player, events } = recoveryPlayer();
+  player.pause();
+  const recovery = player.beginPlaybackRecovery();
+  t.mock.timers.tick(120_000);
+  assert.equal(recovery.aborted, false);
+  assert.deepEqual(events, []);
+});
+
+test("a successful standalone range retry clears its own recovery deadline", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { player, events } = recoveryPlayer();
+  const state = { fromStart: true, status: "ready" };
+  player.remuxAudio = state;
+  player.pause();
+  const complete = player.beginPlaybackReadRetry(state);
+  complete(true);
+  assert.equal(player.playbackRecovery, null);
+  player.resume();
+  t.mock.timers.tick(120_000);
+  assert.deepEqual(events, []);
+});
+
+test("background time does not consume the remaining recovery budget", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: page });
+  t.after(() => descriptor ? Object.defineProperty(globalThis, "document", descriptor) : delete globalThis.document);
+  const { player, events } = recoveryPlayer();
+  const recovery = player.beginPlaybackRecovery();
+  t.mock.timers.tick(15_000);
+  page.hidden = true;
+  page.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(600_000);
+  assert.equal(recovery.aborted, false);
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(74_999);
+  assert.equal(recovery.aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(recovery.aborted, true);
+  assert.equal(events.length, 1);
+});
+
+test("repeated pause and resume preserve the same 90 seconds of active recovery", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { player, events } = recoveryPlayer();
+  const recovery = player.beginPlaybackRecovery();
+  for (let n = 0; n < 2; n += 1) {
+    t.mock.timers.tick(30_000);
+    player.pause();
+    t.mock.timers.tick(60_000);
+    assert.equal(recovery.aborted, false);
+    player.resume();
+    assert.equal(player.beginPlaybackRecovery(), recovery);
+  }
+  t.mock.timers.tick(29_999);
+  assert.equal(recovery.aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(recovery.aborted, true);
+  assert.equal(events.length, 1);
+});
+
 test("player recovery spends the original 90-second budget and aborts retries and probes together", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
   const events = [];
