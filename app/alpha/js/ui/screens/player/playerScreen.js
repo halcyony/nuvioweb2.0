@@ -40,7 +40,8 @@ import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
 import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
 import { MAX_OTHER_SOURCES, findNextCopy, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
-import { copyPlaybackReport, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
+import { captureFailedPlaybackReport, copyPlaybackReport, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
+import { playabilityProbeUrl } from "../../../core/streams/streamPlayability.js";
 import { selectAutoPlayStream } from "../../../core/streams/streamAutoPlaySelector.js";
 import { fullSubtitleScore, saysFullDialogue, withFullSubtitles } from "../../../core/player/fullSubtitles.js";
 import { metaRepository } from "../../../data/repository/metaRepository.js";
@@ -2083,6 +2084,7 @@ export const PlayerScreen = {
     this.playerMountToken = mountToken;
     this.playerRouteActive = true;
     this.params = params;
+    this.failedPlaybackReports = [...(params.failedPlaybackReports || [])];
     this.offlineObjectUrl = Environment.isBrowser() ? String(params.offlineObjectUrl || "") : "";
     this.offlineDownloadId = Environment.isBrowser() ? String(params.offlineDownloadId || "") : "";
     this.trackPreferenceContentId = this.getTrackPreferenceContentId();
@@ -11057,6 +11059,7 @@ export const PlayerScreen = {
           !isAnotherTitle(stream, { itemType: this.params?.itemType, season, episode })
       )
     );
+    const attempted = [];
     const run = async () => {
       // Without a connection every copy looks broken: do not spend looks on it.
       const online = await fetch("./nuvio.env.js", { cache: "no-store" }).then((answer) => answer.ok, () => false);
@@ -11069,7 +11072,8 @@ export const PlayerScreen = {
         left: MAX_OTHER_SOURCES - this.copiesTried,
         isCurrent,
         onFailed: rememberFailedCopy,
-        onTry: () => {
+        onTry: (copy) => {
+          attempted.push(copy);
           this.copiesTried += 1;
           this.showCopyStatus(t("player_next_copy", { number: this.copiesTried, most: MAX_OTHER_SOURCES }, "This copy stopped working. Trying another ({{number}} of {{most}})…"));
         }
@@ -11091,6 +11095,10 @@ export const PlayerScreen = {
           return;
         }
         // Another copy could be read, so the connection was not the problem.
+        this.failedPlaybackReports.push(captureFailedPlaybackReport(url, true));
+        for (const copy of attempted.slice(0, -1)) {
+          this.failedPlaybackReports.push(captureFailedPlaybackReport(playabilityProbeUrl(copy)));
+        }
         rememberFailedCopy(failed, "broken");
         const resumeAt = Math.max(stoppedAt, position());
         void this.playStreamCandidate(next, { preservePlaybackState: true });
@@ -15043,7 +15051,7 @@ export const PlayerScreen = {
   async copyCurrentPlaybackReport(event) {
     event.stopPropagation();
     try {
-      await copyPlaybackReport(this.activePlaybackUrl);
+      await copyPlaybackReport(this.activePlaybackUrl, this.failedPlaybackReports);
       this.showAspectToast(t("playback_report_copied", {}, "Playback report copied"));
     } catch (_) {
       this.showAspectToast(t("playback_report_copy_failed", {}, "Could not copy the playback report"));

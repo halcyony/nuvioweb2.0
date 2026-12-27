@@ -61,17 +61,37 @@ export function rememberPlaybackReport(url, probe, reason) {
     video: probe.video ? formatTrack(probe.video) : "None",
     audio: probe.audio?.map(formatTrack).join(", ") || "None",
     subtitles: probe.subtitles?.map((codec) => lookup(SUBTITLES, codec) || "Unknown").join(", ") || "None",
-    reason: lookup(REASONS, reason)
+    reason: lookup(REASONS, reason),
+    failed: Boolean(reason) && !["plays-here", "audio-converted", "change-audio"].includes(reason)
   });
 }
 
 export function rememberPlaybackReportFailure(url, error) {
   const key = error?.reason || (error?.name === "AbortError" ? "aborted" : "");
   const status = key === "http" ? (/^[1-5]\d{2}$/.test(error.status) ? error.status : /^HTTP ([1-5]\d{2})\b/.exec(error.message || "")?.[1]) : null;
-  update(url, { ...reports.get(url), reason: status ? "HTTP " + status : lookup(REASONS, key) || "Playback failed" });
+  update(url, { ...reports.get(url), failed: true, reason: status ? "HTTP " + status : lookup(REASONS, key) || "Playback failed" });
 }
 
-export function buildPlaybackReport(url, runtime = globalThis) {
+export function captureFailedPlaybackReport(url, wasPlaying = false) {
+  const report = reports.get(url);
+  return {
+    ...report,
+    reason: report?.failed ? report.reason
+      : wasPlaying ? "Playback stopped on this copy" : "This copy could not be opened"
+  };
+}
+
+function reportFields(report, defaultResult) {
+  return [
+    "Container: " + (report?.container || "Unknown"),
+    "Video: " + (report?.video || "Unknown"),
+    "Audio: " + (report?.audio || "Unknown"),
+    "Subtitles: " + (report?.subtitles || "Unknown"),
+    "Result: " + (report?.reason || defaultResult)
+  ];
+}
+
+export function buildPlaybackReport(url, runtime = globalThis, failedCopies = []) {
   const ua = String(runtime.navigator?.userAgent || "");
   const device = /iPhone/i.test(ua) ? "iPhone" : /iPad/i.test(ua) ||
     (runtime.navigator?.platform === "MacIntel" && runtime.navigator?.maxTouchPoints > 1) ? "iPad" :
@@ -87,14 +107,11 @@ export function buildPlaybackReport(url, runtime = globalThis) {
     "Media Source: " + available(typeof runtime.MediaSource?.isTypeSupported === "function"),
     "Managed Media Source: " + available(typeof runtime.ManagedMediaSource?.isTypeSupported === "function"),
     "AudioEncoder: " + available(typeof runtime.AudioEncoder === "function"),
-    "Container: " + (report?.container || "Unknown"),
-    "Video: " + (report?.video || "Unknown"),
-    "Audio: " + (report?.audio || "Unknown"),
-    "Subtitles: " + (report?.subtitles || "Unknown"),
-    "Result: " + (report?.reason || "Source has not been checked")
+    ...reportFields(report, "Source has not been checked"),
+    ...failedCopies.flatMap((copy, index) => ["", "Failed copy " + (index + 1), ...reportFields(copy, "Playback failed")])
   ].join("\n");
 }
 
-export async function copyPlaybackReport(url) {
-  await globalThis.navigator.clipboard.writeText(buildPlaybackReport(url));
+export async function copyPlaybackReport(url, failedCopies) {
+  await globalThis.navigator.clipboard.writeText(buildPlaybackReport(url, globalThis, failedCopies));
 }

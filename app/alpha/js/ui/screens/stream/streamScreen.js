@@ -63,7 +63,7 @@ import {
   renderBrowserSourceCardContent
 } from "../../components/browserStreamSourceCard.js";
 import { resolveBrowserStreamCardClickAction } from "../../components/browserStreamCardClick.js";
-import { copyPlaybackReport } from "../../../core/streams/playbackReport.js";
+import { captureFailedPlaybackReport, copyPlaybackReport } from "../../../core/streams/playbackReport.js";
 import { renderRouteHandoffShell } from "../../components/routeHandoffShell.js";
 import { resolveHandoffReturnRoute } from "../../../core/streams/streamAutoResolve.js";
 import {
@@ -3092,7 +3092,7 @@ export const StreamScreen = {
     return t("stream_none_plays_here", {}, "None of these can play in the page, so your player app opens instead.");
   },
 
-  async chooseSourceForPage(selected, streams) {
+  async chooseSourceForPage(selected, streams, attempted) {
     this.whyNotHere = "";
     const loadToken = this.loadToken;
     const token = (this.sourceChoiceToken || 0) + 1;
@@ -3111,7 +3111,8 @@ export const StreamScreen = {
         mustRead: Boolean(globalThis.ManagedMediaSource) || getBrowserExternalPlayerPlatform() === "ios",
         probe: async (url, options) =>
           (await import("../../../core/player/remux/remuxAudio.js")).probeStreamPlayability(url, options),
-        onTryOther: () => {
+        onTryOther: (copy) => {
+          attempted.push(copy);
           const label = t("stream_trying_other_source", {}, "That one can't play here. Trying another source…");
           if (!this.setStartingLabel(label)) this.showStreamToast(label);
         }
@@ -3235,9 +3236,14 @@ export const StreamScreen = {
       return;
     }
     let copiesTried = 0;
+    let failedPlaybackReports = [];
     if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
-      const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered));
+      const attempted = [selected];
+      const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered), attempted);
       if (!choice) return;
+      if (choice.switched) {
+        failedPlaybackReports = attempted.slice(0, -1).map((copy) => captureFailedPlaybackReport(playabilityProbeUrl(copy)));
+      }
       selected = choice.stream;
       copiesTried = choice.tried || 0;
       // On iPhone a file that can't be read or played here still has the
@@ -3369,6 +3375,7 @@ export const StreamScreen = {
       episode: this.params?.episode == null ? null : Number(this.params.episode),
       episodes: Array.isArray(this.params?.episodes) ? this.params.episodes : [],
       streamCandidates: playerStreamCandidates,
+      failedPlaybackReports,
       copiesTried,
       preferredStreamId: selected.id,
       playbackSourceContext: selected.streamOrigin || {
