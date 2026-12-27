@@ -704,6 +704,7 @@ export const StreamScreen = {
   },
 
   async mount(params = {}, navigationContext = {}) {
+    this.sourceRecoveryMessage = "";
     this.container = document.getElementById("stream");
     ScreenUtils.show(this.container);
     if (this.hasAutoResolvedChoice(params)) {
@@ -2517,6 +2518,7 @@ export const StreamScreen = {
                          ${this.renderStreamRefreshAction()}
                        </div>
                      </header>
+                     ${this.sourceRecoveryMessage ? `<div class="stream-route-empty" role="status">${escapeHtml(this.sourceRecoveryMessage)}</div>` : ""}
                      ${sourceStatus}
                      <div class="stream-route-panel">
                        <div class="stream-route-list">${listBody}</div>
@@ -3081,6 +3083,7 @@ export const StreamScreen = {
 
   async chooseSourceForPage(selected, streams) {
     this.whyNotHere = "";
+    this.sourceRecoveryMessage = "";
     const loadToken = this.loadToken;
     const token = (this.sourceChoiceToken || 0) + 1;
     this.sourceChoiceToken = token;
@@ -3229,14 +3232,13 @@ export const StreamScreen = {
     if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
       const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered));
       if (!choice) return;
-      if (choice.timedOut) {
+      const sourceUnreachable = choice.verdict === "no" && isUsenetSource(selected) && wasNotDelivered(choice.reasons.slice(0, 1), { includeCors: true });
+      if (choice.timedOut || sourceUnreachable) {
+        this.sourceRecoveryMessage = choice.timedOut
+          ? t("player_recovery_timeout", {}, "Playback could not recover within 90 seconds. Choose another source or try again.")
+          : t("stream_selected_not_delivered", {}, "The selected file could not be reached. Try again later or pick another source.");
         this.showListInstead();
-        this.showStreamToast(t("player_recovery_timeout", {}, "Playback could not recover within 90 seconds. Choose another source or try again."));
-        return;
-      }
-      if (choice.verdict === "no" && isUsenetSource(selected) && wasNotDelivered(choice.reasons.slice(0, 1))) {
-        this.showListInstead();
-        this.showStreamToast(t("stream_selected_not_delivered", {}, "The selected file could not be reached. Try again later or pick another source."));
+        this.requestRender({ delayMs: 0 });
         return;
       }
       selected = choice.stream;

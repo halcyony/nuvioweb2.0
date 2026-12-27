@@ -212,6 +212,6 @@ export async function chooseSourceToPlayHere({
 }
 
 /** True when nothing was wrong with the files, they just never came. */
-export function wasNotDelivered(reasons = []) {
-  return reasons.length > 0 && reasons.every((why) => /^(?:http|slow|no-size|cors)/.test(why));
+export function wasNotDelivered(reasons = [], { includeCors = false } = {}) {
+  return reasons.length > 0 && reasons.every((why) => /^(?:http|slow|no-size)/.test(why) || (includeCors && why === "cors"));
 }

@@ -130,7 +130,8 @@ test("an unreachable usenet copy is a delivery failure even when the browser rep
   const selected = source("unreachable", "Film Usenet AAC");
   const probe = async () => { throw Object.assign(new TypeError("Failed to fetch"), { reason: "cors" }); };
   const choice = await chooseSourceToPlayHere({ selected, probe, mustRead: true });
-  assert.equal(wasNotDelivered(choice.reasons), true);
+  assert.equal(wasNotDelivered(choice.reasons, { includeCors: true }), true);
+  assert.equal(wasNotDelivered(choice.reasons), false);
 });
 
 test("an expired recovery cancels its pending probe and skips the next copy", async () => {
