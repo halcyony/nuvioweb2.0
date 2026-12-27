@@ -1,0 +1,227 @@
+// The "My picks (test)" rows: gathers what this profile watched, asks TMDB what is
+// alike, and keeps the finished rows for the day. Everything stays on this device.
+import { LocalStore } from "../storage/localStore.js";
+import { ProfileManager } from "../profile/profileManager.js";
+import { getEffectiveTmdbApiKey, getTmdbApiBaseUrl } from "../../data/local/tmdbSettingsStore.js";
+import { SavedLibraryStore } from "../../data/local/savedLibraryStore.js";
+import { watchedItemsRepository } from "../../data/repository/watchedItemsRepository.js";
+import { watchProgressRepository } from "../../data/repository/watchProgressRepository.js";
+import { inferTags, pickFor, plainTitle, readPickLists, seedsFromHistory, titleKey } from "./personalPicks.js";
+
+const STORE_KEY = "personalPicks";
+const IDS_KEY = "personalPicksIds";
+const VERSION = 1;
+const ROW_LENGTH = 18;
+const MAX_SEEDS = 40;
+const ASKED_SEEDS = 14;
+const DAY = 86400000;
+
+const profileId = () => String(ProfileManager.getActiveProfileId() || "1");
+const mine = () => LocalStore.get(STORE_KEY, {})?.[profileId()] || {};
+const save = (patch) => LocalStore.set(STORE_KEY, { ...LocalStore.get(STORE_KEY, {}), [profileId()]: { ...mine(), ...patch } });
+const kind = (type) => (String(type) === "movie" ? "movie" : "series");
+
+let libraryPromise = null;
+let running = null;
+
+function loadLibrary() {
+  libraryPromise ||= fetch("./assets/data/pick-lists.json")
+    .then((response) => (response.ok ? response.json() : Promise.reject(new Error("pick lists missing"))))
+    .then(readPickLists);
+  libraryPromise.catch(() => (libraryPromise = null));
+  return libraryPromise;
+}
+
+async function askTmdb(path, params = {}) {
+  const key = getEffectiveTmdbApiKey();
+  if (!key) return null;
+  const query = new URLSearchParams({ ...params, api_key: key });
+  try {
+    const response = await fetch(`${getTmdbApiBaseUrl()}/${path}?${query}`);
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function inTurns(items, task, width = 6) {
+  const results = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index]);
+    }
+  }));
+  return results;
+}
+
+const fromTmdb = (type, item) => ({
+  key: titleKey(type, item.id),
+  type,
+  id: Number(item.id),
+  name: item.title || item.name || "",
+  year: Number(String(item.release_date || item.first_air_date || "").slice(0, 4)) || 0,
+  score: Number(item.vote_average) || 0,
+  votes: Number(item.vote_count) || 0,
+  tags: []
+});
+
+/** History ids are IMDb ones, TMDB ones or those of an anime site. */
+async function resolveTitle(entry, library, ids) {
+  const type = kind(entry.type);
+  const raw = String(entry.id || "");
+  let id = /^tmdb:(?:movie:|tv:|series:)?(\d+)/.exec(raw)?.[1] || (/^\d+$/.test(raw) ? raw : ids[`${type}:${raw}`]);
+  if (!id && /^tt\d+/.test(raw)) {
+    const found = await askTmdb(`find/${raw.split(":")[0]}`, { external_source: "imdb_id" });
+    id = (type === "movie" ? found?.movie_results : found?.tv_results)?.[0]?.id;
+    if (id) ids[`${type}:${raw}`] = id;
+  }
+  if (id) return library.byKey.get(titleKey(type, id)) || { key: titleKey(type, id), type, id: Number(id), name: entry.name || "", tags: [] };
+  const name = plainTitle(entry.name);
+  return name ? [...library.byKey.values()].find((title) => title.type === type && plainTitle(title.name) === name) || null : null;
+}
+
+/** Titles somebody typed: "One Piece, House (2004), Didi (2024)". */
+async function findByName(text, library) {
+  const year = Number(/\((\d{4})\)\s*$/.exec(text)?.[1]) || 0;
+  const name = plainTitle(text.replace(/\(\d{4}\)\s*$/, ""));
+  if (!name) return [];
+  const known = [...library.byKey.values()].filter((title) => plainTitle(title.name) === name && (!year || title.year === year));
+  if (known.length) return known.slice(0, 2);
+  const found = await askTmdb("search/multi", { query: text.replace(/\(\d{4}\)\s*$/, "").trim() });
+  const titles = (found?.results || []).filter((item) => /^(?:movie|tv)$/.test(item.media_type)).map((item) => fromTmdb(item.media_type === "movie" ? "movie" : "series", item))
+    .filter((title) => !year || Math.abs(title.year - year) <= 1);
+  const best = titles.find((title) => plainTitle(title.name).startsWith(name)) || titles.find((title) => title.votes >= 100);
+  return best ? [library.byKey.get(best.key) || best] : [];
+}
+
+async function readHistory() {
+  const [watched, progress] = await Promise.all([
+    watchedItemsRepository.getAll(Infinity, { allowStale: true }).catch(() => []),
+    watchProgressRepository.getAll().catch(() => [])
+  ]);
+  return { watched, progress, saved: SavedLibraryStore.listForProfile(profileId()) };
+}
+
+const signatureOf = ({ watched, progress, saved }, { loved = [], notForMe = [] }) => {
+  const watchedTitles = new Set([...watched, ...progress].map((item) => item.contentId));
+  return JSON.stringify([VERSION, Math.floor((Date.now() + 8 * 3600000) / DAY), watchedTitles.size, saved.length, loved.map((title) => title.key), notForMe.map((title) => title.key)]);
+};
+
+async function cardFor(title) {
+  const path = `${title.type === "movie" ? "movie" : "tv"}/${title.id}`;
+  const detail = await askTmdb(path, { append_to_response: "external_ids" });
+  if (!detail?.poster_path && !detail?.backdrop_path) return null;
+  const image = (file, size) => (file ? `https://image.tmdb.org/t/p/${size}${file}` : "");
+  return {
+    id: detail.external_ids?.imdb_id || detail.imdb_id || `tmdb:${title.id}`,
+    type: title.type,
+    name: detail.title || detail.name || title.name,
+    poster: image(detail.poster_path, "w500"),
+    background: image(detail.backdrop_path, "w1280"),
+    description: detail.overview || "",
+    releaseInfo: String(detail.release_date || detail.first_air_date || "").slice(0, 4),
+    imdbRating: detail.vote_average ? detail.vote_average.toFixed(1) : "",
+    genres: (detail.genres || []).map((genre) => genre.name)
+  };
+}
+
+async function build(history, taste) {
+  const library = await loadLibrary();
+  const ids = LocalStore.get(IDS_KEY, {}) || {};
+  const loved = taste.loved || [];
+  const notForMe = taste.notForMe || [];
+  const known = (title) => library.byKey.get(title.key) || title;
+  const { entries, seenNames } = seedsFromHistory(history);
+  // Older titles past the limit are still recognised by their names below.
+  const resolved = (await inTurns(entries.slice(0, 150), async (entry) => ({ ...entry, title: await resolveTitle(entry, library, ids) }))).filter((entry) => entry.title);
+  LocalStore.set(IDS_KEY, ids);
+  const said = new Set([...loved, ...notForMe].map((title) => title.key));
+  const seeds = [
+    ...loved.map((title) => ({ title: known(title), weight: 1.5, loved: true })),
+    ...notForMe.map((title) => ({ title: known(title), weight: -1 })),
+    ...resolved.filter((entry) => entry.weight && !said.has(entry.title.key)).slice(0, MAX_SEEDS)
+  ];
+  if (!seeds.some((seed) => seed.weight > 0)) return [];
+  const extra = new Map();
+  const asked = [...seeds].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, ASKED_SEEDS + notForMe.length);
+  await inTurns([...new Set([...asked, ...seeds.filter((seed) => !seed.title.tags.length)])], async (seed) => {
+    const { type, id } = seed.title;
+    const found = await askTmdb(`${type === "movie" ? "movie" : "tv"}/${id}/recommendations`);
+    const alike = (found?.results || []).map((item) => fromTmdb(type, item));
+    seed.suggested = alike.map((title) => title.key);
+    alike.filter((title) => title.votes >= 300 && title.score >= 7 && !library.byKey.has(title.key)).forEach((title) => extra.set(title.key, title));
+    if (!seed.title.tags.length) seed.title = { ...seed.title, tags: inferTags(alike, library) };
+  });
+  const seen = new Set([...said, ...resolved.map((entry) => entry.title.key)]);
+  [...library.byKey.values(), ...extra.values()].forEach((title) => {
+    if (seenNames.has(`${title.type}:${plainTitle(title.name)}`)) seen.add(title.key);
+  });
+  const wanted = (type, some = seeds, skip = seen) => pickFor({ seeds: some, type, library, extra: [...extra.values()], seen: skip, limit: ROW_LENGTH }).map((pick) => pick.title);
+
+  // One title a day has its own row, taken from what was liked most lately.
+  const liked = seeds.filter((seed) => seed.weight > 0 && seed.title.name && seed.title.tags.length);
+  const lately = liked.filter((seed) => !seed.loved).slice(0, 7);
+  const turn = (lately.length ? lately : liked)[Math.floor((Date.now() + 8 * 3600000) / DAY) % (lately.length || liked.length || 1)];
+  const because = turn ? wanted(turn.title.type, [turn, ...seeds.filter((seed) => seed.weight < 0)]).slice(0, 12) : [];
+  const skip = new Set([...seen, ...because.map((title) => title.key)]);
+  const rows = [
+    ...(because.length >= 5 ? [{ id: "because", type: turn.title.type, about: turn.title.name, titles: because }] : []),
+    { id: "series", type: "series", titles: wanted("series", seeds, skip) },
+    { id: "movie", type: "movie", titles: wanted("movie", seeds, skip) }
+  ];
+  const cards = await inTurns(rows.flatMap((row) => row.titles), cardFor);
+  let at = 0;
+  return rows.map(({ titles, ...row }) => {
+    const items = cards.slice(at, (at += titles.length)).filter(Boolean);
+    return { ...row, items };
+  }).filter((row) => row.items.length >= 3);
+}
+
+export const PersonalPicks = {
+  isOn: () => Boolean(mine().on),
+  setOn: (on) => save({ on: Boolean(on) }),
+  /** kind is "loved" or "notForMe". */
+  names: (which) => (mine()[which] || []).map((title) => (title.typed || title.name)).filter((name, index, all) => all.indexOf(name) === index),
+
+  /** Returns the names nobody could place. */
+  async setNames(which, text) {
+    const names = [...new Set(String(text || "").split(/[,;，；\n]+/).map((name) => name.trim()).filter(Boolean))].slice(0, 60);
+    const library = await loadLibrary();
+    const before = mine()[which] || [];
+    const unknown = [];
+    const found = await inTurns(names, async (typed) => {
+      const kept = before.filter((title) => title.typed === typed);
+      const titles = kept.length ? kept : (await findByName(typed, library)).map(({ key, type, id, name, tags }) => ({ key, type, id, name, tags: library.byKey.has(key) ? [] : tags, typed }));
+      if (!titles.length) unknown.push(typed);
+      return titles;
+    });
+    save({ [which]: found.flat() });
+    return unknown;
+  },
+
+  /** What was worked out last; may be a day old. */
+  savedRows: () => (mine().on ? mine().rows || [] : []),
+
+  /** Works the rows out again when something changed. Resolves to true when they are new. */
+  async refresh() {
+    if (!mine().on) return false;
+    const owner = profileId();
+    if (running?.owner === owner) return running.task;
+    const task = (async () => {
+      const history = await readHistory();
+      const taste = mine();
+      const signature = signatureOf(history, taste);
+      if (taste.signature === signature) return false;
+      const rows = await build(history, taste);
+      if (owner !== profileId()) return false;
+      // Without a connection there is nothing to show: keep yesterday's rows and try again.
+      if (!rows.length && (taste.rows || []).length) return false;
+      save({ rows, signature: rows.length ? signature : "" });
+      return true;
+    })().finally(() => (running = null));
+    running = { owner, task };
+    return task;
+  }
+};

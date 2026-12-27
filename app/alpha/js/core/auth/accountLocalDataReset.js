@@ -34,6 +34,8 @@ const ACCOUNT_LOCAL_STORAGE_KEYS = new Set([
   "homeContinueWatchingEnrichmentCache",
   "browserProfileAvatarCacheIndex",
   "memberAccessCache",
+  "personalPicks",
+  "personalPicksIds",
   "manualSyncCode",
   "pluginSources",
   "pluginSyncBaseline",

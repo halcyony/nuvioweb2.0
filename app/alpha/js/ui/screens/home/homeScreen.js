@@ -70,6 +70,7 @@ import {
   renderModernHeroMetaLine,
   renderModernHomeLayout
 } from "./modernHomeLayout.js";
+import { PersonalPicks } from "../../../core/recommend/personalPicksService.js";
 import { isRecommendationRow } from "../../../core/addons/suggestedRowOrder.js";
 import { applySectionScopedUpdate } from "./homeSectionUpdate.js";
 import {
@@ -2467,7 +2468,7 @@ function renderLegacyCatalogRowsMarkup(rows = [], options = {}) {
 
     const rowTitle = isCollectionRow
       ? String(rowData.collectionTitle || rowData.collection?.title || "Collection")
-      : formatCatalogRowTitle(rowData.catalogName, rowData.type, showCatalogTypeSuffix);
+      : formatCatalogRowTitle(rowData.catalogName, rowData.type, showCatalogTypeSuffix && !rowData.plainTitle);
     const rowSubtitle =
       layoutMode === "classic" && showCatalogAddonName && rowData.addonName
         ? `from ${rowData.addonName}`
@@ -9733,6 +9734,7 @@ export const HomeScreen = {
     this.failedCatalogKeys = new Set();
     this.homeNoticeDismissed = false;
     void this.checkMissingAddons(addons, token);
+    this.refreshPersonalPicks();
     this.collections = CollectionsStore.get();
     const catalogDescriptors = [];
 
@@ -10503,8 +10505,13 @@ export const HomeScreen = {
     const collectionRows = (Array.isArray(collections) ? collections : [])
       .map((collection) => buildCollectionHomeRow(collection))
       .filter((row) => Array.isArray(row?.result?.data?.items) && row.result.data.items.length);
+    const picksOn = Platform.isBrowser() && PersonalPicks.isOn();
+    // This device's own rows never enter the synced order of rows. While they
+    // are on, an add-on's recommendations step aside, so the two can be compared.
     const catalogRows = (Array.isArray(rows) ? rows : []).filter(
-      (row) => row?.rowKind !== "collection"
+      (row) =>
+        row?.rowKind !== "collection" &&
+        !row?.isPersonalPick
     );
     const rowMap = new Map(
       [...catalogRows, ...collectionRows].map((row) => [row.homeCatalogKey, row])
@@ -10527,6 +10534,24 @@ export const HomeScreen = {
       const customTitle = String(customTitles[row?.homeCatalogKey] || "").trim();
       return customTitle ? { ...row, catalogName: customTitle } : row;
     };
+    const pickTitles = {
+      because: (about) => t("picks_because", { title: about }, "Because you watched {{title}}"),
+      series: () => t("picks_series", {}, "My picks: series"),
+      movie: () => t("picks_films", {}, "My picks: films")
+    };
+    const pickRows = (picksOn ? PersonalPicks.savedRows() : []).map((row) => ({
+      addonBaseUrl: "",
+      addonId: "personal-picks",
+      addonName: "",
+      catalogId: row.id,
+      catalogName: pickTitles[row.id](row.about),
+      type: row.type,
+      result: { status: "success", data: { items: row.items } },
+      homeCatalogKey: `personal-picks:${row.id}`,
+      isPersonalPick: true,
+      plainTitle: true,
+      drawnAsTiles: collectionRows.length > 0
+    }));
     const isRowDisabled = (row) =>
       disabledKeys.has(row.homeCatalogDisableKey) || disabledKeys.has(row.homeCatalogKey);
     const pinnedTopRows = collectionRows
@@ -10538,9 +10563,24 @@ export const HomeScreen = {
       .map((key) => rowMap.get(key))
       .filter(Boolean)
       .filter((row) => !isRowDisabled(row))
+      .filter((row) => !(picksOn && pickRows.length && isRecommendationRow(row.catalogName)))
       .map(blend)
       .map(applyCustomTitle);
-    return [...pinnedTopRows, ...orderedRows];
+    return [...pickRows, ...pinnedTopRows, ...orderedRows];
+  },
+
+  /** Works the rows for this profile out in the background, at most once a day. */
+  refreshPersonalPicks() {
+    if (!Platform.isBrowser() || !PersonalPicks.isOn()) return;
+    PersonalPicks.refresh()
+      .then((changed) => {
+        if (!changed || Router.getCurrent() !== "home" || this.isInitialHomeLoading) return;
+        // Rows hidden for these rows come back only with a full load, so only add.
+        this.rows = this.sortAndFilterRows(this.rows, this.collections);
+        this.invalidateNavigationModel();
+        this.requestBackgroundRender();
+      })
+      .catch((error) => console.warn("Personal picks failed", error));
   },
 
   retryPendingCatalogRows() {
@@ -12315,7 +12355,7 @@ export const HomeScreen = {
 
   collectHeroCandidates(rows) {
     const flat = [];
-    const sourceRows = Array.isArray(rows) ? rows : [];
+    const sourceRows = (Array.isArray(rows) ? rows : []).filter((row) => !row?.isPersonalPick);
     const selectedKeys = this.getSelectedHeroCatalogKeys();
     const eligibleRows = selectedKeys.length
       ? Platform.isBrowser()

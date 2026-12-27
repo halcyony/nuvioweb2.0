@@ -147,6 +147,7 @@ import {
 } from "../../components/desktopNavigation.js";
 import { createDesktopAddonManager } from "../../components/desktopAddonManager.js";
 import { createDesktopPluginManager } from "../../components/desktopPluginManager.js";
+import { PersonalPicks } from "../../../core/recommend/personalPicksService.js";
 import { createDesktopHomeCatalogManager } from "../../components/desktopHomeCatalogManager.js";
 import { createDesktopCollectionManager } from "../../components/desktopCollectionManager.js";
 import { renderLoadingIndicator } from "../../components/loadingIndicator.js";
@@ -4387,6 +4388,32 @@ export const SettingsScreen = {
     this.actionMap.set("layout:toggle:homeContent", () => {
       this.toggleExpandedSection("layout", "homeContent");
     });
+    this.actionMap.set("layout:picks", () => {
+      PersonalPicks.setOn(!PersonalPicks.isOn());
+    });
+    [
+      ["loved", "settings_picks_loved", "Titles you loved"],
+      ["notForMe", "settings_picks_not", "Not for you"]
+    ].forEach(([which, key, title]) => {
+      this.actionMap.set(`layout:picks:${which}`, () => {
+        this.openTextDialog({
+          title: t(key, {}, title),
+          value: PersonalPicks.names(which).join(", "),
+          multiline: true,
+          placeholder: t("settings_picks_example", {}, "One Piece, House (2004), Monk"),
+          returnFocusKey: `layout:picks:${which}`,
+          onSubmit: async (value) => {
+            try {
+              const unknown = await PersonalPicks.setNames(which, value);
+              this.picksUnknown = { which, names: unknown };
+              return true;
+            } catch {
+              return false;
+            }
+          }
+        });
+      });
+    });
     this.actionMap.set("layout:toggle:homeCatalogs", async () => {
       this.toggleExpandedSection("layout", "homeCatalogs");
       if (this.expandedSections.layout.homeCatalogs) {
@@ -5224,9 +5251,32 @@ export const SettingsScreen = {
         }
       </div>`;
 
+    const picksOn = PersonalPicks.isOn();
+    const picksRow = (which, key, title) => {
+      const unknown = this.picksUnknown?.which === which ? this.picksUnknown.names : [];
+      return this.renderActionRow({
+        focusKey: `layout:picks:${which}`,
+        title: t(key, {}, title),
+        subtitle: unknown.length
+          ? t("settings_picks_unknown", { names: unknown.join(", ") }, "Not found: {{names}}")
+          : t("settings_picks_names_subtitle", {}, "Type names with commas in between."),
+        value: String(PersonalPicks.names(which).length)
+      });
+    };
     const desktopLayoutGroups = `
       <div class="settings-group-card settings-group-card-fill">
         <div class="settings-stack">
+          ${this.renderToggleRow({
+            focusKey: "layout:picks",
+            title: t("settings_picks_title", {}, "My picks (test)"),
+            subtitle: t(
+              "settings_picks_subtitle",
+              {},
+              "Rows picked from what you watched, instead of an add-on's recommendations. Only on this device."
+            ),
+            checked: picksOn
+          })}
+          ${picksOn ? picksRow("loved", "settings_picks_loved", "Titles you loved") + picksRow("notForMe", "settings_picks_not", "Not for you") : ""}
           ${this.renderCollapsibleRow({
             focusKey: "layout:toggle:homeCatalogs",
             title: t("settings_home_rows_title", {}, "Home rows"),

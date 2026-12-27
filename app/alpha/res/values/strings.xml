@@ -3141,6 +3141,16 @@
     <string name="home_notice_apps_only_title">Not available in a web page</string>
     <string name="home_notice_apps_only_text">{{names}} only works in the Nuvio app. Everything else works here.</string>
     <string name="home_notice_failed_names">No answer from {{names}}. The rest still works. Check your internet, then try again.</string>
+    <string name="picks_because">Because you watched {{title}}</string>
+    <string name="picks_series">My picks: series</string>
+    <string name="picks_films">My picks: films</string>
+    <string name="settings_picks_title">My picks (test)</string>
+    <string name="settings_picks_subtitle">Rows picked from what you watched, instead of an add-on\'s recommendations. Only on this device.</string>
+    <string name="settings_picks_loved">Titles you loved</string>
+    <string name="settings_picks_not">Not for you</string>
+    <string name="settings_picks_example">One Piece, House (2004), Monk</string>
+    <string name="settings_picks_unknown">Not found: {{names}}</string>
+    <string name="settings_picks_names_subtitle">Type names with commas in between.</string>
     <string name="home_line_quiet">{{names}} isn\'t answering</string>
     <string name="home_line_subtitles">{{names}} isn\'t answering, so its subtitles are missing for now.</string>
     <string name="stream_not_here_browser">This browser can\'t play films in the page. Open this address in Safari to watch here.</string>
