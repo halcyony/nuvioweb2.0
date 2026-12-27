@@ -3,6 +3,7 @@
 FROM node:22-alpine AS app
 WORKDIR /src/app/alpha
 COPY app/alpha/package.json app/alpha/package-lock.json ./
+COPY app/alpha/vendor ./vendor
 RUN npm ci --ignore-scripts
 COPY . /src
 RUN npm run build
