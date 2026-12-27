@@ -30,7 +30,7 @@ test("an unchecked source and untrusted fields never leak into the clipboard tex
   rememberPlaybackReport("bad", {
     container: "https://private.invalid",
     video: { codec: "avc1.https://private.invalid" },
-    audio: [{ codec: "user@example.com", language: "token", label: "/home/account" }],
+    audio: [{ codec: "user@example.com", language: "token", label: "/home/account" }, { codec: "mp4a.private" }],
     subtitles: ["https://private.invalid"]
   }, "token https://private.invalid");
   rememberPlaybackReportFailure("bad", {

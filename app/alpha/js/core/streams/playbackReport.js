@@ -1,7 +1,13 @@
-import { friendlyCodecName } from "./streamPlayability.js";
-
 const reports = new Map();
 const CONTAINERS = { matroska: "Matroska", webm: "WebM", mp4: "MP4" };
+const CODECS = [
+  [/^avc[13](?:\.|$)/i, "H.264"], [/^(?:hvc1|hev1)(?:\.|$)/i, "HEVC"],
+  [/^av01(?:\.|$)/i, "AV1"], [/^(?:vp09|v_vp9|vp9)(?:\.|$)/i, "VP9"], [/^(?:vp8|v_vp8)$/i, "VP8"],
+  [/^mp4a\.40\./i, "AAC"], [/^(?:mp4a\.(?:6b|69)|mp3)$/i, "MP3"],
+  [/^opus$/i, "Opus"], [/^flac$/i, "FLAC"], [/^ac-3$/i, "AC-3"], [/^ec-3$/i, "E-AC-3"],
+  [/^(?:dts[cehl]?|a_dts)(?:\/|$)/i, "DTS"], [/^(?:a_truehd|truehd|mlp)$/i, "TrueHD"],
+  [/^(?:a_)?vorbis$/i, "Vorbis"]
+];
 const SUBTITLES = {
   "s_text/utf8": "SubRip", "s_text/ascii": "Text", "s_text/ass": "ASS", "s_text/ssa": "SSA",
   "s_text/webvtt": "WebVTT", "d_webvtt/subtitles": "WebVTT",
@@ -36,8 +42,7 @@ function lookup(map, key) {
 }
 
 function formatTrack(track) {
-  const codec = /^(?:(?:avc[13]|hv[ce]1|hev1|av01|vp09|mp4a)(?:\.[a-z0-9]{1,12}){0,8}|v_vp[89]|vp8|vp9|mp3|opus|flac|ac-3|ec-3|dts[cehl]?|a_dts(?:\/[a-z]{1,5})?|a_truehd|truehd|mlp|a_vorbis|vorbis)$/i;
-  const name = codec.test(track?.codec || "") ? friendlyCodecName(track.codec) : "Unknown";
+  const name = CODECS.find(([pattern]) => pattern.test(track?.codec || ""))?.[1] || "Unknown";
   const status = track?.playable === true ? "supported" : track?.convertible === true ? "conversion available"
     : track?.playable === false ? "unsupported" : "support unknown";
   return name + " (" + status + ")";
@@ -62,7 +67,7 @@ export function rememberPlaybackReport(url, probe, reason) {
 
 export function rememberPlaybackReportFailure(url, error) {
   const key = error?.reason || (error?.name === "AbortError" ? "aborted" : "");
-  const status = key === "http" ? /^HTTP ([1-5]\d{2})\b/.exec(error.message || "")?.[1] : null;
+  const status = key === "http" ? (/^[1-5]\d{2}$/.test(error.status) ? error.status : /^HTTP ([1-5]\d{2})\b/.exec(error.message || "")?.[1]) : null;
   update(url, { ...reports.get(url), reason: status ? "HTTP " + status : lookup(REASONS, key) || "Playback failed" });
 }
 

@@ -8799,7 +8799,7 @@ export const PlayerScreen = {
       const playbackErrorDetail = this.getPlaybackEventErrorDetail(eventDetail);
       const reportHttpStatus = Number(eventDetail.hlsResponseCode) || extractPlaybackHttpStatus(playbackErrorDetail);
       rememberPlaybackReportFailure(this.activePlaybackUrl, reportHttpStatus
-        ? { reason: "http", message: `HTTP ${reportHttpStatus}` }
+        ? { reason: "http", status: reportHttpStatus }
         : { reason: eventDetail.recoveryTimedOut ? "recovery-timeout" : eventDetail.remuxReason || `media-${mediaErrorCode}` });
       // The source this failure belongs to. Every message below reports it, and
       // it was referenced here without ever being declared -- so each branch
