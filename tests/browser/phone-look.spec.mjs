@@ -85,7 +85,10 @@ test("Home starts in the suggested order, and one arranged by hand gets it from 
   await expect(page.locator(".is-drawn-as-tile .home-poster-landscape-title").first()).toBeVisible();
 
   const collection = (order, collection_id) => ({ addon_id: "", type: "", catalog_id: "", enabled: true, order, custom_title: "", is_collection: true, collection_id });
-  kept.home = { items: [collection(0, "g"), collection(1, "n"), collection(2, "d"), collection(3, "m")] };
+  const catalog = (order, catalog_id) => ({ ...collection(order, ""), is_collection: false, addon_id: "example.rows", type: "movie", catalog_id });
+  kept.home = { items: [
+    collection(0, "g"), collection(1, "n"), collection(2, "d"), collection(3, "m"), catalog(4, "because"), catalog(5, "films")
+  ] };
   await page.evaluate(() => Object.keys(localStorage).filter((key) => /homeCatalog/i.test(key)).forEach((key) => localStorage.removeItem(key)));
   await openSignedInHome(page, { expect });
   await expect(titles.first()).toHaveText(/^Genres/);
