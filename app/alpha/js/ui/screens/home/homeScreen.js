@@ -12388,8 +12388,13 @@ export const HomeScreen = {
 
   collectHeroCandidates(rows) {
     const flat = [];
-    const sourceRows = (Array.isArray(rows) ? rows : []).filter((row) => !row?.isPersonalPick);
-    const selectedKeys = this.getSelectedHeroCatalogKeys();
+    // The browser hero shows films and series, never tiles such as a genre. A
+    // chosen row that turns out to hold tiles counts as not chosen.
+    const isTileRow = (row) => Platform.isBrowser() && row?.rowKind === "collection";
+    const allRows = Array.isArray(rows) ? rows : [];
+    const tileKeys = new Set(allRows.filter(isTileRow).map((row) => String(row?.homeCatalogKey || "")));
+    const sourceRows = allRows.filter((row) => !row?.isPersonalPick && !isTileRow(row));
+    const selectedKeys = this.getSelectedHeroCatalogKeys().filter((key) => !tileKeys.has(key));
     const eligibleRows = selectedKeys.length
       ? Platform.isBrowser()
         ? selectedKeys
