@@ -8681,7 +8681,7 @@ export const PlayerScreen = {
       }
       this.clearPlaybackStallGuard();
       this.paused = true;
-      if (video.readyState >= 3 && !video.seeking && !this.pendingPlaybackRestore) {
+      if (video.readyState >= 3 && !video.seeking && !this.pendingPlaybackRestore && !PlayerController.remuxAudio?.retryingReads) {
         PlayerController.finishPlaybackRecovery();
         this.endNextCopySearch();
       }

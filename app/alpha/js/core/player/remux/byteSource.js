@@ -116,6 +116,7 @@ export async function openHttpSource(
       }
       let result;
       let bytes;
+      let finishRetry;
       for (let attempt = 0; ; attempt += 1) {
         try {
           result = await request(from, to - 1, signal);
@@ -125,10 +126,17 @@ export async function openHttpSource(
           break;
         } catch (error) {
           // Refused by the checker's own budget, or no longer wanted.
-          if (signal?.aborted || error?.name === "AbortError" || error instanceof RemuxUnavailableError) throw error;
-          if (attempt >= retryDelaysMs.length) throw error;
-          onRetry?.();
-          await pause(retryDelaysMs[attempt], signal);
+          if (signal?.aborted || error?.name === "AbortError" || error instanceof RemuxUnavailableError || attempt >= retryDelaysMs.length) {
+            finishRetry?.();
+            throw error;
+          }
+          if (attempt === 0) finishRetry = onRetry?.();
+          try {
+            await pause(retryDelaysMs[attempt], signal);
+          } catch (error) {
+            finishRetry?.();
+            throw error;
+          }
         }
       }
       if (address !== url && [401, 403, 404, 410].includes(result.status)) {
@@ -146,6 +154,7 @@ export async function openHttpSource(
       if (to - from <= 256 * 1024) {
         remember(from, exact);
       }
+      finishRetry?.();
       return exact;
     }
   };

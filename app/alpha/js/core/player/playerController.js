@@ -1006,6 +1006,7 @@ export const PlayerController = {
 
   notePlaybackRecoveryProgress() {
     if (!this.playbackRecovery || this.playbackRecovery.signal.aborted || this.video.seeking || this.video.readyState < 3) return false;
+    if (this.remuxAudio?.fromStart && (this.remuxAudio.status !== "ready" || this.remuxAudio.retryingReads)) return false;
     const time = this.getCurrentTimeSeconds();
     if (this.recoveryProgressTime == null || time < this.recoveryProgressTime) this.recoveryProgressTime = time;
     if (time <= this.recoveryProgressTime + 1) return false;
@@ -1041,7 +1042,13 @@ export const PlayerController = {
         state.module = module;
         return module.openForPlayback(url, {
           signal: state.abortController.signal,
-          onRetry: () => this.beginPlaybackRecovery()
+          onRetry: () => {
+            if (!current()) return null;
+            state.retryingReads = (state.retryingReads || 0) + 1;
+            this.recoveryProgressTime = null;
+            this.beginPlaybackRecovery();
+            return () => { state.retryingReads -= 1; };
+          }
         });
       })
       .then((probe) => {
