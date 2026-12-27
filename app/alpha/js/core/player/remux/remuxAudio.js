@@ -9,6 +9,8 @@ import { openMp4 } from "./mp4Demuxer.js";
 import { canTranscodeInThisBrowser, isTranscodeCandidate } from "./audioTranscoder.js";
 import { RemuxSession, canRemuxInThisBrowser, isRemuxTrackPlayable } from "./remuxSession.js";
 import { createEmbeddedSubtitleLoader, listTextSubtitleTracks } from "./mkvSubtitles.js";
+import { classifyStreamProbe } from "../../streams/streamPlayability.js";
+import { rememberPlaybackReport, rememberPlaybackReportFailure } from "../../streams/playbackReport.js";
 
 export { createEmbeddedSubtitleLoader, listTextSubtitleTracks };
 
@@ -135,6 +137,12 @@ export async function openForPlayback(
   }
   // A commentary that happens to be the only playable sound is no way to watch.
   const film = playable.filter((track) => !isCommentary(track.track));
+  rememberPlaybackReport(url, {
+    container: demuxer.container === "webm" ? "webm" : container,
+    video: videoTrack ? { codec: videoTrack.codec, playable: true } : null,
+    audio: audioTracks.map((track) => ({ codec: track.codec, playable: track.playable && !track.converted, convertible: track.converted })),
+    subtitles: subtitleCodecs(demuxer)
+  }, film.length ? (film[0].converted ? "audio-converted" : "plays-here") : "no-sound");
   if (!film.length) throw new RemuxUnavailableError("audio-codec", "Only a commentary can play here");
   const start = film.find((track) => track.track.isDefault) || film[0];
   // No plain file to fall back to: every track goes through this session.
@@ -201,9 +209,20 @@ export async function probeStreamPlayability(
     openSource = openHttpSource
   } = {}
 ) {
-  if (!canRemuxInThisBrowser()) throw new RemuxUnavailableError("no-mse");
-  const source = await openSource(url, { fetchImpl: budgetedFetch(fetchImpl, signal, byteBudget) });
-  return inspectSourcePlayability(source, { canTranscode });
+  try {
+    if (!canRemuxInThisBrowser()) throw new RemuxUnavailableError("no-mse");
+    const source = await openSource(url, { fetchImpl: budgetedFetch(fetchImpl, signal, byteBudget) });
+    const probe = await inspectSourcePlayability(source, { canTranscode });
+    if (!signal?.aborted) rememberPlaybackReport(url, probe, classifyStreamProbe(probe)?.reason);
+    return probe;
+  } catch (error) {
+    rememberPlaybackReportFailure(url, signal?.aborted ? { reason: "slow" } : error);
+    throw error;
+  }
+}
+
+function subtitleCodecs(demuxer) {
+  return demuxer.tracks.filter((track) => track.kind === "subtitle").map((track) => String(track.codec || "").toLowerCase());
 }
 
 export async function inspectSourcePlayability(source, { canTranscode = canTranscodeInThisBrowser } = {}) {
@@ -233,6 +252,7 @@ export async function inspectSourcePlayability(source, { canTranscode = canTrans
     }),
     // Switching or converting audio replays the file through MSE: that needs
     // a video track MSE accepts and, for Matroska, a seek index.
-    switchable: videoRemuxable && (container === "mp4" || Boolean(demuxer.seekable))
+    switchable: videoRemuxable && (container === "mp4" || Boolean(demuxer.seekable)),
+    subtitles: subtitleCodecs(demuxer)
   };
 }

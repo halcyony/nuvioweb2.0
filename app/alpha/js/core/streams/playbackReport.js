@@ -1,0 +1,95 @@
+import { friendlyCodecName } from "./streamPlayability.js";
+
+const reports = new Map();
+const CONTAINERS = { matroska: "Matroska", webm: "WebM", mp4: "MP4" };
+const SUBTITLES = {
+  "s_text/utf8": "SubRip", "s_text/ascii": "Text", "s_text/ass": "ASS", "s_text/ssa": "SSA",
+  "s_text/webvtt": "WebVTT", "d_webvtt/subtitles": "WebVTT",
+  "s_hdmv/pgs": "PGS", "s_vobsub": "VobSub", tx3g: "Timed Text", wvtt: "WebVTT", stpp: "TTML"
+};
+const REASONS = {
+  "plays-here": "Header check found supported tracks",
+  "audio-converted": "Audio needs conversion",
+  "change-audio": "Another audio track is supported",
+  "no-sound": "No supported main audio track",
+  "video-unplayable": "Video codec is unsupported",
+  "no-cues": "File has no seek index",
+  "audio-codec": "No supported main audio track",
+  "video-codec": "Video codec is unsupported",
+  cors: "Browser could not fetch the file (network or cross-origin restriction)",
+  http: "Server returned an HTTP error",
+  "no-range": "Server did not answer the byte-range request",
+  "no-size": "Server did not provide the file size",
+  container: "File container not recognized",
+  "no-mse": "Media Source is unavailable",
+  "probe-budget": "Header check reached its byte limit",
+  slow: "Header check timed out",
+  aborted: "Header check was cancelled",
+  "recovery-timeout": "Playback recovery timed out",
+  "media-2": "Media network error",
+  "media-3": "Media decoder error",
+  "media-4": "Media source could not be opened"
+};
+
+function lookup(map, key) {
+  return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+function formatTrack(track) {
+  const codec = /^(?:(?:avc[13]|hv[ce]1|hev1|av01|vp09|mp4a)(?:\.[a-z0-9]{1,12}){0,8}|v_vp[89]|vp8|vp9|mp3|opus|flac|ac-3|ec-3|dts[cehl]?|a_dts(?:\/[a-z]{1,5})?|a_truehd|truehd|mlp|a_vorbis|vorbis)$/i;
+  const name = codec.test(track?.codec || "") ? friendlyCodecName(track.codec) : "Unknown";
+  const status = track?.playable === true ? "supported" : track?.convertible === true ? "conversion available"
+    : track?.playable === false ? "unsupported" : "support unknown";
+  return name + " (" + status + ")";
+}
+
+function update(url, report) {
+  if (!url) return;
+  reports.delete(url);
+  reports.set(url, report);
+  if (reports.size > 300) reports.delete(reports.keys().next().value);
+}
+
+export function rememberPlaybackReport(url, probe, reason) {
+  update(url, {
+    container: lookup(CONTAINERS, probe.container),
+    video: probe.video ? formatTrack(probe.video) : "None",
+    audio: probe.audio?.map(formatTrack).join(", ") || "None",
+    subtitles: probe.subtitles?.map((codec) => lookup(SUBTITLES, codec) || "Unknown").join(", ") || "None",
+    reason: lookup(REASONS, reason)
+  });
+}
+
+export function rememberPlaybackReportFailure(url, error) {
+  const key = error?.reason || (error?.name === "AbortError" ? "aborted" : "");
+  const status = key === "http" ? /^HTTP ([1-5]\d{2})\b/.exec(error.message || "")?.[1] : null;
+  update(url, { ...reports.get(url), reason: status ? "HTTP " + status : lookup(REASONS, key) || "Playback failed" });
+}
+
+export function buildPlaybackReport(url, runtime = globalThis) {
+  const ua = String(runtime.navigator?.userAgent || "");
+  const device = /iPhone/i.test(ua) ? "iPhone" : /iPad/i.test(ua) ||
+    (runtime.navigator?.platform === "MacIntel" && runtime.navigator?.maxTouchPoints > 1) ? "iPad" :
+    /Android/i.test(ua) ? "Android" : /Windows/i.test(ua) ? "Windows" : /Macintosh/i.test(ua) ? "Mac" :
+    /Linux/i.test(ua) ? "Linux" : "Unknown device";
+  const browser = /Edg(?:A|iOS)?\//i.test(ua) ? "Edge" : /(?:Firefox|FxiOS)\//i.test(ua) ? "Firefox" :
+    /(?:Chrome|CriOS|Chromium)\//i.test(ua) ? "Chromium" : /Safari\//i.test(ua) ? "Safari" : "Unknown browser";
+  const report = reports.get(url);
+  const available = (value) => value ? "yes" : "no";
+  return [
+    "Nuvio playback report",
+    "Device: " + device + " / " + browser,
+    "Media Source: " + available(typeof runtime.MediaSource?.isTypeSupported === "function"),
+    "Managed Media Source: " + available(typeof runtime.ManagedMediaSource?.isTypeSupported === "function"),
+    "AudioEncoder: " + available(typeof runtime.AudioEncoder === "function"),
+    "Container: " + (report?.container || "Unknown"),
+    "Video: " + (report?.video || "Unknown"),
+    "Audio: " + (report?.audio || "Unknown"),
+    "Subtitles: " + (report?.subtitles || "Unknown"),
+    "Result: " + (report?.reason || "Source has not been checked")
+  ].join("\n");
+}
+
+export async function copyPlaybackReport(url) {
+  await globalThis.navigator.clipboard.writeText(buildPlaybackReport(url));
+}

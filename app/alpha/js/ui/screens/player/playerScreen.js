@@ -40,6 +40,7 @@ import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
 import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
 import { MAX_OTHER_SOURCES, findNextCopy, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
+import { copyPlaybackReport, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
 import { selectAutoPlayStream } from "../../../core/streams/streamAutoPlaySelector.js";
 import { fullSubtitleScore, saysFullDialogue, withFullSubtitles } from "../../../core/player/fullSubtitles.js";
 import { metaRepository } from "../../../data/repository/metaRepository.js";
@@ -6241,6 +6242,7 @@ export const PlayerScreen = {
               ${escapeHtml(t("external_player_title", {}, "Open in another player"))}
             </button>
           ` : ""}
+          ${Environment.isBrowser() ? `<button type="button" class="player-startup-error-button" data-copy-playback-report>${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button>` : ""}
         </div>
         ${detailLines.length || this.startupFailureExport ? `
           <details class="player-startup-error-more" data-player-error-details>
@@ -6254,6 +6256,7 @@ export const PlayerScreen = {
       </div>
     `;
     overlay.querySelector("[data-player-error-details]")?.addEventListener("click", event => event.stopPropagation());
+    overlay.querySelector("[data-copy-playback-report]")?.addEventListener("click", (event) => this.copyCurrentPlaybackReport(event));
     const exportLink = overlay.querySelector("[data-diagnostic-export]");
     exportLink?.addEventListener("click", event => event.stopPropagation());
     exportLink?.addEventListener("keydown", event => {
@@ -8794,6 +8797,10 @@ export const PlayerScreen = {
         detailErrorCode || Number(video?.error?.code || 0) || controllerErrorCode;
       const eventDetail = event?.detail && typeof event.detail === "object" ? event.detail : {};
       const playbackErrorDetail = this.getPlaybackEventErrorDetail(eventDetail);
+      const reportHttpStatus = Number(eventDetail.hlsResponseCode) || extractPlaybackHttpStatus(playbackErrorDetail);
+      rememberPlaybackReportFailure(this.activePlaybackUrl, reportHttpStatus
+        ? { reason: "http", message: `HTTP ${reportHttpStatus}` }
+        : { reason: eventDetail.recoveryTimedOut ? "recovery-timeout" : eventDetail.remuxReason || `media-${mediaErrorCode}` });
       // The source this failure belongs to. Every message below reports it, and
       // it was referenced here without ever being declared -- so each branch
       // threw at its first mention instead of showing anything. This handler is
@@ -14939,6 +14946,7 @@ export const PlayerScreen = {
       <div class="player-sources-header">
         <div class="player-sources-title">${escapeHtml(t("sources_title", {}, "Sources"))}</div>
         <div class="player-sources-actions">
+          ${Environment.isBrowser() && this.activePlaybackUrl ? `<button type="button" class="player-sources-top-btn" data-copy-playback-report>${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button>` : ""}
           <button class="player-sources-top-btn focusable${this.sourcesFocus.zone === "top" && this.sourcesFocus.index === 0 ? " focused" : ""}" data-top-action="reload" data-sources-zone="top" data-sources-index="0">${escapeHtml(t("sources_reload", {}, "Reload"))}</button>
           <button class="player-sources-top-btn focusable${this.sourcesFocus.zone === "top" && this.sourcesFocus.index === 1 ? " focused" : ""}" data-top-action="close" data-sources-zone="top" data-sources-index="1">${escapeHtml(t("sources_close", {}, "Close"))}</button>
         </div>
@@ -15025,9 +15033,20 @@ export const PlayerScreen = {
       </div>
     `;
 
+    panel.querySelector("[data-copy-playback-report]")?.addEventListener("click", (event) => this.copyCurrentPlaybackReport(event));
     const focusedCard = panel.querySelector(".player-source-card.focused");
     if (focusedCard) {
       focusedCard.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  },
+
+  async copyCurrentPlaybackReport(event) {
+    event.stopPropagation();
+    try {
+      await copyPlaybackReport(this.activePlaybackUrl);
+      this.showAspectToast(t("playback_report_copied", {}, "Playback report copied"));
+    } catch (_) {
+      this.showAspectToast(t("playback_report_copy_failed", {}, "Could not copy the playback report"));
     }
   },
 
