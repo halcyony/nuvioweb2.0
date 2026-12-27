@@ -63,6 +63,7 @@ import {
   renderBrowserSourceCardContent
 } from "../../components/browserStreamSourceCard.js";
 import { resolveBrowserStreamCardClickAction } from "../../components/browserStreamCardClick.js";
+import { captureFailedPlaybackReport, copyPlaybackReport } from "../../../core/streams/playbackReport.js";
 import { renderRouteHandoffShell } from "../../components/routeHandoffShell.js";
 import { resolveHandoffReturnRoute } from "../../../core/streams/streamAutoResolve.js";
 import {
@@ -2292,6 +2293,7 @@ export const StreamScreen = {
                    data-stream-row="${index}">
             ${renderBrowserSourceCardContent(sourceModel)}
             ${this.renderOfflineDownloadActions(stream)}
+            <button type="button" class="stream-route-offline-action stream-route-copy-report" data-copy-source-report="${escapeHtml(stream.id)}">${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button>
           </article>
         </div>
       `;
@@ -2676,6 +2678,17 @@ export const StreamScreen = {
     this.boundDesktopPointerActionHandler = (event) => {
       const target = event.target;
       if (!(target instanceof Element)) {
+        return;
+      }
+      const reportButton = target.closest("[data-copy-source-report]");
+      if (reportButton && this.container.contains(reportButton)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const stream = this.streams.find((entry) => entry.id === reportButton.dataset.copySourceReport);
+        if (stream) void copyPlaybackReport(playabilityProbeUrl(stream)).then(
+          () => this.showStreamToast(t("playback_report_copied", {}, "Playback report copied")),
+          () => this.showStreamToast(t("playback_report_copy_failed", {}, "Could not copy the playback report"))
+        );
         return;
       }
       const clickAction = resolveBrowserStreamCardClickAction(
@@ -3081,7 +3094,7 @@ export const StreamScreen = {
     return t("stream_none_plays_here", {}, "None of these can play in the page, so your player app opens instead.");
   },
 
-  async chooseSourceForPage(selected, streams) {
+  async chooseSourceForPage(selected, streams, attempted) {
     this.whyNotHere = "";
     this.sourceRecoveryMessage = "";
     const loadToken = this.loadToken;
@@ -3103,7 +3116,8 @@ export const StreamScreen = {
         mustRead: Boolean(globalThis.ManagedMediaSource) || getBrowserExternalPlayerPlatform() === "ios",
         probe: async (url, options) =>
           (await import("../../../core/player/remux/remuxAudio.js")).probeStreamPlayability(url, options),
-        onTryOther: () => {
+        onTryOther: (copy) => {
+          attempted.push(copy);
           const label = t("stream_trying_other_source", {}, "That one can't play here. Trying another source…");
           if (!this.setStartingLabel(label)) this.showStreamToast(label);
         }
@@ -3227,10 +3241,12 @@ export const StreamScreen = {
     if (!selected) {
       return;
     }
+    let failedPlaybackReports = [];
     let copiesTried = 0;
     let recoveryRemainingMs;
     if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
-      const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered));
+      const attempted = [selected];
+      const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered), attempted);
       if (!choice) return;
       const sourceUnreachable = choice.verdict === "no" && isUsenetSource(selected) && wasNotDelivered(choice.reasons.slice(0, 1), { includeCors: true });
       if (choice.timedOut || sourceUnreachable) {
@@ -3242,6 +3258,9 @@ export const StreamScreen = {
         return;
       }
       selected = choice.stream;
+      if (choice.switched) {
+        failedPlaybackReports = attempted.slice(0, -1).map((copy) => captureFailedPlaybackReport(playabilityProbeUrl(copy)));
+      }
       copiesTried = choice.tried || 0;
       recoveryRemainingMs = choice.recoveryRemainingMs;
       // On iPhone a file that can't be read or played here still has the
@@ -3373,6 +3392,7 @@ export const StreamScreen = {
       episode: this.params?.episode == null ? null : Number(this.params.episode),
       episodes: Array.isArray(this.params?.episodes) ? this.params.episodes : [],
       streamCandidates: playerStreamCandidates,
+      failedPlaybackReports,
       copiesTried,
       recoveryRemainingMs,
       preferredStreamId: selected.id,

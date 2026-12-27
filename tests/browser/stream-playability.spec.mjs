@@ -80,3 +80,24 @@ test("turning the check off removes the labels and the reads", async ({ page, re
   const requests = await (await request.get(`${provider}/__fixture/requests`)).json();
   expect(requests.some((entry) => entry.path.includes("/multi-audio/"))).toBe(false);
 });
+
+test("Copy report uses the checked data and keeps media addresses out of the clipboard", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const hint = await openSources(page);
+  await expect(hint("aac-first")).toHaveText("Plays here");
+  const source = page.locator('[data-action="playStream"]').filter({ hasText: "aac-first" });
+  const mediaRequests = async () =>
+    (await (await request.get(provider + "/__fixture/requests")).json()).filter((entry) => entry.path.includes("/multi-audio/"));
+  // Wait for the checks already queued by the list to finish.
+  await expect(hint("ac3-only")).toBeVisible();
+  await expect.poll(async () => (await mediaRequests()).some((entry) => entry.path.includes("/cors-denied/"))).toBe(true);
+  const before = await mediaRequests();
+  await source.getByRole("button", { name: "Copy report" }).click();
+  await expect(page.getByText("Playback report copied", { exact: true })).toBeVisible();
+  const report = await page.evaluate(() => navigator.clipboard.readText());
+  expect(report).toContain("Nuvio playback report");
+  expect(report).toContain("H.264 (supported)");
+  expect(report).toContain("AAC (supported)");
+  expect(report).not.toMatch(/https?:|127\.0\.0\.1|aac-first|multi-audio\.mkv/);
+  expect(await mediaRequests()).toEqual(before);
+});

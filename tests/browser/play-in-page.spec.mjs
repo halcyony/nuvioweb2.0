@@ -225,8 +225,32 @@ async function serveCopies(context, answer) {
   return asked;
 }
 
+async function copyPlayerReport(page) {
+  await page.locator("#player").click({ position: { x: 200, y: 200 } });
+  await page.locator('#player [data-action="source"]').first().click({ force: true });
+  await page.getByRole("button", { name: "Copy report", exact: true }).click();
+  return page.evaluate(() => navigator.clipboard.readText());
+}
+
+test("the report lists failed startup copies before the one that played", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const failures = [];
+  await serveCopies(context, (name) => {
+    if (name === "playable") return 0;
+    failures.push(name);
+    return name === "private-first" ? 404 : 503;
+  });
+  await start(page, context, [nzb("private-first"), nzb("private-second"), nzb("playable")]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20_000 }).toBeGreaterThan(0.3);
+  const report = await copyPlayerReport(page);
+  expect(report).toMatch(/Failed copy 1[\s\S]*HTTP 404[\s\S]*Failed copy 2[\s\S]*HTTP 503/);
+  expect(report).not.toMatch(/https?:|nzb\.example|private-first|private-second|playable\.mkv/);
+  expect(failures).toEqual(["private-first", "private-second"]);
+});
+
 test("a copy that breaks halfway gives way to the next one at the same place, and is not tried again", async ({ page, context }) => {
   test.setTimeout(90000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   let broken = false;
   // The second half of the first copy never comes: first slowly, then not at all.
   const asked = await serveCopies(context, async (name, start, end) => {
@@ -257,6 +281,9 @@ test("a copy that breaks halfway gives way to the next one at the same place, an
   const kept = await page.evaluate(() => localStorage.failedCopies);
   expect(Object.keys(JSON.parse(kept))).toHaveLength(1);
   expect(kept).not.toMatch(/first|nzb/);
+  const report = await copyPlayerReport(page);
+  expect(report).toMatch(/Failed copy 1[\s\S]*Result: [^\n]+[\s\S]*Failed copy 2[\s\S]*HTTP 404/);
+  expect(report).not.toMatch(/https?:|nzb\.example|first\.mkv|dead\.mkv/);
 });
 
 test("when the connection is gone, no other copy is spent on it", async ({ page, context }) => {

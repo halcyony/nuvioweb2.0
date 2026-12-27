@@ -3408,6 +3408,14 @@ html.desktop-browser {
   margin: 0 0 0 auto;
 }
 
+.desktop-browser #stream .stream-route-card-action .stream-route-copy-report {
+  order: 5;
+  width: auto;
+  padding: 0 10px;
+  border-radius: 16px;
+  font-size: 12px;
+}
+
 /* The figure belongs on the dial rather than beside it, which leaves the line
    above free to say how much has actually landed. */
 .desktop-browser #stream .stream-route-offline-ring {

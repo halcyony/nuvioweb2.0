@@ -36,6 +36,8 @@ import { parentalGuideRepository } from "../../../data/repository/parentalGuideR
 import { skipIntroRepository } from "../../../data/repository/skipIntroRepository.js";
 import { PlayerSettingsStore } from "../../../data/local/playerSettingsStore.js";
 import { StreamBadgeSettingsStore } from "../../../data/local/streamBadgeSettingsStore.js";
+import { captureFailedPlaybackReport, copyPlaybackReport, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
+import { playabilityProbeUrl } from "../../../core/streams/streamPlayability.js";
 import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
 import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
@@ -2083,6 +2085,7 @@ export const PlayerScreen = {
     this.playerMountToken = mountToken;
     this.playerRouteActive = true;
     this.params = params;
+    this.failedPlaybackReports = [...(params.failedPlaybackReports || [])];
     this.offlineObjectUrl = Environment.isBrowser() ? String(params.offlineObjectUrl || "") : "";
     this.offlineDownloadId = Environment.isBrowser() ? String(params.offlineDownloadId || "") : "";
     this.trackPreferenceContentId = this.getTrackPreferenceContentId();
@@ -6253,9 +6256,11 @@ export const PlayerScreen = {
             ${this.startupFailureExport ? `<a class="player-startup-error-export" download="nuvio-playback-diagnostic.json" href="data:application/json;charset=utf-8,${encodeURIComponent(this.startupFailureExport)}" data-diagnostic-export>${escapeHtml(t("player_export_diagnostics", {}, "Export redacted diagnostics"))}</a>` : ""}
           </details>
         ` : ""}
+        ${Environment.isBrowser() ? `<div class="player-startup-error-actions"><button type="button" class="player-startup-error-button" data-copy-playback-report>${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button></div>` : ""}
       </div>
     `;
     overlay.querySelector("[data-player-error-details]")?.addEventListener("click", event => event.stopPropagation());
+    overlay.querySelector("[data-copy-playback-report]")?.addEventListener("click", (event) => this.copyCurrentPlaybackReport(event));
     const exportLink = overlay.querySelector("[data-diagnostic-export]");
     exportLink?.addEventListener("click", event => event.stopPropagation());
     exportLink?.addEventListener("keydown", event => {
@@ -8805,6 +8810,10 @@ export const PlayerScreen = {
         detailErrorCode || Number(video?.error?.code || 0) || controllerErrorCode;
       const eventDetail = event?.detail && typeof event.detail === "object" ? event.detail : {};
       const playbackErrorDetail = this.getPlaybackEventErrorDetail(eventDetail);
+      const reportHttpStatus = Number(eventDetail.hlsResponseCode) || extractPlaybackHttpStatus(playbackErrorDetail);
+      rememberPlaybackReportFailure(this.activePlaybackUrl, reportHttpStatus
+        ? { reason: "http", status: reportHttpStatus }
+        : { reason: eventDetail.recoveryTimedOut ? "recovery-timeout" : eventDetail.remuxReason || `media-${mediaErrorCode}` });
       // The source this failure belongs to. Every message below reports it, and
       // it was referenced here without ever being declared -- so each branch
       // threw at its first mention instead of showing anything. This handler is
@@ -11075,6 +11084,7 @@ export const PlayerScreen = {
           !isAnotherTitle(stream, { itemType: this.params?.itemType, season, episode })
       )
     );
+    const attempted = [];
     const run = async () => {
       // Without a connection every copy looks broken: do not spend looks on it.
       const online = await fetch("./nuvio.env.js", { cache: "no-store", signal }).then((answer) => answer.ok, () => false);
@@ -11088,7 +11098,8 @@ export const PlayerScreen = {
         isCurrent,
         signal,
         onFailed: rememberFailedCopy,
-        onTry: () => {
+        onTry: (copy) => {
+          attempted.push(copy);
           this.copiesTried += 1;
           this.showCopyStatus(t("player_next_copy", { number: this.copiesTried, most: MAX_OTHER_SOURCES }, "This copy stopped working. Trying another ({{number}} of {{most}})…"));
         }
@@ -11110,6 +11121,10 @@ export const PlayerScreen = {
           return;
         }
         // Another copy could be read, so the connection was not the problem.
+        this.failedPlaybackReports.push(captureFailedPlaybackReport(url, true));
+        for (const copy of attempted.slice(0, -1)) {
+          this.failedPlaybackReports.push(captureFailedPlaybackReport(playabilityProbeUrl(copy)));
+        }
         rememberFailedCopy(failed, "broken");
         const resumeAt = Math.max(stoppedAt, position());
         void this.playStreamCandidate(next, { preservePlaybackState: true, preserveRecovery: true });
@@ -14965,6 +14980,7 @@ export const PlayerScreen = {
       <div class="player-sources-header">
         <div class="player-sources-title">${escapeHtml(t("sources_title", {}, "Sources"))}</div>
         <div class="player-sources-actions">
+          ${Environment.isBrowser() && this.activePlaybackUrl ? `<button type="button" class="player-sources-top-btn" data-copy-playback-report>${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button>` : ""}
           <button class="player-sources-top-btn focusable${this.sourcesFocus.zone === "top" && this.sourcesFocus.index === 0 ? " focused" : ""}" data-top-action="reload" data-sources-zone="top" data-sources-index="0">${escapeHtml(t("sources_reload", {}, "Reload"))}</button>
           <button class="player-sources-top-btn focusable${this.sourcesFocus.zone === "top" && this.sourcesFocus.index === 1 ? " focused" : ""}" data-top-action="close" data-sources-zone="top" data-sources-index="1">${escapeHtml(t("sources_close", {}, "Close"))}</button>
         </div>
@@ -15051,9 +15067,20 @@ export const PlayerScreen = {
       </div>
     `;
 
+    panel.querySelector("[data-copy-playback-report]")?.addEventListener("click", (event) => this.copyCurrentPlaybackReport(event));
     const focusedCard = panel.querySelector(".player-source-card.focused");
     if (focusedCard) {
       focusedCard.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  },
+
+  async copyCurrentPlaybackReport(event) {
+    event.stopPropagation();
+    try {
+      await copyPlaybackReport(this.activePlaybackUrl, this.failedPlaybackReports);
+      this.showAspectToast(t("playback_report_copied", {}, "Playback report copied"));
+    } catch (_) {
+      this.showAspectToast(t("playback_report_copy_failed", {}, "Could not copy the playback report"));
     }
   },
 
