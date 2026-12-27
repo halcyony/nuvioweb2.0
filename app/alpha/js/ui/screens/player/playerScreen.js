@@ -7582,6 +7582,7 @@ export const PlayerScreen = {
     const loadPromise = streamRepository
       .getStreamsFromAllAddons(normalizedType, normalizedVideoId, {
         itemId: String(this.params?.itemId || ""),
+        imdbId: this.params?.imdbId || "",
         season: options.season ?? null,
         episode: options.episode ?? null,
         onChunk: (chunkResult) => {
@@ -14719,6 +14720,7 @@ export const PlayerScreen = {
 
     const options = {
       itemId: String(this.params?.itemId || ""),
+      imdbId: this.params?.imdbId || "",
       season: this.params?.season ?? null,
       episode: this.params?.episode ?? null,
       onChunk: (chunkResult) => {

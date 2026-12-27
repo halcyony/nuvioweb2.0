@@ -74,3 +74,15 @@ test("usenet first; a link the page may not read counts as not playable where it
   assert.equal((await chooseSourceToPlayHere({ selected: rd, streams: [rd, nzb], probe, mustRead: true })).stream, nzb);
   assert.equal((await chooseSourceToPlayHere({ selected: rd, streams: [rd, nzb], probe })).verdict, "unknown");
 });
+
+test("a loose match for another title never starts by itself", async () => {
+  const { isAnotherTitle } = await import("./playHere.js");
+  const file = (filename) => ({ behaviorHints: {}, raw: { behaviorHints: { filename } } });
+  const episode = file("Harry.Potter.S01E01.2160p.AMZN.WEB-DL.mkv");
+  assert.equal(isAnotherTitle(episode, { itemType: "movie" }), true);
+  assert.equal(isAnotherTitle(file("Harry.Potter.2001.1080p.mkv"), { itemType: "movie" }), false);
+  assert.equal(isAnotherTitle(episode, { itemType: "series", season: 1, episode: 1 }), false);
+  assert.equal(isAnotherTitle(episode, { itemType: "series", season: 1, episode: 2 }), true);
+  assert.equal(isAnotherTitle(file("Show.S01E01-E02.1080p.mkv"), { itemType: "series", season: 1, episode: 2 }), false);
+  assert.equal(isAnotherTitle(file("Show.Complete.Season.1.mkv"), { itemType: "series", season: 1, episode: 2 }), false);
+});

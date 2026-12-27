@@ -9,6 +9,21 @@ import { createTrackWriter } from "./trackWriter.js";
 
 const BUFFER_AHEAD_SECONDS = 30;
 const BUFFER_BEHIND_SECONDS = 20;
+// iPhones give a page about 105 MB for picture data. A 4K film fills that in
+// under a minute, so what is kept is limited by size as well as by time.
+const BUFFER_AHEAD_BYTES = 45e6;
+const BUFFER_BEHIND_BYTES = 15e6;
+const FULL_BUFFER_PATIENCE_MS = 1000;
+
+/** How many seconds to hold for a film of this weight. */
+export function bufferWindow({ bytesPerSecond = 0 } = {}) {
+  const limit = (bytes, seconds, least) =>
+    bytesPerSecond > 0 ? Math.max(least, Math.min(seconds, bytes / bytesPerSecond)) : seconds;
+  return {
+    ahead: limit(BUFFER_AHEAD_BYTES, BUFFER_AHEAD_SECONDS, 6),
+    behind: limit(BUFFER_BEHIND_BYTES, BUFFER_BEHIND_SECONDS, 3)
+  };
+}
 const IN_RANGE_TOLERANCE = 0.3;
 
 function mediaSourceConstructor() {
@@ -88,6 +103,9 @@ export class RemuxSession {
     this.readerDone = false;
     this.lastVideoDts = null;
     this.wakeListeners = new Set();
+    const size = Number(demuxer?.fileSize || 0);
+    const seconds = Number(demuxer?.durationSeconds || 0);
+    this.window = bufferWindow({ bytesPerSecond: size > 0 && seconds > 0 ? size / seconds : 0 });
     this.stats = { appendedSegments: 0, restarts: 0, audioSwitches: 0 };
     this.handleSeeking = () => this.onSeeking();
     this.handleWake = () => this.wake();
@@ -208,9 +226,15 @@ export class RemuxSession {
         this.stats.appendedSegments += 1;
         return;
       } catch (error) {
-        if (error?.name !== "QuotaExceededError" || attempt >= 6) throw error;
+        if (error?.name !== "QuotaExceededError") throw error;
         await this.evict(buffer, true);
-        await this.sleep(500);
+        if (this.destroyed) throw new StaleError();
+        // Full while there is film to watch is no fault: hold less from now on
+        // and wait until some of it has been played.
+        const ahead = this.bufferedAheadSeconds;
+        if (ahead > 1) this.window.ahead = Math.max(3, Math.min(this.window.ahead, ahead * 0.7));
+        else if (attempt >= 6) throw error;
+        await this.sleep(FULL_BUFFER_PATIENCE_MS);
       }
     }
   }
@@ -223,9 +247,9 @@ export class RemuxSession {
 
   async evict(buffer, aggressive = false) {
     const time = Number(this.video.currentTime || 0);
-    const keepBehind = aggressive ? 2 : 10;
+    const keepBehind = aggressive ? 2 : Math.min(10, this.window.behind / 2);
     try {
-      if (buffer.buffered.length && time - buffer.buffered.start(0) > (aggressive ? keepBehind : BUFFER_BEHIND_SECONDS)) {
+      if (buffer.buffered.length && time - buffer.buffered.start(0) > (aggressive ? keepBehind : this.window.behind)) {
         await this.removeNow(buffer, buffer.buffered.start(0), time - keepBehind);
       }
       if (aggressive && buffer.buffered.length) {
@@ -281,7 +305,7 @@ export class RemuxSession {
           const segments = await writer.push(samples);
           await this.appendSegments(buffer, writer, segments, generation);
         }
-        while (generation === this.generation && !this.destroyed && this.bufferedAheadSeconds >= BUFFER_AHEAD_SECONDS) {
+        while (generation === this.generation && !this.destroyed && this.bufferedAheadSeconds >= this.window.ahead) {
           await this.sleep(1000);
         }
       }

@@ -5330,6 +5330,7 @@ export const MetaDetailsScreen = {
   async resolveSeasonEpisodeStreams(episode = {}) {
     return streamRepository.getStreamsFromAllAddons("series", String(episode.id || ""), {
       itemId: this.getOfflineSeriesId(),
+      imdbId: resolveMetaImdbId(this.meta || {}, this.params || {}),
       season: Number(episode.season),
       episode: Number(episode.episode)
     });

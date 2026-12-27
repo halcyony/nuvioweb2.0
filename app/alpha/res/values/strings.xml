@@ -3132,6 +3132,8 @@
     <string name="settings.playback.webStartsByItself.title">Start playing by itself</string>
     <string name="settings.playback.webStartsByItself.subtitle">Play starts the best source, and the next episode follows. Turn off to choose from the list every time.</string>
     <string name="player_tap_to_play">Tap to play</string>
+    <string name="stream_not_here_browser">This browser can\'t play films in the page. Open this address in Safari to watch here.</string>
+    <string name="stream_not_here_link">This source can\'t be read by a web page, so it needs a player app.</string>
     <string name="stream_none_plays_here">None of these can play in the page, so your player app opens instead.</string>
     <string name="settings.playback.webFullSubtitles.title">Always show full subtitles</string>
     <string name="settings.playback.webFullSubtitles.subtitle">Every word, plus signs and songs when available. English unless you chose another language.</string>

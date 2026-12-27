@@ -108,6 +108,7 @@ export async function openForPlayback(
   if (container !== "matroska") return { container, native: true };
   const demuxer = await openMatroska(source);
   if (!demuxer.seekable) throw new RemuxUnavailableError("no-cues");
+  demuxer.fileSize = source.size;
   await demuxer.resolveFrameDependentTracks();
   const videoTrack = demuxer.tracks.find((track) => track.kind === "video") || null;
   if (videoTrack && !isRemuxTrackPlayable(videoTrack)) {

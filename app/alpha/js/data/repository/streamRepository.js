@@ -1,5 +1,6 @@
 import { safeApiCall } from "../../core/network/safeApiCall.js";
 import { getEffectiveTmdbApiKey } from "../local/tmdbSettingsStore.js";
+import { imdbRequestIdFor } from "../../core/streams/imdbRequestId.js";
 import { describeSource } from "../../core/streams/sourceCapabilities.js";
 import { addonRepository } from "./addonRepository.js";
 import { StreamApi } from "../remote/api/streamApi.js";
@@ -67,8 +68,23 @@ class StreamRepository {
       return presentedGroup;
     };
 
+    const imdbVideoId = await imdbRequestIdFor(type, videoId, {
+      imdbId: options?.imdbId,
+      lookups: [
+        (tmdbId) => TmdbService.tmdbToImdb(tmdbId, type),
+        () => this.imdbIdFromMetaAddons(type, options?.itemId || videoId)
+      ]
+    });
+    if (imdbVideoId) options?.onImdbId?.(imdbVideoId.split(":")[0]);
+    const givenVideoId = videoId;
+
     const addonTasks = installedAddons.map(async (addon) => {
       try {
+        const videoId =
+          imdbVideoId &&
+          addonRepository.resolveResourceRequestType(addon, "stream", type, imdbVideoId, { allowIdTypeFallback: true })
+            ? imdbVideoId
+            : givenVideoId;
         // Secondary/aggregator catalogs sometimes expose a channel row while
         // the original addon owns the ID under `tv`. Exact type remains the
         // default; an explicit, unambiguous idPrefix may recover the owner type.
@@ -192,6 +208,13 @@ class StreamRepository {
       );
     const pluginStreams = await pluginTask;
     return { status: "success", data: [...addonsWithStreams, ...pluginStreams] };
+  }
+
+  async imdbIdFromMetaAddons(type, itemId) {
+    const { metaRepository } = await import("./metaRepository.js");
+    const result = await metaRepository.getMetaFromAllAddons(type, String(itemId || ""));
+    const meta = result?.data || {};
+    return meta.imdb_id || meta.imdbId || meta.ids?.imdb || meta.external_ids?.imdb_id || "";
   }
 
   async getPluginStreams(type, videoId, options = {}, onGroup = null) {

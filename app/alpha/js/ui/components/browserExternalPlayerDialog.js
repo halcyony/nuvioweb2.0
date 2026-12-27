@@ -32,6 +32,7 @@ export function showBrowserExternalPlayerDialog({
   onLaunch,
   onDelivered,
   onDismiss,
+  reason = "",
   players = getManualBrowserExternalPlayerOptions()
 }) {
   const initial = getContext();
@@ -118,7 +119,7 @@ export function showBrowserExternalPlayerDialog({
   });
   dialog = new NuvioDialog({
     title: t("external_player_title", {}, "Open in another player"),
-    subtitle: !blocked && launchable.some((player) => delivery(player) === "playlist")
+    subtitle: reason ? reason : !blocked && launchable.some((player) => delivery(player) === "playlist")
       ? t("external_player_desktop_hint", {}, "The playlist file opens in VLC, or whichever player opens .m3u files")
       : "",
     panelClassName: "desktop-external-player-dialog external-handoff-dialog",

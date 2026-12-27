@@ -34,6 +34,20 @@ export function sourceResolution(stream) {
   return /\b(?:fhd|full ?hd)\b/i.test(text) ? 1080 : 0;
 }
 
+/**
+ * Whether the file names another episode, or an episode when a film was asked
+ * for. Indexers answer with loose matches, and those must not start by themselves.
+ */
+export function isAnotherTitle(stream, { itemType = "", season = null, episode = null } = {}) {
+  const named = /\bS(\d{1,2})[ ._-]?E(\d{1,3})(?:[ ._-]?E?(\d{1,3}))?\b/i.exec(sourceText(stream));
+  if (!named) return false;
+  if (String(itemType).toLowerCase() === "movie") return true;
+  if (season == null || episode == null) return false;
+  const first = Number(named[2]);
+  const last = Math.max(first, Number(named[3] || 0));
+  return Number(named[1]) !== Number(season) || Number(episode) < first || Number(episode) > last;
+}
+
 /** The other sources worth trying, best first: same picture size, playable sound. */
 export function otherSourcesToTry(selected, streams, max = MAX_OTHER_SOURCES) {
   const wanted = sourceResolution(selected);

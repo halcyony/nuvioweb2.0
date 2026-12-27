@@ -85,7 +85,7 @@ import {
 import { resolveExternalHandoffMediaUrl } from "../../components/externalHandoffMediaUrl.js";
 import { resolveExternalResumeSeconds } from "../../components/externalPlayerResume.js";
 import { showBrowserExternalPlayerDialog } from "../../components/browserExternalPlayerDialog.js";
-import { bestStartingSource, chooseSourceToPlayHere } from "../../../core/streams/playHere.js";
+import { bestStartingSource, chooseSourceToPlayHere, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
 import { isTvBrowser } from "../../../platform/tvBrowser.js";
 import { showDialogUnlessPageLeft } from "../../components/directPlayerLaunch.js";
 import { clearExternalPlaybackHandoff } from "../../components/browserExternalPlaybackHandoff.js";
@@ -443,6 +443,11 @@ function sortStreamsByAddonOrder(streams = [], sourceChips = []) {
   return orderStreamsByAddonOrder(streams, sourceChips, {
     isDirectDebrid: (stream) => DebridStreamPresentation.isDirectDebrid(stream)
   });
+}
+
+// Opening MKV files in the page needs Media Source, which some in-app browsers lack.
+function canPlayFilesHere() {
+  return Boolean(globalThis.ManagedMediaSource || globalThis.MediaSource);
 }
 
 export const StreamScreen = {
@@ -1189,6 +1194,11 @@ export const StreamScreen = {
 
     const options = {
       itemId: String(this.params?.itemId || ""),
+      imdbId: this.params?.imdbId || "",
+      // Subtitles and the player look the film up by this id too.
+      onImdbId: (imdbId) => {
+        if (token === this.loadToken && !this.params?.imdbId) this.params.imdbId = imdbId;
+      },
       season: this.params?.season ?? null,
       episode: this.params?.episode ?? null,
       onAddon: (addon) => {
@@ -1381,7 +1391,7 @@ export const StreamScreen = {
     const autoPlayMode = String(settings.streamAutoPlayMode || "MANUAL").toUpperCase();
     if (autoPlayMode === "MANUAL" && this.playsInPageFirst() && settings.webStartsByItself !== false) {
       // This browser's own habit, not the account's synced setting.
-      const best = bestStartingSource(this.getFilteredStreams());
+      const best = bestStartingSource(this.sourcesForThisTitle());
       if (best) {
         this.autoPlayAttempted = true;
         this.cancelAutoPlaySelectionWait();
@@ -3046,7 +3056,23 @@ export const StreamScreen = {
   },
 
   /** Null when the viewer left or tapped something else meanwhile. */
+  sourcesForThisTitle(streams = this.getFilteredStreams()) {
+    const { itemType, season, episode } = this.params || {};
+    return streams.filter((stream) => !isAnotherTitle(stream, { itemType: normalizeType(itemType), season, episode }));
+  },
+
+  explainWhyNotHere(stream) {
+    if (!canPlayFilesHere()) {
+      return t("stream_not_here_browser", {}, "This browser can't play films in the page. Open this address in Safari to watch here.");
+    }
+    if (!isUsenetSource(stream)) {
+      return t("stream_not_here_link", {}, "This source can't be read by a web page, so it needs a player app.");
+    }
+    return t("stream_none_plays_here", {}, "None of these can play in the page, so your player app opens instead.");
+  },
+
   async chooseSourceForPage(selected, streams) {
+    this.whyNotHere = "";
     const loadToken = this.loadToken;
     const token = (this.sourceChoiceToken || 0) + 1;
     this.sourceChoiceToken = token;
@@ -3114,6 +3140,7 @@ export const StreamScreen = {
     this.externalPlayerChooserDialog?.destroy?.();
     const dialogOptions = {
       // The saved player is the primary button; the others stay one tap away.
+      reason: this.whyNotHere || "",
       players: [preferred, ...getManualBrowserExternalPlayerOptions().filter((id) => id !== preferred)],
       getContext: () => this.loadToken === loadToken && this.externalPlayerResolveToken === resolveToken
         ? { mediaUrl, source: selected } : null,
@@ -3186,20 +3213,19 @@ export const StreamScreen = {
       return;
     }
     if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
-      const choice = await this.chooseSourceForPage(selected, filtered);
+      const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered));
       if (!choice) return;
       selected = choice.stream;
       // On iPhone a file that can't be read or played here still has the
       // player app to go to; elsewhere the page is the only player.
-      if (choice.verdict === "yes" || choice.verdict === "slow") skipExternalRoute = true;
+      if (choice.verdict !== "no" && canPlayFilesHere()) skipExternalRoute = true;
       else if (
         getBrowserExternalPlayerPlatform() === "ios" &&
         getBrowserExternalPlayerPreference(PlayerSettingsStore.get().browserExternalPlayer) !== "disabled"
       ) {
         this.showListInstead();
-        this.showStreamToast(
-          t("stream_none_plays_here", {}, "None of these can play in the page, so your player app opens instead.")
-        );
+        this.whyNotHere = this.explainWhyNotHere(selected);
+        this.showStreamToast(this.whyNotHere);
       }
     }
     // Browser Player → Sources owns its own provider filters. Preserve the

@@ -291,3 +291,12 @@ test("HTTP source reports why a host can't be used", async () => {
     (error) => error.reason === "http"
   );
 });
+
+test("a heavy film is held by size, a light one by time", async () => {
+  const { bufferWindow } = await import("./remuxSession.js");
+  assert.deepEqual(bufferWindow({ bytesPerSecond: 250_000 }), { ahead: 30, behind: 20 });
+  const heavy = bufferWindow({ bytesPerSecond: 5e6 });
+  assert.ok(heavy.ahead * 5e6 + heavy.behind * 5e6 <= 65e6, "stays well under an iPhone's 105 MB");
+  assert.ok(heavy.ahead >= 6);
+  assert.deepEqual(bufferWindow(), { ahead: 30, behind: 20 });
+});
