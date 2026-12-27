@@ -31,8 +31,8 @@ This is a private person's own copy of [nuvioweb](https://github.com/saurabhhban
 
 ## Tests
 ```
-cd app/alpha && npm ci && npx eslint js && npm test
-NUVIO_LOCAL_PROPERTIES=$PWD/../../tests/fixtures/build.properties npm run build
+cd app/alpha && npm ci && npx eslint js
+NUVIO_LOCAL_PROPERTIES=$PWD/../../tests/fixtures/build.properties npm run build && npm test   # some tests read the build
 cd ../.. && npm ci && npx playwright test     # needs Google Chrome; build first
 ```
 `tests/browser/fakeAccount.mjs` stands in for a Nuvio account. Neither Chrome nor WebKitGTK is an iPhone: say what was not checked on a real one.

@@ -38,12 +38,13 @@ jobs:
           HUSKY: "0"
       - run: npm ci
         working-directory: app/alpha
-      - run: npx eslint js && npm test
-        working-directory: app/alpha
       - run: npm run build
         working-directory: app/alpha
         env:
           NUVIO_LOCAL_PROPERTIES: ${{ github.workspace }}/tests/fixtures/build.properties
+      - name: Lint and unit tests (some read the build)
+        run: npx eslint js && npm test
+        working-directory: app/alpha
       - run: npx playwright test -c playwright.lead.config.mjs
 
   release:
