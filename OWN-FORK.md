@@ -17,7 +17,7 @@ This is a private person's own copy of [nuvioweb](https://github.com/saurabhhban
 | Suggested order of rows, recommendation rows drawn as tiles | `js/core/addons/suggestedRowOrder.js`, `js/ui/screens/home/homeScreen.js` |
 | Home waits for the account and asks again after a failed download | `homeScreen.js` (`awaitingAccount`), `js/core/profile/startupSyncService.js`, `js/core/network/retryRead.js` |
 | One TMDB key on the server for every device | `nginx/own.conf` (`/tmdb/3/`), `docker/nginx-entrypoint.d/45-own-tmdb.sh`, `js/data/local/tmdbSettingsStore.js` |
-| Server files | `deploy/own-compose.yaml`, `deploy/own-server.sh` |
+| Server files | `deploy/own-compose.yaml`, `deploy/own/` (images), `.github/workflows/own-release.yml` (a push to `custom/setup` that passes the tests goes live by itself), `own-live-version.yml` (way back) |
 | Own styling | end of `css/desktop.css`, marked "Own addition" |
 
 ## Rules
