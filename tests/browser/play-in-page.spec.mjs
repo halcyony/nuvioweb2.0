@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { test, expect } from "@playwright/test";
-import { installFakeAccount, openSignedInHome } from "./fakeAccount.mjs";
+import { fakeAccount, installFakeAccount, openSignedInHome } from "./fakeAccount.mjs";
+import { fingerprintRestartCopy } from "../../app/alpha/js/core/player/playbackRestart.js";
 
 // An MKV that this browser can't open by itself plays inside the page, started
 // by one press of Play, on a source the page is allowed to read. Chromium
@@ -65,6 +66,61 @@ test("Play starts a usenet MKV inside the page and passes over links it may not 
   await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(0.3);
   expect(await player(page)).toMatchObject({ blob: true });
   expect(opened.filter((url) => url.startsWith("outplayer:"))).toEqual([]);
+});
+
+test("a background restart waits for the profile PIN and uses newer progress", async ({ page, context }) => {
+  const account = await installFakeAccount(context, { addons: [ADDON] });
+  const itemId = "tt9000003";
+  const fixtureUrl = `${MEDIA}/multi-audio.mkv`;
+  const now = Date.now();
+  const copyKey = await fingerprintRestartCopy({ addonId: "example.sources", url: fixtureUrl });
+  await context.route("**/rest/v1/rpc/sync_pull_profile_locks", (route) =>
+    route.fulfill({ json: [{ profile_index: 1, pin_enabled: true }], headers: cors })
+  );
+  let verified = false;
+  await context.route("**/rest/v1/rpc/verify_profile_pin", (route) => {
+    verified = route.request().postDataJSON().p_pin === "1234";
+    return route.fulfill({ json: { unlocked: verified }, headers: cors });
+  });
+  let requestedCopy = false;
+  await context.route(`${ADDON}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/manifest.json") {
+      return route.fulfill({ json: {
+        id: "example.sources", version: "1.0.0", name: "Sources", types: ["movie"],
+        idPrefixes: ["tt"], resources: ["stream"], catalogs: []
+      }, headers: cors });
+    }
+    requestedCopy = true;
+    return route.fulfill({ json: { streams: [{ name: "Usenet 1080p", url: fixtureUrl }] }, headers: cors });
+  });
+  account.store.set("progress:1", [{
+    content_id: itemId, content_type: "movie", position: 3100, duration: 6000,
+    last_watched: now - 1000, progress_key: itemId
+  }]);
+  await context.addInitScript((checkpoint) => {
+    window.ManagedMediaSource = window.MediaSource;
+    if (sessionStorage.getItem("fixture-installed")) return;
+    sessionStorage.setItem("fixture-installed", "1");
+    sessionStorage.setItem("nuvio.playback.restart", JSON.stringify(checkpoint));
+  }, {
+    userId: fakeAccount.owner, accountId: fakeAccount.id, profileId: "1", itemId,
+    itemType: "movie", copyKey, state: "paused", positionMs: 800,
+    activityAt: now - 2500, hiddenAt: now - 500
+  });
+
+  await page.goto("/");
+  await expect(page.locator('[data-overlay-root="pin"]')).toBeVisible();
+  expect(requestedCopy).toBe(false);
+  const pin = page.locator('[data-role="native-pin-input"]');
+  await pin.fill("9999");
+  await expect(page.getByText("Invalid PIN. Try again.")).toBeVisible();
+  expect(requestedCopy).toBe(false);
+  await pin.fill("1234");
+  await expect.poll(() => verified).toBe(true);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20_000 }).toBeGreaterThan(2.5);
+  await expect.poll(() => page.locator("#videoPlayer").evaluate((video) => video.paused)).toBe(true);
+  expect(await page.evaluate(() => sessionStorage.getItem("nuvio.playback.restart"))).toBeNull();
 });
 
 test("an account without subtitles still gets the full English ones from the file", async ({ page, context }) => {

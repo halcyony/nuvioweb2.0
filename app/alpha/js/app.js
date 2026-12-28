@@ -4,6 +4,11 @@ import { detailWatchedEnrichmentService } from "./data/repository/detailWatchedE
 import { Router } from "./ui/navigation/router.js";
 import { FocusEngine } from "./ui/navigation/focusEngine.js";
 import { PlayerController } from "./core/player/playerController.js";
+import { markPlaybackRestart, restartProfileAction } from "./core/player/playbackRestart.js";
+import {
+  clearPlaybackRestart, consumePlaybackRestart, installPlaybackRestartLifecycle,
+  playbackRestartAccountId, resetPlaybackRestartForAccount, restartPlaybackRoute, stagePlaybackRestartPin
+} from "./core/player/playbackRestartCoordinator.js";
 import { AuthManager } from "./core/auth/authManager.js";
 import { TraktAuthService } from "./data/repository/traktAuthService.js";
 import { AuthState } from "./core/auth/authState.js";
@@ -72,7 +77,10 @@ if (
       // A new build waits until the user chooses to reload.
       watchForWaitingWorker(registration, serviceWorker, (worker) => {
         showServiceWorkerUpdateToast({
-          onReload: () => activateWaitingWorker(serviceWorker, worker, () => globalThis.location.reload())
+          onReload: () => activateWaitingWorker(serviceWorker, worker, () => {
+            clearPlaybackRestart();
+            globalThis.location.reload();
+          })
         });
       });
     })
@@ -191,12 +199,15 @@ function isAddonRemoteMode() {
   }
 }
 
-async function shouldShowProfileSelection() {
+async function shouldShowProfileSelection(restart) {
   const startedAt = startupNow();
-  const [, pinStates] = await Promise.all([
+  const generation = AuthManager.getSessionGeneration();
+  const [remoteProfiles, freshPins, userId] = await Promise.all([
     ProfileSyncService.pull(),
-    ProfileSyncService.pullProfileLockStates()
+    ProfileSyncService.pullProfileLockStates({ requireFresh: Boolean(restart) }),
+    restart ? AuthManager.getEffectiveUserId().catch(() => "") : ""
   ]);
+  const pinStates = freshPins ?? ProfileSyncService.readCachedProfileLockStates();
   const profiles = await ProfileManager.getProfiles();
   const activeProfileId = ProfileManager.getActiveProfileId();
   const activeProfileHasPin = Boolean(
@@ -211,7 +222,10 @@ async function shouldShowProfileSelection() {
       rememberLastProfileEnabled: ProfileManager.isRememberLastProfileEnabled(),
       hasEverSelectedProfile: ProfileManager.hasEverSelectedProfile()
     }),
-    pinStates
+    pinStates,
+    restartAction: AuthManager.isSessionCurrent(generation) ? restartProfileAction(restart, {
+      userId, accountId: playbackRestartAccountId(), activeProfileId, profiles: remoteProfiles, pins: freshPins
+    }) : null
   };
   logStartupTiming("profile-selection-ready", startedAt, { profiles: profiles.length });
   return result;
@@ -268,11 +282,26 @@ async function enterWithLastProfile() {
 
 async function routeAfterAuthentication() {
   const startedAt = startupNow();
-  const profileRoute = await shouldShowProfileSelection();
-  if (profileRoute.show) {
+  const generation = AuthManager.getSessionGeneration();
+  const restart = consumePlaybackRestart();
+  const profileRoute = await shouldShowProfileSelection(restart);
+  if (!AuthManager.isAuthenticated || !AuthManager.isSessionCurrent(generation)) return;
+  if (profileRoute.restartAction) markPlaybackRestart();
+  if (profileRoute.restartAction === "resume") {
+    StartupSyncService.enableProfileScopedSync();
+    if (await restartPlaybackRoute(restart, Router)) {
+      hasSelectedProfileThisSession = true;
+      return;
+    }
+    if (!AuthManager.isAuthenticated || !AuthManager.isSessionCurrent(generation)) return;
+  }
+  const restartProfileId = profileRoute.restartAction === "pin" ? restart.profileId : null;
+  if (restartProfileId) stagePlaybackRestartPin(restart);
+  if (profileRoute.show || restartProfileId) {
     await Router.navigate("profileSelection", {
       skipInitialProfileSync: true,
-      profilePinEnabled: profileRoute.pinStates
+      profilePinEnabled: profileRoute.pinStates,
+      restartProfileId
     });
     logStartupTiming("route-profile-selection-mounted", startedAt);
     return;
@@ -335,6 +364,7 @@ async function bootstrapApp() {
   markBootStage("Initializing platform");
   Platform.init();
   const isDesktopBrowser = Platform.isBrowser();
+  if (isDesktopBrowser) installPlaybackRestartLifecycle();
   document.documentElement.classList.toggle("desktop-browser", isDesktopBrowser);
   document.body.classList.toggle("desktop-browser", isDesktopBrowser);
   applyPerformanceMode();
@@ -369,6 +399,7 @@ async function bootstrapApp() {
     }
 
     if (state === AuthState.SIGNED_OUT) {
+      resetPlaybackRestartForAccount();
       StartupSyncService.stop();
       ProviderCredentialSyncService.cancelForegroundPull();
       hasSelectedProfileThisSession = false;

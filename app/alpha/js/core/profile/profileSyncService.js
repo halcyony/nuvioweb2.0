@@ -243,12 +243,16 @@ export const ProfileSyncService = {
     LocalStore.set(PROFILE_LOCK_STATE_KEY, states);
   },
 
-  async pullProfileLockStates() {
+  async pullProfileLockStates({ requireFresh = false } = {}) {
     try {
       if (!AuthManager.isAuthenticated) {
-        return this.readCachedProfileLockStates();
+        return requireFresh ? null : this.readCachedProfileLockStates();
       }
+      const generation = AuthManager.getSessionGeneration();
       const rows = await SupabaseApi.rpc(PULL_LOCKS_RPC, {}, true);
+      // Only the restart asks for a fresh answer or none. Everyone else reads
+      // null as "no PIN anywhere", so they always get the locks.
+      if (requireFresh && (!AuthManager.isSessionCurrent(generation) || !Array.isArray(rows))) return null;
       const states = (Array.isArray(rows) ? rows : []).reduce((accumulator, row) => {
         const profileIndex = Number(row?.profile_index ?? row?.profileIndex ?? row?.id ?? 0);
         if (Number.isFinite(profileIndex) && profileIndex > 0) {
@@ -262,7 +266,7 @@ export const ProfileSyncService = {
       return states;
     } catch (error) {
       console.warn("Profile lock state pull failed", error);
-      return this.readCachedProfileLockStates();
+      return requireFresh ? null : this.readCachedProfileLockStates();
     }
   },
 
@@ -312,6 +316,7 @@ export const ProfileSyncService = {
       if (!AuthManager.isAuthenticated) {
         return null;
       }
+      const generation = AuthManager.getSessionGeneration();
       const response = await SupabaseApi.rpc(
         VERIFY_PROFILE_PIN_RPC,
         {
@@ -320,6 +325,7 @@ export const ProfileSyncService = {
         },
         true
       );
+      if (!AuthManager.isSessionCurrent(generation)) return null;
       const payload = Array.isArray(response) ? response[0] || {} : response || {};
       return {
         unlocked: Boolean(payload?.unlocked),

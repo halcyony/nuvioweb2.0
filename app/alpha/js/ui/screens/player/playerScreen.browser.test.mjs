@@ -127,6 +127,7 @@ test("explicit player launches keep the gesture, follow the progress setting and
   let requested = true;
   let settings = { externalPlayerProgress: "manual", externalReturnMethod: "" };
   const screen = vm.runInNewContext(`({${method}})`, {
+    clearPlaybackRestart: () => {},
     PlayerSettingsStore: { get: () => settings },
     getBrowserExternalPlayerPlatform: () => "ios",
     prepareBrowserExternalPlaybackLaunch(options) {

@@ -3,6 +3,7 @@ import { AuthManager } from "../auth/authManager.js";
 import { MAX_PROFILES, ProfileManager } from "../../core/profile/profileManager.js";
 import { ProfileSyncService } from "../../core/profile/profileSyncService.js";
 import { StartupSyncService } from "../../core/profile/startupSyncService.js";
+import { consumePlaybackRestartPin, restartPlaybackRoute } from "../../core/player/playbackRestartCoordinator.js";
 import { ScreenUtils } from "../../ui/navigation/screen.js";
 import { AvatarRepository } from "../../data/remote/supabase/avatarRepository.js";
 import { I18n } from "../../i18n/index.js";
@@ -436,6 +437,8 @@ export const ProfileSelectionScreen = {
     // Avatar artwork is optional. Do not delay the local-first picker; the
     // catalog still warms in the background for later use.
     this.render();
+    const restartProfile = this.getProfileById(params?.restartProfileId);
+    if (restartProfile && this.isProfilePinEnabled(restartProfile.id)) this.openPinOverlay("unlock", restartProfile);
     void this.hydrateBrowserAvatarUrls({ allowNetwork: true }).then(() => {
       if (Router.getCurrentScreen() === this) this.render();
     });
@@ -1826,6 +1829,7 @@ export const ProfileSelectionScreen = {
     if (!renderState) {
       return;
     }
+    if (renderState.type === "unlock" && !afterClose) consumePlaybackRestartPin(profileId);
     if (this.pinTransitionTimer) {
       clearTimeout(this.pinTransitionTimer);
       this.pinTransitionTimer = null;
@@ -1955,7 +1959,7 @@ export const ProfileSelectionScreen = {
         this.isPinOperationInProgress = true;
         this.render();
         try {
-          await this.activateProfile(profile.id);
+          await this.activateProfile(profile.id, { restart: consumePlaybackRestartPin(profile.id) });
         } finally {
           this.isPinOperationInProgress = false;
         }
@@ -2356,10 +2360,11 @@ export const ProfileSelectionScreen = {
     await this.activateProfile(profile.id);
   },
 
-  async activateProfile(profileId) {
+  async activateProfile(profileId, { restart = null } = {}) {
     if (!profileId || this.isActivatingProfile) {
       return;
     }
+    consumePlaybackRestartPin();
     this.isActivatingProfile = true;
     const activationStartedAt = profileSelectionNow();
     logProfileSelectionTiming("profile-activation-start", activationStartedAt);
@@ -2395,6 +2400,10 @@ export const ProfileSelectionScreen = {
       // for the same profileId, so this and Home's own call share one pull.
       const criticalHydrationPromise = StartupSyncService.hydrateCriticalHome(profileId);
       detailWatchedEnrichmentService.invalidateAllCache();
+      if (restart && await restartPlaybackRoute(restart, Router)) {
+        hideProfileActivationTransitionOverlay(transitionOverlay);
+        return;
+      }
       const experienceRoute = await resolveExperienceRoute(profileId, {
         pullRemoteSettings: false
       });

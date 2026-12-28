@@ -20,6 +20,11 @@ import {
   orderStreamsByAddonOrder
 } from "../../../core/streams/streamOrdering.js";
 import { buildStreamResumeIdentity } from "../../../core/streams/streamResumeIdentity.js";
+import { clearPlaybackRestartReport, findRestartCopy } from "../../../core/player/playbackRestart.js";
+import {
+  armPlaybackRestart, clearPlaybackRestart, isPlaybackRestartCurrent,
+  resolvePlaybackRestartPosition, takePlaybackRestartLaunch
+} from "../../../core/player/playbackRestartCoordinator.js";
 import {
   flattenStreams,
   mergeStreamItems,
@@ -707,6 +712,7 @@ export const StreamScreen = {
 
   async mount(params = {}, navigationContext = {}) {
     this.sourceRecoveryMessage = "";
+    this.restartSelectionBlocked = Boolean(navigationContext?.isBackNavigation);
     this.container = document.getElementById("stream");
     ScreenUtils.show(this.container);
     if (this.hasAutoResolvedChoice(params)) {
@@ -1287,6 +1293,18 @@ export const StreamScreen = {
         this.focusState = { zone: "filter", index: 0 };
       }
       this.requestRender();
+      const restart = takePlaybackRestartLaunch(this.params);
+      if (restart) {
+        if (this.restartSelectionBlocked) return;
+        const copy = await findRestartCopy(this.sourcesForThisTitle(), restart.copyKey);
+        if (!copy || token !== this.loadToken || this.restartSelectionBlocked || !isPlaybackRestartCurrent(restart)) return;
+        const positionMs = await resolvePlaybackRestartPosition(restart);
+        if (token !== this.loadToken || this.restartSelectionBlocked || !isPlaybackRestartCurrent(restart)) return;
+        if (positionMs !== null) {
+          await this.playStream(copy.id, { restartPlayback: { ...restart, copy, positionMs }, skipExternalRoute: true });
+        }
+        return;
+      }
       this.maybeAutoResumeStream({ allLoaded: true });
       this.maybeAutoPlayStream({ allLoaded: true });
     } catch (error) {
@@ -3123,6 +3141,9 @@ export const StreamScreen = {
           notePlaybackStep(playabilityProbeUrl(copy), "next");
           const label = t("stream_trying_other_source", {}, "That one can't play here. Trying another source…");
           if (!this.setStartingLabel(label)) this.showStreamToast(label);
+          armPlaybackRestart({ ...this.params, restartRecovery: false }, copy, () => ({
+            state: "loading", positionMs: Number(this.params?.resumePositionMs) || 0, activityAt: 0
+          }));
         }
       });
       return isCurrent() ? { ...choice, recoveryRemainingMs: recovery.remainingMs, timedOut: recovery.signal.aborted } : null;
@@ -3204,6 +3225,7 @@ export const StreamScreen = {
         });
         if (!prepared?.launch?.href) return false;
         const requested = launchBrowserExternalPlayer({ href: prepared.launch.href });
+        if (requested) clearPlaybackRestart();
         if (!requested) clearExternalPlaybackHandoff();
         if (requested) {
           notePlaybackStep(playabilityProbeUrl(selected), player === "outplayer" ? "outplayer" : "external");
@@ -3236,14 +3258,17 @@ export const StreamScreen = {
       offlineObjectUrl = "",
       offlineDownload = null,
       offlineStream = null,
-      skipExternalRoute = false
+      skipExternalRoute = false,
+      restartPlayback = null
     } = {}
   ) {
     this.cancelAutoPlayCountdown();
     this.cancelAutoPlaySelectionWait();
+    this.restartSelectionBlocked = true;
+    if (!restartPlayback) clearPlaybackRestartReport();
     const filtered = this.getFilteredStreams();
     let selected =
-      offlineStream || filtered.find((stream) => stream.id === streamId) || filtered[0];
+      restartPlayback?.copy || offlineStream || filtered.find((stream) => stream.id === streamId) || filtered[0];
     if (!selected) {
       return;
     }
@@ -3251,6 +3276,11 @@ export const StreamScreen = {
     let failedPlaybackReports = [];
     let copiesTried = 0;
     let recoveryRemainingMs;
+    if (!restartPlayback && !offlineObjectUrl && !offlineStream && Environment.isBrowser()) {
+      armPlaybackRestart({ ...this.params, restartRecovery: false }, selected, () => ({
+        state: "loading", positionMs: Number(this.params?.resumePositionMs) || 0, activityAt: 0
+      }));
+    }
     if (!offlineObjectUrl && !offlineStream && !skipExternalRoute && this.playsInPageFirst()) {
       const attempted = [selected];
       const choice = await this.chooseSourceForPage(selected, this.sourcesForThisTitle(filtered), attempted);
@@ -3300,7 +3330,7 @@ export const StreamScreen = {
         ? this.streams
         : this.getFilteredStreams();
     const itemType = normalizeType(this.params?.itemType);
-    const startFromBeginning = Boolean(this.params?.startFromBeginning);
+    const startFromBeginning = !restartPlayback && Boolean(this.params?.startFromBeginning);
     const routeResumeProgress = {
       positionMs: Number(this.params?.resumePositionMs || 0) || 0,
       progressPercent: this.params?.resumeProgressPercent,
@@ -3316,7 +3346,12 @@ export const StreamScreen = {
     // resumed from where the session started rather than where it ended. The
     // store is the record of what was actually watched, so it answers whenever
     // it has a row and the hint only covers the case where it has none.
-    if (!startFromBeginning) {
+    if (restartPlayback) {
+      if (!isPlaybackRestartCurrent(restartPlayback)) return;
+      resumePositionMs = restartPlayback.positionMs;
+      resumeDurationMs = 0;
+      resumeProgressPercent = null;
+    } else if (!startFromBeginning) {
       const resumeTarget =
         itemType === "series" || itemType === "tv"
           ? {
@@ -3380,6 +3415,8 @@ export const StreamScreen = {
       resumeProgressPercent,
       resumeDurationMs,
       startFromBeginning,
+      restartRecovery: Boolean(restartPlayback),
+      restartPaused: Boolean(restartPlayback?.paused),
       episodeLabel:
         this.params?.season && this.params?.episode
           ? `S${this.params.season}E${this.params.episode}`
@@ -3630,6 +3667,7 @@ export const StreamScreen = {
   },
 
   cleanup() {
+    clearPlaybackRestart();
     this.unbindPlayabilityChecks();
     this.externalPlayerChooserDialog?.destroy?.();
     this.externalPlayerChooserDialog = null;
