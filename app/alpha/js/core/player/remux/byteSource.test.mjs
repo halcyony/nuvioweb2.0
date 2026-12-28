@@ -218,3 +218,20 @@ test("an expired parallel read reuses the target another read has refreshed", as
   assert.deepEqual(await staleRead, FILE.slice(160000, 160010));
   assert.equal(linkRequests, 2);
 });
+
+test("a direct retry cannot consume an oversized partial response", async () => {
+  const link = "https://a.example/play", target = "https://cdn.example/file";
+  const { fetchImpl: noRange, cancelled } = redirectChain([[200, target]]);
+  const fetchImpl = async (url, init) => {
+    if (url === link) return noRange(url, init);
+    const response = new Response(new ReadableStream({
+      start(controller) { controller.enqueue(FILE.slice(0, 100_000)); },
+      cancel() { cancelled.push(url); }
+    }), { status: 206, headers: { "content-range": "bytes 0-99999/200000" } });
+    response.arrayBuffer = () => { throw new Error("Read without a body limit"); };
+    return response;
+  };
+  const source = await openHttpSource(link, { fetchImpl });
+  assert.deepEqual(await source.read(65_000, 65_535), FILE.slice(65_000, 65_535));
+  assert.deepEqual(cancelled, [link, target]);
+});

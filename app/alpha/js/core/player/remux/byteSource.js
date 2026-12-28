@@ -39,6 +39,27 @@ function discard(response) {
   response.body?.cancel?.().catch(() => {});
 }
 
+async function readRangeBody(response, limit) {
+  const reader = response.body?.getReader?.();
+  if (!reader) return new Uint8Array(await response.arrayBuffer()).subarray(0, limit);
+  const bytes = new Uint8Array(limit);
+  let received = 0;
+  try {
+    while (received < limit) {
+      const { done, value } = await reader.read();
+      if (done) return bytes.subarray(0, received);
+      const remaining = limit - received;
+      bytes.set(value.subarray(0, remaining), received);
+      received += Math.min(value.length, remaining);
+    }
+    // Even a 206 can contain more bytes than the requested range.
+    void reader.cancel().catch(() => {});
+    return bytes;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function parseUrl(address) {
   try {
     return new URL(address);
@@ -140,7 +161,7 @@ export async function openHttpSource(
     }
     if (response.status !== 206) throw new RemuxUnavailableError("http", `HTTP ${response.status}`);
     size = parseTotalSize(response.headers.get("content-range"));
-    head = new Uint8Array(await response.arrayBuffer());
+    head = await readRangeBody(response, PROBE_BYTES);
     if (!Number.isFinite(size)) {
       try {
         const headResponse = await request(0, 0, opening.signal, "HEAD");
@@ -193,7 +214,7 @@ export async function openHttpSource(
             readAddress = address;
             result = await request(from, to - 1, signal, "GET", readAddress);
             if (result.status >= 500 || result.status === 429) throw new Error(`Range read failed with HTTP ${result.status}`);
-            bytes = result.status === 206 ? new Uint8Array(await result.arrayBuffer()) : null;
+            bytes = result.status === 206 ? await readRangeBody(result, to - from) : null;
             if (bytes && bytes.length < to - from) throw new Error("Range read ended early");
             break;
           } catch (error) {
@@ -209,12 +230,11 @@ export async function openHttpSource(
         if (result.status !== 206) {
           throw new Error(`Range read failed with HTTP ${result.status}`);
         }
-        bytes ||= new Uint8Array(await result.arrayBuffer());
+        bytes ||= await readRangeBody(result, to - from);
         if (bytes.length < to - from) throw new Error("Range read ended early");
-        const exact = bytes.length > to - from ? bytes.subarray(0, to - from) : bytes;
-        if (to - from <= 256 * 1024) remember(from, exact);
+        if (to - from <= 256 * 1024) remember(from, bytes);
         succeeded = true;
-        return exact;
+        return bytes;
       } finally {
         dispose();
         finishRetry?.(succeeded);
