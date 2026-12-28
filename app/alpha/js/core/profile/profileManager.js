@@ -64,6 +64,7 @@ export const ProfileManager = {
       normalizeProfile(profile, index)
     );
     LocalStore.set(PROFILES_KEY, normalized);
+    if (normalized.length) ProfileSharing.keepOnly(normalized.map((profile) => profile.id));
   },
 
   getNextProfileIndex(profiles = []) {
@@ -167,6 +168,7 @@ export const ProfileManager = {
       return false;
     }
     LocalStore.set(PROFILES_KEY, nextProfiles);
+    ProfileSharing.keepOnly(nextProfiles.map((profile) => profile.id));
     if (this.getActiveProfileId() === normalizedId) {
       LocalStore.set(ACTIVE_PROFILE_ID_KEY, "1");
     }

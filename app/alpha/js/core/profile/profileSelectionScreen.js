@@ -1702,12 +1702,20 @@ export const ProfileSelectionScreen = {
   },
 
   async readEditorSharing(editor) {
-    const [state] = await Promise.all([
+    const [state, tiles] = await Promise.all([
       ProfileSharing.pull(editor.profileId, { reconcile: true }),
-      CollectionSyncService.pull(editor.profileId)
+      // With nothing stored here an empty answer is an answer, not a failure.
+      CollectionSyncService.pull(editor.profileId, {
+        acceptEmpty: !CollectionsStore.getForProfile(editor.profileId).length
+      }).catch(() => null)
     ]);
     if (this.editorState !== editor) return;
-    this.applyEditorSharing(editor, state);
+    // Without a stored choice the profile's own tiles decide. If they could
+    // not be read, "none" would switch a customised profile to the main setup.
+    const tilesUnknown = !CollectionsStore.getForProfile(editor.profileId).length &&
+      (!tiles?.result || tiles.result === "FAILED");
+    this.applyEditorSharing(editor, state?.status === "missing" && tilesUnknown
+      ? { ...state, status: "unavailable" } : state);
     this.pendingFocusKey = document.activeElement?.dataset?.focusKey || "editor:share-setup";
     this.render();
   },
@@ -2265,6 +2273,7 @@ export const ProfileSelectionScreen = {
         editorState.profileId = focusProfileId;
         editorState.pendingProfile = true;
         editorState.shareSetupChanged = true;
+        editorState.copySettings = true;
         this.profiles = await ProfileManager.getProfiles();
       }
       if (editorState.pendingProfile) {
@@ -2284,6 +2293,16 @@ export const ProfileSelectionScreen = {
           unavailable: "profile_sharing_unavailable"
         }[result.status];
         editorState.saved = ["saved", "flagsPending"].includes(result.status);
+        if (editorState.saved && editorState.copySettings) {
+          // Look, player and subtitle settings start as the main profile's, once.
+          editorState.copySettings = false;
+          if (editorState.shareSetup) {
+            const { copyPrimaryProfileSettings } = await import("../setup/phoneSetupService.js");
+            await copyPrimaryProfileSettings(focusProfileId).catch((error) => {
+              console.warn("Settings of the main profile could not be copied", error);
+            });
+          }
+        }
       } else {
         editorState.saved = true;
         editorState.sharingNotice = "profile_sharing_profile_saved";

@@ -119,6 +119,14 @@ async function setCompatibilityFlags(id, record, generation, { force = false } =
 }
 
 export const ProfileSharing = {
+  // A new profile can get the number of a deleted one, never its choice.
+  keepOnly(profileIds) {
+    const known = new Set(profileIds.map(String));
+    const choices = LocalStore.get(CACHE, {});
+    const kept = Object.entries(choices).filter(([id]) => known.has(id));
+    if (kept.length !== Object.keys(choices).length) LocalStore.set(CACHE, Object.fromEntries(kept));
+  },
+
   choice(profileId) {
     if (!AuthManager.isAuthenticated || !canShare(Number(profileId))) return null;
     const entry = cached(profileId);

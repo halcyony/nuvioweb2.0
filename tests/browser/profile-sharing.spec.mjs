@@ -31,7 +31,7 @@ function fixtures(account) {
       { id: `tile-${id}`, title: `Fixture collection ${id}`, folders: [] }
     ] }]);
     account.store.set(`addons:${id}`, [{ url: `http://127.0.0.1:4373/fixture-${id}/manifest.json`, enabled: true, profile_id: id }]);
-    account.store.set(`settings:${id}`, { version: 1, features: { theme_settings: { amoled_mode: { type: "boolean", value: id === 2 } } } });
+    account.store.set(`settings:${id}`, { version: 1, features: { theme_settings: { amoled_mode: { type: "boolean", value: id !== 3 } } } });
     account.store.set(`home:${id}`, [{ platform: "home_catalog_shared", settings_json: {
       items: [{ addon_id: "fixture", catalog_id: `row-${id}`, type: "movie", order: 0, enabled: false }]
     } }]);
@@ -115,6 +115,7 @@ for (const width of [390, 428, 440, 1280]) {
     await press(save(page));
     await expect(page.getByText("Sharing saved", { exact: true })).toBeVisible();
     expect(account.store.get("web_profile_sharing:4")[0].settings_json.mode).toBe("all");
+    await expect.poll(() => account.store.get("settings:4")?.features?.theme_settings?.amoled_mode?.value).toBe(true);
     await other.close();
     await context.close();
   });
@@ -154,5 +155,29 @@ test("offline reads and unconfirmed saves preserve the last confirmed choice", a
   await expect(row(page)).toHaveAttribute("aria-checked", "true");
   await expect(row(page)).toBeDisabled();
   expect(account.store.get("web_profile_sharing:2")[0].settings_json.mode).toBe("all");
+  await context.close();
+});
+
+test("a customised profile is never switched on because its tiles could not be read", async ({ browser }) => {
+  const context = await localContext(browser, { viewport: { width: 428, height: 900 }, hasTouch: true });
+  const account = await installFakeAccount(context);
+  fixtures(account);
+  let failed = true;
+  await context.route("**/rest/v1/rpc/sync_pull_collections", (route) =>
+    failed && route.request().postDataJSON().p_profile_id === 3 ? route.abort() : route.fallback());
+  const page = await context.newPage();
+  const tap = (locator) => locator.tap();
+  await page.goto("/");
+  await openEditor(page, 3, tap);
+  await expect(page.getByText("Could not check sharing. Try again when you are connected.", { exact: true })).toBeVisible();
+  await expect(row(page)).toHaveCount(0);
+  await page.locator("[data-role='editor-name-input']").fill("Family two");
+  await save(page).tap();
+  await expect(page.getByText("Profile saved", { exact: true })).toBeVisible();
+  expect(account.store.has("web_profile_sharing:3")).toBe(false);
+  failed = false;
+  await page.getByRole("button", { name: "Retry sharing check" }).tap();
+  await expect(row(page)).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByText("Shares add-ons only", { exact: true })).toBeVisible();
   await context.close();
 });

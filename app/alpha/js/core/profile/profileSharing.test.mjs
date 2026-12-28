@@ -177,3 +177,24 @@ test("unavailable guarded RPC cannot fall back to plain save", async (t) => {
   assert.deepEqual(f.calls.map(([name]) => name), [PULL, SAVE, PULL]);
   assert.equal(f.rows.size, 0);
 });
+
+test("a new profile with a deleted one's number starts without its choice", async (t) => {
+  const f = await fixture(t, { record: CHOICE });
+  await f.sharing.pull(2);
+  assert.equal(f.sharing.choice(2)?.mode, "all");
+  await ProfileManager.deleteProfile("2");
+  f.rows.clear();
+  await ProfileManager.replaceProfiles([{ id: "1", name: "Main" }, { id: "2", name: "New" }]);
+  assert.equal(f.sharing.choice(2), null);
+  const before = await f.sharing.pull(2);
+  assert.equal(before.status, "missing");
+  const { state } = await f.sharing.save(2, "off", before);
+  assert.deepEqual(state.record.previousFlags, { addons: false, plugins: false });
+});
+
+test("a profile deleted on another device takes its cached choice along", async (t) => {
+  const f = await fixture(t, { record: CHOICE });
+  await f.sharing.pull(2);
+  await ProfileManager.replaceProfiles([{ id: "1", name: "Main" }]);
+  assert.equal(f.sharing.choice(2), null);
+});
