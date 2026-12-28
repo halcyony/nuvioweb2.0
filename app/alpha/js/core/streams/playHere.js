@@ -69,7 +69,7 @@ export function startRecoveryDeadline({ remainingMs = RECOVERY_TIMEOUT_MS, onExp
   };
 }
 
-function sourceText(stream) {
+export function sourceText(stream) {
   const raw = stream?.raw || {};
   // Fancy letters ("⁽nzb⁾") become plain ones.
   return [stream?.name, stream?.title, stream?.description, stream?.label, raw.name, raw.title, raw.description, raw.behaviorHints?.filename]
