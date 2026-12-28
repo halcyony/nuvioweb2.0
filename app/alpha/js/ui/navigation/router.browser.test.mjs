@@ -1191,6 +1191,71 @@ test("paint order always matches stack order, so the current screen is never cov
   assert.notEqual(zIndexOf("home"), zIndexOf("settings"));
 });
 
+for (const depth of [5, 6, 9]) {
+  test(`Home opens a visible Detail after visiting ${depth} linked titles and going back`, async (t) => {
+    const home = makeScreen("home");
+    const detail = makeScreen("detail");
+    const allocated = new Set();
+    const originalPrototypes = Router.routePrototypes;
+    t.after(() => {
+      Router.routePrototypes = originalPrototypes;
+      delete testDocument.createElement;
+      delete testDocument.body.appendChild;
+    });
+    testDocument.createElement = () => {
+      const container = { ...makeContainer(), dataset: {}, isConnected: false };
+      container.remove = () => {
+        container.isConnected = false;
+        allocated.delete(container);
+      };
+      return container;
+    };
+    testDocument.body.appendChild = (container) => {
+      container.isConnected = true;
+      allocated.add(container);
+    };
+    home.container = { ...makeContainer(), isConnected: true };
+    detail.container = { ...makeContainer(), isConnected: true };
+    detail.mount = async function mount({ itemId }) {
+      this.container ||= testDocument.getElementById("detail");
+      this.container.titleId = itemId;
+      this.container.style.display = "block";
+    };
+    detail.cleanup = function cleanup() {
+      this.container.style.display = "none";
+    };
+    resetRouter({ home, detail });
+    Router.routePrototypes = {};
+    screenContainers.set("home", home.container);
+    screenContainers.set("detail", detail.container);
+    Router.init();
+
+    await Router.navigate("home");
+    for (let title = 1; title <= depth; title += 1) {
+      await Router.navigate("detail", { itemType: "movie", itemId: `fixture-${title}` });
+      assert.ok(allocated.size <= 5, "only the current and four older detail layers can stay mounted");
+    }
+    for (let title = depth; title > 0; title -= 1) {
+      history.back();
+      await history.whenSettled();
+    }
+    assert.equal(Router.getCurrent(), "home");
+    assert.equal(home.container.inert, false);
+
+    await Router.navigate("detail", { itemType: "movie", itemId: "from-home" });
+    const visible = Router.routes.detail.container;
+    assert.equal(visible.isConnected, true);
+    assert.equal(visible.titleId, "from-home");
+    assert.equal(visible.style.display, "block");
+    assert.equal(home.container.inert, true);
+    history.back();
+    await history.whenSettled();
+    assert.equal(Router.getCurrent(), "home");
+    assert.equal(home.container.inert, false);
+    assert.equal(allocated.size, 0);
+  });
+}
+
 test("replacing the current entry while layers are live still puts the new screen on top, not under them", async () => {
   const screens = {
     home: makeScreen("home"),
