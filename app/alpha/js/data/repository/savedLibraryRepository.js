@@ -73,6 +73,7 @@ class SavedLibraryRepository {
       const ops = SavedLibraryOutbox.list(profileId);
       if (!ops.length) return true;
       const { SavedLibrarySyncService } = await import("../../core/profile/savedLibrarySyncService.js");
+      if (!AuthManager.isSessionCurrent(generation)) return false;
       return SavedLibrarySyncService.push(profileId, ops, {
         onSent: (op) => {
           if (AuthManager.isSessionCurrent(generation)) SavedLibraryOutbox.acknowledge(profileId, op);
@@ -83,8 +84,10 @@ class SavedLibraryRepository {
 
   async flushAll() {
     if (!AuthManager.isAuthenticated) return false;
+    const generation = AuthManager.getSessionGeneration();
     let ok = true;
     for (const profileId of SavedLibraryOutbox.profileIds()) {
+      if (!AuthManager.isSessionCurrent(generation)) return false;
       ok = (await this.flush(profileId)) && ok;
     }
     return ok;

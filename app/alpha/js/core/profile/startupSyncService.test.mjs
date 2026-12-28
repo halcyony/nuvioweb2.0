@@ -93,9 +93,9 @@ function installDependencies({ activeProfileId = "1" } = {}) {
       push: async () => true,
       hasPendingLocalMutation: () => false
     },
-    WatchProgressSyncService: { pull: async () => [] },
+    WatchProgressSyncService: { pull: async () => [], hasUnsyncedProgress: async () => false },
     SavedLibrarySyncService: { pull: async () => [] },
-    WatchedItemsSyncService: { pull: async () => [] },
+    WatchedItemsSyncService: { pull: async () => [], hasUnsyncedItems: async () => false },
     PluginSyncService: {
       pull: async () => ({ result: "SUCCESS_EMPTY" }),
       push: async () => true,

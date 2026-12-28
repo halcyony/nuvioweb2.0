@@ -255,6 +255,7 @@ export const WatchedItemsSyncService = {
       if (!AuthManager.isAuthenticated || !owned()) {
         return false;
       }
+      const snapshotAt = Date.now();
       const items = (await watchedItemsRepository.listLocal()).filter((item) =>
         isNuvioSyncOwnedProgress(item)
       );
@@ -265,10 +266,11 @@ export const WatchedItemsSyncService = {
           p_profile_id: profileId,
           p_items: items.map((item) => toRemoteItem(item))
         },
-        true
+        true,
+        { expectedSessionGeneration: sessionGeneration }
       );
       if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
-      writeWatchedStateForProfile(profileId, { lastSuccessfulPushAt: Date.now() });
+      writeWatchedStateForProfile(profileId, { lastSuccessfulPushAt: snapshotAt });
       return true;
     } catch (error) {
       console.warn("Watched items sync push failed", error);
@@ -298,9 +300,12 @@ export const WatchedItemsSyncService = {
     }
   },
 
-  async deleteItems(items = []) {
+  async deleteItems(items = [], {
+    sessionGeneration = AuthManager.getSessionGeneration(),
+    profileId = resolveProfileId()
+  } = {}) {
     try {
-      if (!AuthManager.isAuthenticated) {
+      if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
         return false;
       }
       if (!shouldUseSupabaseWatchProgressSync()) {
@@ -315,12 +320,14 @@ export const WatchedItemsSyncService = {
       await SupabaseApi.rpc(
         DELETE_RPC,
         {
-          p_profile_id: resolveProfileId(),
+          p_profile_id: profileId,
           p_keys: keys
         },
-        true
+        true,
+        { expectedSessionGeneration: sessionGeneration }
       );
-      writeWatchedStateForProfile(resolveProfileId(), { lastSuccessfulPushAt: Date.now() });
+      if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
+      writeWatchedStateForProfile(profileId, { lastSuccessfulPushAt: Date.now() });
       return true;
     } catch (error) {
       console.warn("Watched items sync delete failed", error);

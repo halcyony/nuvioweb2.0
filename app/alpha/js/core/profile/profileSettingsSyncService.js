@@ -2381,14 +2381,17 @@ export const ProfileSettingsSyncService = {
           p_settings_json: blob,
           p_platform: platform
         },
-        true
+        true,
+        { expectedSessionGeneration: syncContext.sessionGeneration }
       );
       if (!(await canUseSettingsContext(syncContext, resolvedProfileId, { requireActiveProfile }))) {
         return false;
       }
       setCachedBlob(resolvedProfileId, blob, platform);
-      clearProfileSettingsCloudSyncPending(resolvedProfileId);
-      SyncHydrationState.clearPendingSettingsMutations(syncContext);
+      SyncHydrationState.clearPendingSettingsMutations(syncContext, mutations);
+      if (!SyncHydrationState.getPendingSettingsMutations(syncContext).length) {
+        clearProfileSettingsCloudSyncPending(resolvedProfileId);
+      }
       return true;
     } catch (error) {
       if (shouldTreatAsMissingResource(error)) {

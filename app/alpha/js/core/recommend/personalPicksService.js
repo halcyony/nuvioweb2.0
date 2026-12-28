@@ -2,6 +2,7 @@
 // alike, and keeps the finished rows for the day. Everything stays on this device.
 import { LocalStore } from "../storage/localStore.js";
 import { ProfileManager } from "../profile/profileManager.js";
+import { AuthManager } from "../auth/authManager.js";
 import { getEffectiveTmdbApiKey, getTmdbApiBaseUrl } from "../../data/local/tmdbSettingsStore.js";
 import { SavedLibraryStore } from "../../data/local/savedLibraryStore.js";
 import { watchedItemsRepository } from "../../data/repository/watchedItemsRepository.js";
@@ -21,10 +22,10 @@ const ratedIn = (taste) => Object.keys(RATINGS).flatMap((which) => (taste[which]
 const DAY = 86400000;
 
 const profileId = () => String(ProfileManager.getActiveProfileId() || "1");
-const mine = () => LocalStore.get(STORE_KEY, {})?.[profileId()] || {};
-const save = (patch) => {
+const mine = (owner = profileId()) => LocalStore.get(STORE_KEY, {})?.[owner] || {};
+const save = (patch, owner = profileId()) => {
   PersonalPicks.revision += 1;
-  LocalStore.set(STORE_KEY, { ...LocalStore.get(STORE_KEY, {}), [profileId()]: { ...mine(), ...patch } });
+  LocalStore.set(STORE_KEY, { ...LocalStore.get(STORE_KEY, {}), [owner]: { ...mine(owner), ...patch } });
 };
 const nameOf = (title) => title.typed || title.name;
 const kind = (type) => (String(type) === "movie" ? "movie" : "series");
@@ -44,8 +45,7 @@ function loadLibrary() {
   return libraryPromise;
 }
 
-async function askTmdb(path, params = {}) {
-  const key = getEffectiveTmdbApiKey();
+async function askTmdb(key, path, params = {}) {
   if (!key) return null;
   const query = new URLSearchParams({ ...params, api_key: key });
   try {
@@ -54,6 +54,11 @@ async function askTmdb(path, params = {}) {
   } catch {
     return null;
   }
+}
+
+function tmdbForSession(session) {
+  const key = getEffectiveTmdbApiKey();
+  return (path, params) => session === AuthManager.getSessionGeneration() ? askTmdb(key, path, params) : null;
 }
 
 async function inTurns(items, task, width = 6) {
@@ -80,12 +85,12 @@ const fromTmdb = (type, item) => ({
 });
 
 /** History ids are IMDb ones, TMDB ones or those of an anime site. */
-async function resolveTitle(entry, library, ids) {
+async function resolveTitle(entry, library, ids, ask) {
   const type = kind(entry.type);
   const raw = String(entry.id || "");
   let id = /^tmdb:(?:movie:|tv:|series:)?(\d+)/.exec(raw)?.[1] || (/^\d+$/.test(raw) ? raw : ids[`${type}:${raw}`]);
   if (!id && /^tt\d+/.test(raw)) {
-    const found = await askTmdb(`find/${raw.split(":")[0]}`, { external_source: "imdb_id" });
+    const found = await ask(`find/${raw.split(":")[0]}`, { external_source: "imdb_id" });
     id = (type === "movie" ? found?.movie_results : found?.tv_results)?.[0]?.id;
     if (id) ids[`${type}:${raw}`] = id;
   }
@@ -95,13 +100,13 @@ async function resolveTitle(entry, library, ids) {
 }
 
 /** Titles somebody typed: "One Piece, House (2004), Didi (2024)". */
-async function findByName(text, library) {
+async function findByName(text, library, ask) {
   const year = Number(/\((\d{4})\)\s*$/.exec(text)?.[1]) || 0;
   const name = plainTitle(text.replace(/\(\d{4}\)\s*$/, ""));
   if (!name) return [];
   const known = [...library.byKey.values()].filter((title) => plainTitle(title.name) === name && (!year || title.year === year));
   if (known.length) return known.slice(0, 2);
-  const found = await askTmdb("search/multi", { query: text.replace(/\(\d{4}\)\s*$/, "").trim() });
+  const found = await ask("search/multi", { query: text.replace(/\(\d{4}\)\s*$/, "").trim() });
   const titles = (found?.results || []).filter((item) => /^(?:movie|tv)$/.test(item.media_type)).map((item) => fromTmdb(item.media_type === "movie" ? "movie" : "series", item))
     .filter((title) => !year || Math.abs(title.year - year) <= 1);
   const best = titles.find((title) => plainTitle(title.name).startsWith(name)) || titles.find((title) => title.votes >= 100);
@@ -121,9 +126,9 @@ const signatureOf = ({ watched, progress, saved }, taste) => {
   return JSON.stringify([VERSION, Math.floor((Date.now() + 8 * 3600000) / DAY), watchedTitles.size, saved.length, ratedIn(taste).map(({ title, weight }) => `${title.key}=${weight}`)]);
 };
 
-async function cardFor(title) {
+async function cardFor(title, ask) {
   const path = `${title.type === "movie" ? "movie" : "tv"}/${title.id}`;
-  const detail = await askTmdb(path, { append_to_response: "external_ids" });
+  const detail = await ask(path, { append_to_response: "external_ids" });
   if (!detail?.poster_path && !detail?.backdrop_path) return null;
   const image = (file, size) => (file ? `https://image.tmdb.org/t/p/${size}${file}` : "");
   return {
@@ -139,7 +144,7 @@ async function cardFor(title) {
   };
 }
 
-async function build(history, taste) {
+async function build(history, taste, ask) {
   const signals = seedsFromHistory(history);
   // One or two titles say too little to choose rows by.
   const weight = signals.entries.reduce((sum, entry) => sum + Math.max(0, entry.weight), 0);
@@ -150,7 +155,7 @@ async function build(history, taste) {
   const known = (title) => library.byKey.get(title.key) || title;
   const { entries, seenNames } = signals;
   // Older titles past the limit are still recognised by their names below.
-  const resolved = (await inTurns(entries.slice(0, 150), async (entry) => ({ ...entry, title: await resolveTitle(entry, library, ids) }))).filter((entry) => entry.title);
+  const resolved = (await inTurns(entries.slice(0, 150), async (entry) => ({ ...entry, title: await resolveTitle(entry, library, ids, ask) }))).filter((entry) => entry.title);
   LocalStore.set(IDS_KEY, ids);
   const said = new Set(rated.map((entry) => entry.title.key));
   const seeds = [
@@ -162,7 +167,7 @@ async function build(history, taste) {
   const asked = [...seeds].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, ASKED_SEEDS + rated.length);
   await inTurns([...new Set([...asked, ...seeds.filter((seed) => !seed.title.tags.length)])], async (seed) => {
     const { type, id } = seed.title;
-    const found = await askTmdb(`${type === "movie" ? "movie" : "tv"}/${id}/recommendations`);
+    const found = await ask(`${type === "movie" ? "movie" : "tv"}/${id}/recommendations`);
     const alike = (found?.results || []).map((item) => fromTmdb(type, item));
     seed.suggested = alike.map((title) => title.key);
     alike.filter((title) => title.votes >= 300 && title.score >= 7 && !library.byKey.has(title.key)).forEach((title) => extra.set(title.key, title));
@@ -185,7 +190,7 @@ async function build(history, taste) {
     { id: "series", type: "series", titles: wanted("series", seeds, skip) },
     { id: "movie", type: "movie", titles: wanted("movie", seeds, skip) }
   ];
-  const cards = await inTurns(rows.flatMap((row) => row.titles), cardFor);
+  const cards = await inTurns(rows.flatMap((row) => row.titles), (title) => cardFor(title, ask));
   let at = 0;
   return rows.map(({ titles, ...row }) => {
     const items = cards.slice(at, (at += titles.length)).filter(Boolean);
@@ -205,8 +210,11 @@ export const PersonalPicks = {
 
   /** Returns the names nobody could place. */
   async setNames(which, text) {
+    const owner = profileId();
+    const session = AuthManager.getSessionGeneration();
+    const ask = tmdbForSession(session);
     // A name with a comma of its own ("I, Robot") is taken out whole first.
-    const before = mine()[which] || [];
+    const before = mine(owner)[which] || [];
     let rest = `, ${String(text || "").replace(/\s*[;，；\n]+\s*/g, ", ")}, `;
     const whole = before.map(nameOf).filter((name) => {
       if (!name.includes(",") || !rest.includes(`, ${name}, `)) return false;
@@ -218,16 +226,17 @@ export const PersonalPicks = {
     const unknown = [];
     const found = await inTurns(names, async (typed) => {
       const kept = before.filter((title) => nameOf(title) === typed);
-      const titles = kept.length ? kept : (await findByName(typed, library)).map(({ key, type, id, name, tags }) => ({ key, type, id, name, tags: library.byKey.has(key) ? [] : tags, typed }));
+      const titles = kept.length ? kept : (await findByName(typed, library, ask)).map(({ key, type, id, name, tags }) => ({ key, type, id, name, tags: library.byKey.has(key) ? [] : tags, typed }));
       if (!titles.length) unknown.push(typed);
       return titles;
     });
+    if (session !== AuthManager.getSessionGeneration()) return unknown;
     const keys = new Set(found.flat().map((title) => title.key));
     const others = Object.keys(RATINGS).filter((list) => list !== which);
     save({
-      ...Object.fromEntries(others.map((list) => [list, (mine()[list] || []).filter((title) => !keys.has(title.key))])),
+      ...Object.fromEntries(others.map((list) => [list, (mine(owner)[list] || []).filter((title) => !keys.has(title.key))])),
       [which]: found.flat()
-    });
+    }, owner);
     return unknown;
   },
 
@@ -236,25 +245,32 @@ export const PersonalPicks = {
 
   /** Sets a heart or thumb, or takes it away when it was already set. */
   async setThumb(which, { type, id, tmdbId, name }) {
+    const owner = profileId();
+    const session = AuthManager.getSessionGeneration();
     const next = PersonalPicks.thumbFor(type, id) === which ? "" : which;
     const without = (list) => (list || []).filter((title) => !isSame(title, type, id));
-    const taste = mine();
-    const lists = Object.fromEntries(Object.keys(RATINGS).map((list) => [list, without(taste[list])]));
+    let title;
     if (next) {
+      const ask = tmdbForSession(session);
       const ids = LocalStore.get(IDS_KEY, {}) || {};
       const library = await loadLibrary().catch(() => ({ byKey: new Map() }));
-      const title = await resolveTitle({ type, id: tmdbId ? `tmdb:${tmdbId}` : id, name }, library, ids);
-      if (!title) return false;
-      LocalStore.set(IDS_KEY, ids);
+      if (session !== AuthManager.getSessionGeneration()) return false;
+      title = await resolveTitle({ type, id: tmdbId ? `tmdb:${tmdbId}` : id, name }, library, ids, ask);
+      if (!title || session !== AuthManager.getSessionGeneration()) return false;
+      LocalStore.set(IDS_KEY, { ...LocalStore.get(IDS_KEY, {}), ...ids });
+    }
+    const taste = mine(owner);
+    const lists = Object.fromEntries(Object.keys(RATINGS).map((list) => [list, without(taste[list])]));
+    if (title) {
       Object.keys(lists).forEach((list) => (lists[list] = lists[list].filter((other) => other.key !== title.key)));
       lists[next].push({ key: title.key, type: title.type, id: title.id, name: title.name || name, tags: [], page: String(id) });
     }
     // Rated is dealt with: it leaves the rows at once, the new ones follow.
-    const rows = (mine().rows || []).map((row) => ({
+    const rows = (taste.rows || []).map((row) => ({
       ...row,
       items: next ? row.items.filter((item) => !(kind(item.type) === kind(type) && (item.id === String(id) || (name && item.name === name)))) : row.items
     }));
-    save({ ...lists, rows });
+    save({ ...lists, rows }, owner);
     return true;
   },
 
@@ -265,20 +281,26 @@ export const PersonalPicks = {
   async refresh() {
     if (!PersonalPicks.isOn()) return false;
     const owner = profileId();
-    if (running?.owner === owner) return running.task;
+    const session = AuthManager.getSessionGeneration();
+    if (running?.owner === owner && running.session === session) return running.task;
+    const taste = mine(owner);
+    const ask = tmdbForSession(session);
     const task = (async () => {
       const history = await readHistory();
-      const taste = mine();
+      if (owner !== profileId() || session !== AuthManager.getSessionGeneration()) return false;
       const signature = signatureOf(history, taste);
       if (taste.signature === signature) return false;
-      const rows = await build(history, taste);
-      if (owner !== profileId()) return false;
+      const rows = await build(history, taste, ask);
+      if (owner !== profileId() || session !== AuthManager.getSessionGeneration() ||
+          signature !== signatureOf(history, mine(owner))) return false;
       // Without a connection there is nothing to show: keep yesterday's rows and try again.
       if (!rows.length && (taste.rows || []).length) return false;
-      save({ rows, signature: rows.length ? signature : "" });
+      save({ rows, signature: rows.length ? signature : "" }, owner);
       return true;
-    })().finally(() => (running = null));
-    running = { owner, task };
+    })().finally(() => {
+      if (running?.task === task) running = null;
+    });
+    running = { owner, session, task };
     return task;
   }
 };

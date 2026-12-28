@@ -1,5 +1,6 @@
 import { WatchedItemsStore } from "../local/watchedItemsStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
+import { AuthManager } from "../../core/auth/authManager.js";
 import { LocalStore } from "../../core/storage/localStore.js";
 import { WatchProgressSource } from "../local/traktSettingsStore.js";
 import { SimklAuthStore } from "../local/simklAuthStore.js";
@@ -227,32 +228,28 @@ function applyUnmarkTombstones(remoteItems, profileId) {
   return remoteItems.filter((item) => !held.has(watchedKey(item)));
 }
 
-let watchedItemsSyncTimer = null;
+const watchedItemsSyncTimers = new Map();
 let watchedItemsSyncInFlight = null;
 
-function queueWatchedItemsCloudSync(delayMs = 250) {
-  if (watchedItemsSyncTimer) {
-    clearTimeout(watchedItemsSyncTimer);
-  }
-  watchedItemsSyncTimer = setTimeout(() => {
-    watchedItemsSyncTimer = null;
-    const runPush = async () => {
-      if (watchedItemsSyncInFlight) {
-        await watchedItemsSyncInFlight.catch(() => false);
-      }
-      watchedItemsSyncInFlight = import("../../core/profile/watchedItemsSyncService.js")
-        .then(({ WatchedItemsSyncService }) => WatchedItemsSyncService.push())
-        .catch((error) => {
-          console.warn("Watched items cloud sync enqueue failed", error);
-          return false;
-        })
-        .finally(() => {
-          watchedItemsSyncInFlight = null;
-        });
-      await watchedItemsSyncInFlight;
-    };
-    void runPush();
+function watchedItemsScope() {
+  return { sessionGeneration: AuthManager.getSessionGeneration(), profileId: Number(activeProfileId()) || 1 };
+}
+
+function queueWatchedItemsCloudSync(delayMs = 250, scope = watchedItemsScope()) {
+  const key = `${scope.sessionGeneration}:${scope.profileId}`;
+  clearTimeout(watchedItemsSyncTimers.get(key));
+  const timer = setTimeout(() => {
+    watchedItemsSyncTimers.delete(key);
+    const task = Promise.resolve(watchedItemsSyncInFlight)
+      .then(() => import("../../core/profile/watchedItemsSyncService.js"))
+      .then(({ WatchedItemsSyncService }) => WatchedItemsSyncService.push(scope))
+      .catch((error) => console.warn("Watched items cloud sync enqueue failed", error))
+      .finally(() => {
+        if (watchedItemsSyncInFlight === task) watchedItemsSyncInFlight = null;
+      });
+    watchedItemsSyncInFlight = task;
   }, delayMs);
+  watchedItemsSyncTimers.set(key, timer);
 }
 
 function matchesWatchedTarget(item = {}, contentId, options = null) {
@@ -278,10 +275,11 @@ async function deleteWatchedItemsFromCloud(items = []) {
   if (!items.length) {
     return false;
   }
+  const scope = watchedItemsScope();
   try {
     const { WatchedItemsSyncService } =
       await import("../../core/profile/watchedItemsSyncService.js");
-    return WatchedItemsSyncService.deleteItems(items);
+    return WatchedItemsSyncService.deleteItems(items, scope);
   } catch (error) {
     console.warn("Watched items cloud delete failed", error);
     return false;
