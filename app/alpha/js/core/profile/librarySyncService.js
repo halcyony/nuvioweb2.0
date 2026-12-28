@@ -130,14 +130,10 @@ function applyPulledAddons(rows = []) {
   return { urls, changed: displayNamesChanged || enabledStatesChanged };
 }
 
-async function isStillActiveAddonProfile(profileId) {
-  return (await resolveAddonProfileId()) === profileId;
-}
-
-async function applyRemoteAddonRows(rows, profileId) {
+async function applyRemoteAddonRows(rows, profileId, context) {
   // The active profile can change while a remote pull is in flight. Never
   // write a completed pull into the newly active profile's local namespace.
-  if (!(await isStillActiveAddonProfile(profileId))) {
+  if ((await resolveAddonProfileId()) !== profileId || !(await SyncHydrationState.isCurrent(context))) {
     return null;
   }
   const applied = applyPulledAddons(rows);
@@ -150,11 +146,13 @@ async function applyRemoteAddonRows(rows, profileId) {
   return applied.urls;
 }
 
-async function restorePendingAddonAdditions(profileId, remoteUrls = []) {
-  const sharing = ProfileManager.getSetupSharing();
+async function restorePendingAddonAdditions(profileId, remoteUrls, context) {
+  if (!(await SyncHydrationState.isCurrent(context))) return remoteUrls;
+  const sharing = ProfileManager.getSetupSharing(context.activeProfileId);
   if (sharing.setup || (sharing.mode && sharing.addons)) return remoteUrls;
-  const pending = pendingLocalSnapshots.get(String(ProfileManager.getActiveProfileId() || "1"));
-  if (!pending) return remoteUrls;
+  const pending = pendingLocalSnapshots.get(context.activeProfileId);
+  if (!pending || pending.sessionGeneration !== context.sessionGeneration ||
+      pending.storageProfileId !== String(profileId)) return remoteUrls;
   const beforeUrls = pending.before?.urls || [];
   const afterUrls = pending.after?.urls || [];
   const beforeSet = new Set(beforeUrls);
@@ -165,6 +163,7 @@ async function restorePendingAddonAdditions(profileId, remoteUrls = []) {
     ...remoteUrls.filter((url) => !afterSet.has(url) && !removedUrls.has(url))
   ];
   await addonRepository.setAddonOrder(mergedUrls, { silent: true });
+  if (!(await SyncHydrationState.isCurrent(context))) return remoteUrls;
   addonRepository.setAddonEnabledStates(
     mergedUrls
       .filter((url) => !beforeSet.has(url) || pending.before.enabled?.[url] !== pending.after.enabled?.[url])
@@ -188,11 +187,18 @@ export const LibrarySyncService = {
 
   markLocalMutation(profileId = null, mutation = null) {
     const key = String(profileId ?? ProfileManager.getActiveProfileId() ?? "1");
-    const existing = pendingLocalSnapshots.get(key);
+    const sessionGeneration = AuthManager.getSessionGeneration();
+    const sharing = ProfileManager.getSetupSharing(key);
+    const storageProfileId = sharing.addons ? "1" : key;
+    const previous = pendingLocalSnapshots.get(key);
+    const existing = previous?.sessionGeneration === sessionGeneration &&
+      previous.storageProfileId === storageProfileId ? previous : null;
     const after = mutation?.after || addonRepository.getSyncSnapshot();
     pendingLocalSnapshots.set(key, {
       before: existing?.before || mutation?.before || addonRepository.getSyncSnapshot(),
-      after
+      after,
+      storageProfileId,
+      sessionGeneration
     });
   },
 
@@ -208,12 +214,13 @@ export const LibrarySyncService = {
         return { result: SyncPullResult.FAILED, items: [] };
       }
       const localUrls = addonRepository.getInstalledAddonUrls();
+      const origin = context || (await SyncHydrationState.capture());
       const profileId = await resolveAddonProfileId();
-      const syncContext = context || (await SyncHydrationState.capture(profileId));
+      const syncContext = origin && { ...origin, profileId: String(profileId) };
       if (!(await SyncHydrationState.beginPull(syncContext, "addons"))) {
         return { result: SyncPullResult.FAILED, items: localUrls };
       }
-      const ownerId = await AuthManager.getEffectiveUserId();
+      const ownerId = syncContext.userId;
       let addonTableMissing = false;
 
       try {
@@ -225,12 +232,12 @@ export const LibrarySyncService = {
         if (!(await SyncHydrationState.isCurrent(syncContext))) {
           return { result: SyncPullResult.FAILED, items: localUrls };
         }
-        const addonUrls = await applyRemoteAddonRows(addonRows, profileId);
+        const addonUrls = await applyRemoteAddonRows(addonRows, profileId, syncContext);
         if (addonUrls == null) {
           return { result: SyncPullResult.FAILED, items: localUrls };
         }
         recordPullStatus("ok", { count: addonUrls.length });
-        const resolvedUrls = await restorePendingAddonAdditions(profileId, addonUrls);
+        const resolvedUrls = await restorePendingAddonAdditions(profileId, addonUrls, syncContext);
         const result = resolvedUrls.length ? SyncPullResult.SUCCESS_WITH_DATA : SyncPullResult.SUCCESS_EMPTY;
         await SyncHydrationState.completePull(syncContext, "addons", result);
         return { result, items: resolvedUrls };
@@ -252,12 +259,12 @@ export const LibrarySyncService = {
         if (!(await SyncHydrationState.isCurrent(syncContext))) {
           return { result: SyncPullResult.FAILED, items: localUrls };
         }
-        const urls = await applyRemoteAddonRows(rows, profileId);
+        const urls = await applyRemoteAddonRows(rows, profileId, syncContext);
         if (urls == null) {
           return { result: SyncPullResult.FAILED, items: localUrls };
         }
         recordPullStatus("ok", { count: urls.length });
-        const resolvedUrls = await restorePendingAddonAdditions(profileId, urls);
+        const resolvedUrls = await restorePendingAddonAdditions(profileId, urls, syncContext);
         const result = resolvedUrls.length ? SyncPullResult.SUCCESS_WITH_DATA : SyncPullResult.SUCCESS_EMPTY;
         await SyncHydrationState.completePull(syncContext, "addons", result);
         return { result, items: resolvedUrls };
@@ -279,12 +286,12 @@ export const LibrarySyncService = {
           if (!(await SyncHydrationState.isCurrent(syncContext))) {
             return { result: SyncPullResult.FAILED, items: localUrls };
           }
-          const urls = await applyRemoteAddonRows(rpcRows, profileId);
+          const urls = await applyRemoteAddonRows(rpcRows, profileId, syncContext);
           if (urls == null) {
             return { result: SyncPullResult.FAILED, items: localUrls };
           }
           recordPullStatus("ok", { count: urls.length });
-          const resolvedUrls = await restorePendingAddonAdditions(profileId, urls);
+          const resolvedUrls = await restorePendingAddonAdditions(profileId, urls, syncContext);
           const result = resolvedUrls.length ? SyncPullResult.SUCCESS_WITH_DATA : SyncPullResult.SUCCESS_EMPTY;
           await SyncHydrationState.completePull(syncContext, "addons", result);
           return { result, items: resolvedUrls };
@@ -313,26 +320,38 @@ export const LibrarySyncService = {
       if (!AuthManager.isAuthenticated) {
         return false;
       }
-      const sharing = ProfileManager.getSetupSharing();
+      const pendingKey = String(ProfileManager.getActiveProfileId() || "1");
+      const sharing = ProfileManager.getSetupSharing(pendingKey);
       if (sharing.setup || (sharing.mode && sharing.addons)) return false;
+      const origin = context || (await SyncHydrationState.capture(pendingKey));
+      if (!origin || String(origin.activeProfileId) !== pendingKey) return false;
       const profileId = await resolveAddonProfileId();
-      const syncContext = context || (await SyncHydrationState.capture(profileId));
+      const syncContext = { ...origin, profileId: String(profileId) };
+      const stillOwned = async () => {
+        const effectiveId = await resolveAddonProfileId();
+        const activeSharing = ProfileManager.getSetupSharing(pendingKey);
+        return effectiveId === profileId && !activeSharing.setup &&
+          !(activeSharing.mode && activeSharing.addons) && await SyncHydrationState.isCurrent(syncContext);
+      };
       if (automatic && !(await SyncHydrationState.allowsAutomaticPush(syncContext, "addons"))) {
         console.info("[Sync] addons automatic push blocked", { hydration: SyncHydrationState.get(syncContext, "addons") });
         return false;
       }
+      if (!(await stillOwned())) return false;
       // A change made while this push is in flight records a new pending
       // entry. Only the entry this push carries may be cleared by it; a newer
       // one is kept, measured from what this push sent.
-      const pendingKey = String(ProfileManager.getActiveProfileId() || "1");
       const sentPending = pendingLocalSnapshots.get(pendingKey);
+      if (sentPending && (sentPending.storageProfileId !== String(profileId) ||
+        sentPending.sessionGeneration !== origin.sessionGeneration)) return false;
       const sentSnapshot = addonRepository.getSyncSnapshot();
       const clearSentPending = () => {
+        if (AuthManager.getSessionGeneration() !== origin.sessionGeneration) return;
         const current = pendingLocalSnapshots.get(pendingKey);
         if (current === sentPending) {
           pendingLocalSnapshots.delete(pendingKey);
         } else if (current) {
-          pendingLocalSnapshots.set(pendingKey, { before: sentSnapshot, after: current.after });
+          pendingLocalSnapshots.set(pendingKey, { ...current, before: sentSnapshot });
         }
       };
       const urls = sentSnapshot.urls;
@@ -345,13 +364,14 @@ export const LibrarySyncService = {
             p_addons: urls.map((url, index) => ({
               url,
               sort_order: index,
-              enabled: addonRepository.isAddonEnabled(url),
-              ...(addonRepository.getAddonDisplayNameOverride(url)
-                ? { name: addonRepository.getAddonDisplayNameOverride(url) }
+              enabled: sentSnapshot.enabled?.[url] !== false,
+              ...(sentSnapshot.names?.[url]
+                ? { name: sentSnapshot.names[url] }
                 : {})
             }))
           },
-          true
+          true,
+          { expectedSessionGeneration: origin.sessionGeneration }
         );
         clearSentPending();
         return true;
@@ -359,32 +379,37 @@ export const LibrarySyncService = {
         console.warn("Addon sync push RPC failed, falling back to legacy table", rpcError);
       }
 
-      const ownerId = await AuthManager.getEffectiveUserId();
+      if (!(await stillOwned())) return false;
+      const ownerId = origin.userId;
+      const scopedRequest = { expectedSessionGeneration: origin.sessionGeneration };
       try {
         await SupabaseApi.delete(
           ADDONS_TABLE,
           `user_id=eq.${encodeURIComponent(ownerId)}&profile_id=eq.${profileId}`,
-          true
+          true,
+          scopedRequest
         );
         const addonRows = urls.map((url, index) => {
-          const name = addonRepository.getAddonDisplayNameOverride(url);
+          const name = sentSnapshot.names?.[url];
           return {
             user_id: ownerId,
             profile_id: profileId,
             url,
             sort_order: index,
-            enabled: addonRepository.isAddonEnabled(url),
+            enabled: sentSnapshot.enabled?.[url] !== false,
             ...(name ? { name } : {})
           };
         });
         if (addonRows.length) {
+          if (AuthManager.getSessionGeneration() !== origin.sessionGeneration) return false;
           try {
-            await SupabaseApi.upsert(ADDONS_TABLE, addonRows, "user_id,profile_id,url", true);
+            await SupabaseApi.upsert(ADDONS_TABLE, addonRows, "user_id,profile_id,url", true, scopedRequest);
           } catch (upsertError) {
             if (!isOnConflictConstraintError(upsertError)) {
               throw upsertError;
             }
-            await SupabaseApi.upsert(ADDONS_TABLE, addonRows, null, true);
+            if (AuthManager.getSessionGeneration() !== origin.sessionGeneration) return false;
+            await SupabaseApi.upsert(ADDONS_TABLE, addonRows, null, true, scopedRequest);
           }
         }
         clearSentPending();
@@ -405,10 +430,14 @@ export const LibrarySyncService = {
         base_url: baseUrl,
         position: index
       }));
+      // The legacy table is account-wide. It cannot represent a secondary
+      // profile's independent list.
+      if (profileId !== 1 || !(await stillOwned())) return false;
       try {
-        await SupabaseApi.delete(TABLE, `owner_id=eq.${encodeURIComponent(ownerId)}`, true);
+        await SupabaseApi.delete(TABLE, `owner_id=eq.${encodeURIComponent(ownerId)}`, true, scopedRequest);
         if (rows.length) {
-          await SupabaseApi.upsert(TABLE, rows, "owner_id,base_url", true);
+          if (AuthManager.getSessionGeneration() !== origin.sessionGeneration) return false;
+          await SupabaseApi.upsert(TABLE, rows, "owner_id,base_url", true, scopedRequest);
         }
         clearSentPending();
         return true;

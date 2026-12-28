@@ -1,5 +1,6 @@
 import { WatchProgressStore } from "../local/watchProgressStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
+import { AuthManager } from "../../core/auth/authManager.js";
 import { LocalStore } from "../../core/storage/localStore.js";
 import { ContinueWatchingPreferences } from "../local/continueWatchingPreferences.js";
 import { watchProgressOwner } from "./watchProgressProvenance.js";
@@ -58,8 +59,7 @@ function activeProfileId() {
   return String(ProfileManager.getActiveProfileId() || "1");
 }
 
-let watchProgressSyncTimer = null;
-let watchProgressSyncInFlight = null;
+const watchProgressSyncTimers = new Map();
 let traktProgressSnapshotCache = null;
 let traktProgressSnapshotInFlight = null;
 const TRAKT_PROGRESS_SNAPSHOT_TTL_MS = 30000;
@@ -68,29 +68,20 @@ function getWatchProgressSyncDebounceMs() {
   return globalThis.document?.body?.classList?.contains("performance-constrained") ? 15000 : 1500;
 }
 
-function queueWatchProgressCloudSync(delayMs = getWatchProgressSyncDebounceMs()) {
-  if (watchProgressSyncTimer) {
-    clearTimeout(watchProgressSyncTimer);
-  }
-  watchProgressSyncTimer = setTimeout(() => {
-    watchProgressSyncTimer = null;
-    const runPush = async () => {
-      if (watchProgressSyncInFlight) {
-        await watchProgressSyncInFlight.catch(() => false);
-      }
-      watchProgressSyncInFlight = import("../../core/profile/watchProgressSyncService.js")
-        .then(({ WatchProgressSyncService }) => WatchProgressSyncService.push())
-        .catch((error) => {
-          console.warn("Watch progress cloud sync enqueue failed", error);
-          return false;
-        })
-        .finally(() => {
-          watchProgressSyncInFlight = null;
-        });
-      await watchProgressSyncInFlight;
-    };
-    void runPush();
-  }, delayMs);
+function watchProgressScope() {
+  return { sessionGeneration: AuthManager.getSessionGeneration(), profileId: activeProfileId() };
+}
+
+function queueWatchProgressCloudSync(scope = watchProgressScope()) {
+  const key = `${scope.sessionGeneration}:${scope.profileId}`;
+  clearTimeout(watchProgressSyncTimers.get(key));
+  const timer = setTimeout(() => {
+    watchProgressSyncTimers.delete(key);
+    void import("../../core/profile/watchProgressSyncService.js")
+      .then(({ WatchProgressSyncService }) => WatchProgressSyncService.push(scope))
+      .catch((error) => console.warn("Watch progress cloud sync enqueue failed", error));
+  }, getWatchProgressSyncDebounceMs());
+  watchProgressSyncTimers.set(key, timer);
 }
 
 function invalidateContinueWatchingDisplaySnapshot() {
@@ -155,14 +146,14 @@ function matchesProgressTarget(item = {}, contentId, videoId = null) {
   return String(item.videoId || "") === String(videoId);
 }
 
-async function deleteWatchProgressFromCloud(items = []) {
+async function deleteWatchProgressFromCloud(items, scope) {
   if (!items.length) {
     return false;
   }
   try {
     const { WatchProgressSyncService } =
       await import("../../core/profile/watchProgressSyncService.js");
-    return WatchProgressSyncService.deleteItems(items);
+    return WatchProgressSyncService.deleteItems(items, scope);
   } catch (error) {
     console.warn("Watch progress cloud delete failed", error);
     return false;
@@ -656,7 +647,8 @@ class WatchProgressRepository {
   }
 
   async removeProgress(contentId, videoId = null) {
-    const pid = activeProfileId();
+    const scope = watchProgressScope();
+    const pid = scope.profileId;
     const removedItems = WatchProgressStore.listForProfile(pid).filter((item) =>
       matchesProgressTarget(item, contentId, videoId)
     );
@@ -667,9 +659,9 @@ class WatchProgressRepository {
     // watched from a poster menu, or un-watching a series, left its card
     // standing until something else forced a refresh.
     WatchProgressStore.remove(contentId, videoId, pid, { authoritative: true });
-    await deleteWatchProgressFromCloud(removedItems);
+    await deleteWatchProgressFromCloud(removedItems, scope);
     invalidateContinueWatchingDisplaySnapshot();
-    queueWatchProgressCloudSync();
+    queueWatchProgressCloudSync(scope);
   }
 
   async removePlaybackProgress(identity = {}) {
@@ -681,7 +673,8 @@ class WatchProgressRepository {
     const season = Number.isFinite(Number(identity?.season)) ? Number(identity.season) : null;
     const episode = Number.isFinite(Number(identity?.episode)) ? Number(identity.episode) : null;
     const isEpisode = season != null || episode != null;
-    const pid = activeProfileId();
+    const scope = watchProgressScope();
+    const pid = scope.profileId;
     const removedItems = WatchProgressStore.listForProfile(pid).filter((item) => {
       if (String(item?.contentId || "") !== contentId) return false;
       if (!isEpisode) return !videoId || String(item?.videoId || "") === videoId;
@@ -700,9 +693,9 @@ class WatchProgressRepository {
       pid,
       WatchProgressStore.listForProfile(pid).filter((item) => !removedItems.includes(item))
     );
-    await deleteWatchProgressFromCloud(removedItems);
+    await deleteWatchProgressFromCloud(removedItems, scope);
     invalidateContinueWatchingDisplaySnapshot();
-    queueWatchProgressCloudSync();
+    queueWatchProgressCloudSync(scope);
     return true;
   }
 

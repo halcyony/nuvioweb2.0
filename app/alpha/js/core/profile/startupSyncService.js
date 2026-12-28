@@ -180,7 +180,6 @@ export const StartupSyncService = {
   addonPushTimer: null,
   addonSyncInFlight: null,
   addonSyncWaiters: [],
-  addonSyncPending: false,
   unsubscribeAddonChanges: null,
 
   async start({ profileScopedSyncEnabled = false, runInitialPull = true } = {}) {
@@ -234,8 +233,7 @@ export const StartupSyncService = {
       clearTimeout(this.addonPushTimer);
       this.addonPushTimer = null;
     }
-    this.addonSyncWaiters.splice(0).forEach((resolve) => resolve(false));
-    this.addonSyncPending = false;
+    this.addonSyncWaiters.splice(0).forEach(({ resolve }) => resolve(false));
     if (this.unsubscribeAddonChanges) {
       this.unsubscribeAddonChanges();
       this.unsubscribeAddonChanges = null;
@@ -278,13 +276,14 @@ export const StartupSyncService = {
       return false;
     }
     const generation = lifecycleGeneration;
+    const origin = ProfileManager.getActiveProfileId();
     this.inFlight = true;
     try {
       const includeProfileScoped = this.profileScopedSyncEnabled;
       const pullResults = await this.syncPull({ includeProfileScoped, criticalHydration });
       if (generation !== lifecycleGeneration || !this.started) return false;
       if (pushAfterPull && includeProfileScoped) {
-        await this.syncPush(pullResults);
+        if (isActiveProfile(origin)) await this.syncPush(pullResults);
       }
       return generation === lifecycleGeneration && this.started;
     } finally {
@@ -306,12 +305,13 @@ export const StartupSyncService = {
       return {};
     }
     const generation = lifecycleGeneration;
+    const activeProfileId = ProfileManager.getActiveProfileId();
+    const syncContextPromise = SyncHydrationState.capture(activeProfileId).catch(() => null);
     const dispatchCurrent = (operation) => Promise.resolve().then(() =>
-      generation === lifecycleGeneration ? operation() : null
+      generation === lifecycleGeneration && isActiveProfile(activeProfileId) ? operation() : null
     );
     const pullResults = {};
     const syncStartedAt = syncNow();
-    const activeProfileId = ProfileManager.getActiveProfileId();
     for (let attempt = 1; attempt <= MAX_PULL_ATTEMPTS; attempt += 1) {
       if (generation !== lifecycleGeneration) return pullResults;
       try {
@@ -361,7 +361,7 @@ export const StartupSyncService = {
           generation === lifecycleGeneration ? flushTrackerOutbox({ profileId: activeProfileId, force: true }) : null
         );
         const watchedItemsTask = includeProfileScoped
-          ? dispatchCurrent(() => WatchedItemsSyncService.pull())
+          ? dispatchCurrent(() => WatchedItemsSyncService.pull({ requireFresh: true }))
           : null;
         const scopedTasks = includeProfileScoped
           ? {
@@ -374,7 +374,7 @@ export const StartupSyncService = {
               // waits, because a completion made on another device arrives as a
               // watched record and as the absence of a progress row.
               watchProgress: dispatchCurrent(() =>
-                WatchProgressSyncService.pull({ watchedItemsReady: watchedItemsTask })
+                WatchProgressSyncService.pull({ watchedItemsReady: watchedItemsTask, requireFresh: true })
               )
             }
           : {};
@@ -393,6 +393,22 @@ export const StartupSyncService = {
           const offset = 4;
           pullResults.collections = settledValue(settled[offset], null);
           pullResults.plugins = settledValue(settled[offset + 1], null);
+          const syncContext = await syncContextPromise;
+          const stillOwned = async () =>
+            generation === lifecycleGeneration && await SyncHydrationState.isCurrent(syncContext);
+          if (syncContext && isActiveProfile(activeProfileId)) {
+            const profileId = Number(activeProfileId) || 1;
+            const scope = { profileId, sessionGeneration: syncContext.sessionGeneration };
+            if (Array.isArray(settledValue(settled[offset + 3])) &&
+              await WatchedItemsSyncService.hasUnsyncedItems() && await stillOwned()) {
+              await WatchedItemsSyncService.push(scope);
+            }
+            if (Array.isArray(settledValue(settled[offset + 4])) &&
+              await WatchProgressSyncService.hasUnsyncedProgress() && await stillOwned()) {
+              await WatchProgressSyncService.push(scope);
+            }
+          }
+          if (!(await stillOwned())) return pullResults;
         }
         if (succeeded(pullResults.addons) && LibrarySyncService.hasPendingLocalMutation()) {
           this.scheduleAddonPush();
@@ -421,6 +437,7 @@ export const StartupSyncService = {
 
   async syncPush(pullResults = {}) {
     const generation = lifecycleGeneration;
+    const profileId = ProfileManager.getActiveProfileId();
     if (!AuthManager.isAuthenticated) {
       return;
     }
@@ -431,11 +448,11 @@ export const StartupSyncService = {
       if (allow(pullResults.collections)) {
         await CollectionSyncService.push(null, { automatic: true });
       }
-      if (generation !== lifecycleGeneration || !AuthManager.isAuthenticated) return;
+      if (generation !== lifecycleGeneration || !AuthManager.isAuthenticated || !isActiveProfile(profileId)) return;
       if (allow(pullResults.plugins)) {
         await PluginSyncService.push({ automatic: true });
       }
-      if (generation !== lifecycleGeneration || !AuthManager.isAuthenticated) return;
+      if (generation !== lifecycleGeneration || !AuthManager.isAuthenticated || !isActiveProfile(profileId)) return;
       if (allow(pullResults.addons)) {
         await LibrarySyncService.push({ automatic: true });
       }
@@ -457,12 +474,10 @@ export const StartupSyncService = {
       return Promise.resolve(false);
     }
 
+    const context = SyncHydrationState.capture().catch(() => null);
     return new Promise((resolve) => {
-      this.addonSyncWaiters.push(resolve);
-      if (this.addonSyncInFlight) {
-        this.addonSyncPending = true;
-        return;
-      }
+      this.addonSyncWaiters.push({ context, resolve });
+      if (this.addonSyncInFlight) return;
       if (this.addonPushTimer) {
         clearTimeout(this.addonPushTimer);
       }
@@ -474,29 +489,26 @@ export const StartupSyncService = {
   },
 
   async flushAddonSync() {
-    if (this.addonSyncInFlight) {
-      this.addonSyncPending = true;
-      return this.addonSyncInFlight;
-    }
+    if (this.addonSyncInFlight) return this.addonSyncInFlight;
     if (!this.started || !this.profileScopedSyncEnabled) {
       return false;
     }
     const generation = lifecycleGeneration;
+    const batch = this.addonSyncWaiters.slice();
     const run = async () => {
-      let synced = true;
-      do {
-        this.addonSyncPending = false;
-        try {
-          synced = (await LibrarySyncService.push()) && synced;
-        } catch (error) {
-          if (generation !== lifecycleGeneration) return false;
+      const contexts = await Promise.all(batch.map(({ context }) => context));
+      const valid = await Promise.all(contexts.map((context) => SyncHydrationState.isCurrent(context)));
+      const current = contexts[valid.indexOf(true)];
+      let synced = false;
+      if (current && generation === lifecycleGeneration) {
+        synced = await LibrarySyncService.push({ automatic: true, context: current }).catch((error) => {
           console.warn("Addon auto push failed", error);
-          synced = false;
-        }
-        if (generation !== lifecycleGeneration) return false;
-      } while (this.addonSyncPending);
-
-      this.addonSyncWaiters.splice(0).forEach((resolve) => resolve(synced));
+          return false;
+        });
+      }
+      if (generation !== lifecycleGeneration) return false;
+      this.addonSyncWaiters.splice(0, batch.length);
+      batch.forEach(({ resolve }, index) => resolve(synced && valid[index]));
       return synced;
     };
     const task = run();
@@ -506,7 +518,7 @@ export const StartupSyncService = {
     } finally {
       if (this.addonSyncInFlight === task) {
         this.addonSyncInFlight = null;
-        if (this.addonSyncPending && generation === lifecycleGeneration && this.started) {
+        if (this.addonSyncWaiters.length && generation === lifecycleGeneration && this.started) {
           void this.flushAddonSync();
         }
       }

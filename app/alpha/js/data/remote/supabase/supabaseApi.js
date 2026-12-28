@@ -68,7 +68,7 @@ export const SupabaseApi = {
     });
   },
 
-  upsert(table, rows, onConflict = null, useSession = true) {
+  upsert(table, rows, onConflict = null, useSession = true, { expectedSessionGeneration } = {}) {
     const query = onConflict ? `?on_conflict=${encodeURIComponent(onConflict)}` : "";
     return request(`${SUPABASE_URL}/rest/v1/${table}${query}`, {
       method: "POST",
@@ -80,15 +80,17 @@ export const SupabaseApi = {
         useSession
       ),
       includeSessionAuth: useSession,
+      expectedSessionGeneration,
       body: JSON.stringify(rows)
     });
   },
 
-  delete(table, query, useSession = true) {
+  delete(table, query, useSession = true, { expectedSessionGeneration } = {}) {
     return request(`${SUPABASE_URL}/rest/v1/${table}?${query}`, {
       method: "DELETE",
       headers: buildHeaders({ Prefer: "return=representation" }, useSession),
-      includeSessionAuth: useSession
+      includeSessionAuth: useSession,
+      expectedSessionGeneration
     });
   }
 };

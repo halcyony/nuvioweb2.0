@@ -1,4 +1,5 @@
 import { AuthManager } from "../auth/authManager.js";
+import { registerAccountRuntimeResetHandler } from "../auth/accountLocalDataReset.js";
 import { watchProgressRepository } from "../../data/repository/watchProgressRepository.js";
 import { isNuvioSyncOwnedProgress } from "../../data/repository/watchProgressProvenance.js";
 import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
@@ -38,11 +39,8 @@ const MIN_PROGRESS_SYNC_DURATION_MS = 60000;
 const MAX_AMBIGUOUS_SECONDS_PROGRESS_VALUE = 8 * 60 * 60;
 const MAX_REASONABLE_PROGRESS_DURATION_MS = 24 * 60 * 60 * 1000;
 
-let activePushPromise = null;
-let pushAgainRequested = false;
-let lastSuccessfulPushSignature = "";
-let lastFailedPushSignature = "";
-let lastFailedPushAt = 0;
+const activePushes = new Map();
+const pushStates = new Map();
 // This device has been away and has not reconciled yet.
 //
 // A push publishes local state wholesale, against a baseline that was current
@@ -56,6 +54,12 @@ let lastFailedPushAt = 0;
 //
 // So a return from an outage owes a pull, and until it is paid no push leaves.
 let reconnectPullOwed = false;
+
+registerAccountRuntimeResetHandler(() => {
+  activePushes.clear();
+  pushStates.clear();
+  reconnectPullOwed = false;
+});
 
 export function noteWatchProgressReconnectPullOwed() {
   reconnectPullOwed = true;
@@ -384,10 +388,18 @@ function changedSinceBaseline(items = [], baselineItems = []) {
   });
 }
 
-async function pushOnce() {
+function progressPushState(sessionGeneration, profileId) {
+  const key = `${sessionGeneration}:${profileId}`;
+  if (!pushStates.has(key)) pushStates.set(key, { lastSuccessful: "", lastFailed: "", failedAt: 0 });
+  return pushStates.get(key);
+}
+
+async function pushOnce({ sessionGeneration, profileId }) {
   let pushSignature = "";
+  const state = progressPushState(sessionGeneration, profileId);
+  const stillOwned = () => AuthManager.isSessionCurrent(sessionGeneration) && resolveProfileId() === profileId;
   try {
-    if (!AuthManager.isAuthenticated) {
+    if (!AuthManager.isAuthenticated || !stillOwned()) {
       return false;
     }
     if (reconnectPullOwed) {
@@ -395,12 +407,10 @@ async function pushOnce() {
       // waiting -- this only stops the debounced push from getting there first.
       return false;
     }
-    const sessionGeneration = AuthManager.getSessionGeneration();
     const items = coalesceSyncItems(await watchProgressRepository.getAll()).filter(
       (item) => isSyncableProgressItem(item) && isNuvioSyncOwnedProgress(item)
     );
-    if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
-    const profileId = resolveProfileId();
+    if (!stillOwned()) return false;
 
     // Rows the baseline still carries but this device no longer has: viewing it
     // finished or removed. Deleting from the cloud is its own call, and when it
@@ -418,13 +428,13 @@ async function pushOnce() {
     );
     let retiredDeleted = true;
     if (retired.length) {
-      retiredDeleted = await WatchProgressSyncService.deleteItems(retired);
-      if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
+      retiredDeleted = await WatchProgressSyncService.deleteItems(retired, { profileId, sessionGeneration });
+      if (!stillOwned()) return false;
     }
 
     const rows = buildRemoteProgressEntries(items);
     pushSignature = buildPushSignature(rows);
-    if (pushSignature && pushSignature === lastSuccessfulPushSignature) {
+    if (pushSignature && pushSignature === state.lastSuccessful) {
       return true;
     }
     // Only what changed here since the cloud was last seen. The push is an
@@ -437,8 +447,8 @@ async function pushOnce() {
     const changedRows = buildRemoteProgressEntries(changedItems);
     if (
       pushSignature &&
-      pushSignature === lastFailedPushSignature &&
-      Date.now() - Number(lastFailedPushAt || 0) < PUSH_RETRY_BACKOFF_MS
+      pushSignature === state.lastFailed &&
+      Date.now() - state.failedAt < PUSH_RETRY_BACKOFF_MS
     ) {
       return false;
     }
@@ -449,12 +459,13 @@ async function pushOnce() {
         p_entries: changedRows,
         p_origin_client_id: getSyncClientId()
       },
-      true
+      true,
+      { expectedSessionGeneration: sessionGeneration }
     );
     if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
     // A delete still owed means this is not done: the next push must not be
     // skipped as a repeat, or the delete is never tried again.
-    lastSuccessfulPushSignature = retiredDeleted ? pushSignature : "";
+    state.lastSuccessful = retiredDeleted ? pushSignature : "";
     // What the cloud now holds is what it held before plus what was just sent.
     // Read again rather than reusing the list from before the request: a pull
     // can land while it is in flight, and a retired row whose delete failed
@@ -464,14 +475,14 @@ async function pushOnce() {
     const baselineByKey = itemsByProgressKey(readBaselineItems(profileId));
     changedItems.forEach((item) => baselineByKey.set(progressKey(item), item));
     writeBaselineItems(profileId, Array.from(baselineByKey.values()));
-    lastFailedPushSignature = "";
-    lastFailedPushAt = 0;
+    state.lastFailed = "";
+    state.failedAt = 0;
     return retiredDeleted;
   } catch (error) {
     if (typeof pushSignature === "string" && pushSignature) {
-      lastFailedPushSignature = pushSignature;
+      state.lastFailed = pushSignature;
     }
-    lastFailedPushAt = Date.now();
+    state.failedAt = Date.now();
     console.warn("Watch progress sync push failed", error);
     return false;
   }
@@ -495,7 +506,7 @@ export const WatchProgressSyncService = {
       }
       const profileId = resolveProfileId();
       const localItems = await watchProgressRepository.getAll();
-      if (resolveProfileId() !== profileId) {
+      if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
         return requireFresh ? null : localItems;
       }
       const rows = await SupabaseApi.rpc(PULL_RPC, { p_profile_id: profileId }, true);
@@ -545,7 +556,7 @@ export const WatchProgressSyncService = {
       // old baseline, which is merely out of date, and the next pull settles it.
       await watchProgressRepository.replaceAll(mergedItems, profileId);
       writeBaselineItems(profileId, snapshotItems);
-      lastSuccessfulPushSignature = buildPushSignature(
+      progressPushState(sessionGeneration, profileId).lastSuccessful = buildPushSignature(
         buildRemoteProgressEntries(coalesceSyncItems(snapshotItems))
       );
       return mergedItems;
@@ -555,22 +566,27 @@ export const WatchProgressSyncService = {
     }
   },
 
-  async push() {
-    if (activePushPromise) {
-      pushAgainRequested = true;
-      return activePushPromise;
+  async push({ sessionGeneration = AuthManager.getSessionGeneration(), profileId = resolveProfileId() } = {}) {
+    profileId = Number(profileId) || 1;
+    const key = `${sessionGeneration}:${profileId}`;
+    const active = activePushes.get(key);
+    if (active) {
+      active.repeat = true;
+      return active.task;
     }
-    activePushPromise = (async () => {
+    const entry = { repeat: false, task: null };
+    entry.task = (async () => {
       let lastResult = false;
       do {
-        pushAgainRequested = false;
-        lastResult = await pushOnce();
-      } while (pushAgainRequested);
+        entry.repeat = false;
+        lastResult = await pushOnce({ sessionGeneration, profileId });
+      } while (entry.repeat && activePushes.get(key) === entry);
       return lastResult;
     })().finally(() => {
-      activePushPromise = null;
+      if (activePushes.get(key) === entry) activePushes.delete(key);
     });
-    return activePushPromise;
+    activePushes.set(key, entry);
+    return entry.task;
   },
 
   // Coming back online is the only moment worth retrying a push that failed for
@@ -617,8 +633,9 @@ export const WatchProgressSyncService = {
       if (!stillOwned()) return abandon();
       // Cleared on every attempt: the previous one failing is what arms it, and
       // an outage that has just ended is exactly when it should not apply.
-      lastFailedPushSignature = "";
-      lastFailedPushAt = 0;
+      const state = progressPushState(sessionGeneration, profileId);
+      state.lastFailed = "";
+      state.failedAt = 0;
       await this.pull({
         watchedItemsReady: WatchedItemsSyncService.pull().catch(() => null)
       });
@@ -661,18 +678,24 @@ export const WatchProgressSyncService = {
     try {
       if (!shouldUseSupabaseWatchProgressSync()) return false;
       if (!AuthManager.isAuthenticated) return true;
+      const sessionGeneration = AuthManager.getSessionGeneration();
+      const profileId = resolveProfileId();
       const items = coalesceSyncItems(await watchProgressRepository.getAll()).filter(
         (item) => isSyncableProgressItem(item) && isNuvioSyncOwnedProgress(item)
       );
-      return buildPushSignature(buildRemoteProgressEntries(items)) !== lastSuccessfulPushSignature;
+      return buildPushSignature(buildRemoteProgressEntries(items)) !== progressPushState(sessionGeneration, profileId).lastSuccessful;
     } catch (_) {
       return true;
     }
   },
 
-  async deleteItems(items = []) {
+  async deleteItems(items = [], {
+    sessionGeneration = AuthManager.getSessionGeneration(),
+    profileId = resolveProfileId()
+  } = {}) {
     try {
-      if (!AuthManager.isAuthenticated) {
+      profileId = Number(profileId) || 1;
+      if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
         return false;
       }
       if (!shouldUseSupabaseWatchProgressSync()) {
@@ -685,19 +708,20 @@ export const WatchProgressSyncService = {
       await SupabaseApi.rpc(
         DELETE_RPC,
         {
-          p_profile_id: resolveProfileId(),
+          p_profile_id: profileId,
           p_keys: keys,
           p_origin_client_id: getSyncClientId()
         },
-        true
+        true,
+        { expectedSessionGeneration: sessionGeneration }
       );
-      const profileId = resolveProfileId();
+      if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
       const baselineByKey = itemsByProgressKey(readBaselineItems(profileId));
       normalizeProgressItems(items).forEach((item) => {
         baselineByKey.delete(progressKey(item));
       });
       writeBaselineItems(profileId, Array.from(baselineByKey.values()));
-      lastSuccessfulPushSignature = "";
+      progressPushState(sessionGeneration, profileId).lastSuccessful = "";
       return true;
     } catch (error) {
       console.warn("Watch progress sync delete failed", error);

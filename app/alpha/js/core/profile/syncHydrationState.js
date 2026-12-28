@@ -21,8 +21,8 @@ function stateFor(context, domain) {
   return states.get(`${context.userId}:${context.profileId}:${domain}`) || "unknown";
 }
 
-function pendingSettingsKey(profileId) {
-  return `${generation}:${normalizeProfileId(profileId)}`;
+function pendingSettingsKey(profileId, sessionGeneration = AuthManager.getSessionGeneration()) {
+  return `${sessionGeneration}:${normalizeProfileId(profileId)}`;
 }
 
 export const SyncHydrationState = {
@@ -31,27 +31,26 @@ export const SyncHydrationState = {
     // A new auth/profile generation must never inherit authorization from an
     // earlier hydration, even when it resolves to the same user/profile key.
     states.clear();
-    pendingSettingsMutations.clear();
     return generation;
   },
 
   async capture(profileId = null) {
     if (!AuthManager.isAuthenticated) return null;
-    const userId = String(await AuthManager.getEffectiveUserId()).trim();
-    if (!userId) return null;
-    return {
-      userId,
+    const context = {
       profileId: normalizeProfileId(profileId),
       activeProfileId: normalizeProfileId(),
+      sessionGeneration: AuthManager.getSessionGeneration(),
       generation
     };
+    const userId = String(await AuthManager.getEffectiveUserId()).trim();
+    return userId && matchesScope(context) ? { ...context, userId } : null;
   },
 
   async isCurrent(context) {
-    if (!context || !AuthManager.isAuthenticated || context.generation !== generation) return false;
-    if (normalizeProfileId() !== String(context.activeProfileId)) return false;
+    if (!matchesScope(context)) return false;
     try {
-      return String(await AuthManager.getEffectiveUserId()) === String(context.userId);
+      const userId = await AuthManager.getEffectiveUserId();
+      return matchesScope(context) && String(userId) === String(context.userId);
     } catch (_) {
       return false;
     }
@@ -106,13 +105,25 @@ export const SyncHydrationState = {
 
   getPendingSettingsMutations(context) {
     if (!context) return [];
-    return [...(pendingSettingsMutations.get(pendingSettingsKey(context.profileId)) || [])];
+    return [...(pendingSettingsMutations.get(pendingSettingsKey(context.profileId, context.sessionGeneration)) || [])];
   },
 
-  clearPendingSettingsMutations(context) {
+  clearPendingSettingsMutations(context, sent) {
     if (!context) return;
-    pendingSettingsMutations.delete(pendingSettingsKey(context.profileId));
+    const key = pendingSettingsKey(context.profileId, context.sessionGeneration);
+    const remaining = (pendingSettingsMutations.get(key) || []).filter((change) => !sent.includes(change));
+    if (remaining.length) pendingSettingsMutations.set(key, remaining);
+    else pendingSettingsMutations.delete(key);
   }
 };
 
-registerAccountRuntimeResetHandler(() => SyncHydrationState.invalidate());
+function matchesScope(context) {
+  return Boolean(context && AuthManager.isAuthenticated && context.generation === generation &&
+    context.sessionGeneration === AuthManager.getSessionGeneration() &&
+    normalizeProfileId() === String(context.activeProfileId));
+}
+
+registerAccountRuntimeResetHandler(() => {
+  pendingSettingsMutations.clear();
+  SyncHydrationState.invalidate();
+});
