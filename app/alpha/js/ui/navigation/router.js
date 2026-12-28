@@ -854,7 +854,7 @@ export const Router = {
       const evicted = this.suspendedRouteStack.shift();
       this.restoreSuspendedLayerChrome(evicted);
       evicted?.screen?.cleanup?.();
-      destroyRouteInstance(evicted?.screen);
+      this.discardRouteInstance(evicted?.screen, evicted?.route);
     }
     this.normalizeLayerZIndices();
   },
@@ -881,7 +881,7 @@ export const Router = {
       this.suspendedRouteStack.splice(index, 1);
       this.restoreSuspendedLayerChrome(layer);
       layer.screen?.cleanup?.();
-      destroyRouteInstance(layer.screen);
+      this.discardRouteInstance(layer.screen, layer.route);
     }
     this.normalizeLayerZIndices();
   },
