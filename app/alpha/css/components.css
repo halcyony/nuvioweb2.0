@@ -20990,3 +20990,109 @@ html[data-card-depth="true"][data-card-depth-trailers="true"] .detail-trailer-ca
   border-color: rgba(255, 183, 77, 0.6);
   color: #ffcc80;
 }
+.profile-sharing {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.profile-sharing-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 12px;
+  border: 1px solid #ffffff2b;
+  border-radius: 12px;
+  background: #ffffff0a;
+  color: var(--text-color, #fff);
+  font: inherit;
+  text-align: start;
+  touch-action: manipulation;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.profile-sharing-switch:focus-visible,
+.profile-sharing-switch.focused {
+  outline: 2px solid var(--focus-color, #fff);
+  outline-offset: 2px;
+}
+
+.profile-sharing-switch:active:not(:disabled) {
+  transform: scale(.98);
+  background: #ffffff20;
+}
+
+.profile-sharing-switch:disabled {
+  cursor: default;
+}
+
+.profile-sharing-copy {
+  display: grid;
+  gap: 3px;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+#profile-sharing-label {
+  font-weight: 600;
+}
+
+#profile-sharing-description,
+.profile-sharing-note {
+  color: var(--text-secondary, #b8bfce);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.profile-sharing-note {
+  margin: 0;
+  padding-inline: 2px;
+}
+
+.profile-sharing-track {
+  position: relative;
+  flex: 0 0 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: #515668;
+  box-shadow: inset 0 0 0 1px #ffffff38;
+  transition: background-color 120ms ease;
+}
+
+.profile-sharing-track::after {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  content: "";
+  transition: inset-inline-start 120ms ease;
+}
+
+.profile-sharing-switch[aria-checked="true"] .profile-sharing-track {
+  background: #247c65;
+}
+
+.profile-sharing-switch[aria-checked="true"] .profile-sharing-track::after {
+  inset-inline-start: 21px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-sharing-switch,
+  .profile-sharing-track,
+  .profile-sharing-track::after {
+    transition: none;
+  }
+
+  .profile-sharing-switch:active:not(:disabled) {
+    transform: none;
+  }
+}

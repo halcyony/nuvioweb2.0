@@ -60,12 +60,12 @@ function upsertRows(current, incoming) {
  */
 export async function installFakeAccount(
   context,
-  { addons = [], signedIn = true, identityOrigin = FAKE_IDENTITY_ORIGIN, startsByItself = false } = {}
+  { addons = [], signedIn = true, identityOrigin = FAKE_IDENTITY_ORIGIN, startsByItself = false, shared = null } = {}
 ) {
-  const store = new Map();
+  const store = shared?.store ?? new Map();
   const unexpected = [];
-  let profiles = [{ profile_index: 1, name: "Fixture", is_primary: true }];
-  store.set(
+  let profiles = shared?.profiles() ?? [{ profile_index: 1, name: "Fixture", is_primary: true }];
+  if (!store.has("addons:1")) store.set(
     "addons:1",
     addons.map((addon, index) => ({
       ...(typeof addon === "string" ? { url: addon } : addon),
@@ -127,10 +127,12 @@ export async function installFakeAccount(
         return json(fakeAccount.owner);
       case "get_avatar_catalog":
       case "sync_pull_profile_locks":
-      case "sync_pull_home_catalog_settings":
-      case "sync_pull_collections":
       case "sync_pull_provider_credentials":
         return json([]);
+      case "sync_pull_home_catalog_settings":
+        return json(store.get(`home:${profileId}`) || []);
+      case "sync_pull_collections":
+        return json(store.get(`collections:${profileId}`) || []);
       case "get_sync_overview":
         return json({});
       case "register_current_device":
@@ -141,13 +143,21 @@ export async function installFakeAccount(
       case "sync_push_collections":
         return json(null);
       case "sync_pull_profiles":
-        return json(profiles);
+        return json(shared?.profiles() ?? profiles);
       case "sync_push_profiles":
         profiles = (Array.isArray(body.p_profiles) ? body.p_profiles : []).map((row) => ({
           ...row,
           is_primary: Number(row.profile_index) === 1
         }));
+        shared?.setProfiles(profiles);
         return json(null);
+      case "sync_patch_profile": {
+        const row = (shared?.profiles() ?? profiles).find((entry) => String(entry.profile_index) === profileId);
+        if (!row) return json({ code: "P0002" }, 404);
+        if ("p_uses_primary_addons" in body) row.uses_primary_addons = body.p_uses_primary_addons;
+        if ("p_uses_primary_plugins" in body) row.uses_primary_plugins = body.p_uses_primary_plugins;
+        return json([row]);
+      }
       case "sync_pull_addons":
         return json(get("addons", profileId));
       case "sync_push_addons":
@@ -178,8 +188,18 @@ export async function installFakeAccount(
         set("progress", profileId, upsertRows(get("progress", profileId), body.p_entries));
         return json(null);
       case "sync_pull_profile_settings_blob": {
+        if (body.p_platform === "web_profile_sharing") return json(get(body.p_platform, profileId));
         const blob = store.get(`settings:${profileId}`);
         return json(blob ? [{ settings_json: blob }] : []);
+      }
+      case "sync_push_profile_settings_blob_guarded": {
+        if (body.p_platform !== "web_profile_sharing") return json({ code: "22023" }, 400);
+        const [current] = get(body.p_platform, profileId);
+        if ((current?.updated_at ?? null) !== body.p_expected_updated_at) return json({ code: "PT409" }, 409);
+        const stamp = `2026-12-28T11:40:01.${String((store.get("sharingStamp") || 123455) + 1).padStart(6, "0")}+00:00`;
+        store.set("sharingStamp", Number(stamp.slice(20, 26)));
+        set(body.p_platform, profileId, [{ updated_at: stamp, settings_json: body.p_settings_json }]);
+        return json(stamp);
       }
       case "sync_push_profile_settings_blob":
         store.set(`settings:${profileId}`, body.p_settings_json);

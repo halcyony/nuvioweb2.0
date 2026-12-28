@@ -1,4 +1,5 @@
 import { LocalStore } from "../storage/localStore.js";
+import { ProfileManager } from "../profile/profileManager.js";
 import { createPluginCache } from "../plugins/pluginCache.js";
 import { normalizeProxyUrl } from "../plugins/pluginNetwork.js";
 import { isRepoUrl, scraperKey } from "../plugins/pluginRepo.js";
@@ -8,6 +9,7 @@ import { mapPluginStreams } from "../plugins/pluginStreams.js";
 import { runScraperInWorker } from "../plugins/pluginWorkerClient.js";
 
 const SOURCES_KEY = "pluginSources";
+const SHARED_SOURCES_KEY = "sharedPrimaryPluginSources";
 const SCRAPER_STATE_KEY = "pluginScraperState";
 const SCRAPER_STATUS_KEY = "pluginScraperStatus";
 const PROXY_KEY = "pluginProxy";
@@ -67,11 +69,15 @@ export function createPluginRuntime({
 
   const runtime = {
     listSources() {
-      return normalizeSources(store.get(SOURCES_KEY, []));
+      const sharing = ProfileManager.getSetupSharing?.();
+      const key = sharing?.mode && sharing.plugins ? SHARED_SOURCES_KEY : SOURCES_KEY;
+      return normalizeSources(store.get(key, []));
     },
 
-    saveSources(sources) {
-      store.set(SOURCES_KEY, normalizeSources(sources));
+    saveSources(sources, { shared = false } = {}) {
+      const sharing = ProfileManager.getSetupSharing?.();
+      if (!shared && sharing?.mode && sharing.plugins) return;
+      store.set(shared ? SHARED_SOURCES_KEY : SOURCES_KEY, normalizeSources(sources));
     },
 
     addSource(source) {

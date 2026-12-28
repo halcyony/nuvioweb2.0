@@ -9,6 +9,7 @@ import { SavedLibrarySyncService } from "./savedLibrarySyncService.js";
 import { WatchedItemsSyncService } from "./watchedItemsSyncService.js";
 import { PluginSyncService } from "./pluginSyncService.js";
 import { ProfileSettingsSyncService } from "./profileSettingsSyncService.js";
+import { ProfileSharing } from "./profileSharing.js";
 import { TraktCredentialSyncService } from "./traktCredentialSyncService.js";
 import { SimklCredentialSyncService } from "./simklCredentialSyncService.js";
 import { ProviderCredentialSyncService } from "./providerCredentialSyncService.js";
@@ -63,7 +64,12 @@ function settledValue(settled, fallback = null) {
 }
 
 async function pullHomeSetup(profileId, context) {
-  const { addons, plugins } = ProfileManager.getSetupSharing?.(profileId) || {};
+  const { mode, addons, plugins } = ProfileManager.getSetupSharing?.(profileId) || {};
+  if (mode === "all") {
+    await CollectionSyncService.pull(1);
+    if (!(await SyncHydrationState.isCurrent(context))) return false;
+    return HomeCatalogSettingsSyncService.pullSharedRows(profileId);
+  }
   if (addons && plugins && CollectionsStore.isHomeShared(profileId)) {
     const own = await CollectionSyncService.pull(profileId, { acceptEmpty: true });
     if (!(await SyncHydrationState.isCurrent(context))) return false;
@@ -96,6 +102,12 @@ async function hydrateCriticalHomeUncached(resolvedProfileId) {
   if (generation !== lifecycleGeneration || !isActiveProfile(resolvedProfileId)) {
     return { profileId: resolvedProfileId, current: false, addons: null };
   }
+  if (syncContext && resolvedProfileId !== "1") {
+    await ProfileSharing.pull(resolvedProfileId, { reconcile: true });
+    if (generation !== lifecycleGeneration || !(await SyncHydrationState.isCurrent(syncContext))) {
+      return { profileId: resolvedProfileId, current: false, addons: null };
+    }
+  }
   const [profileSettings, homeCatalog, addons] = AuthManager.isAuthenticated
     ? await Promise.allSettled([
         ProfileSettingsSyncService.pull(resolvedProfileId),
@@ -103,6 +115,7 @@ async function hydrateCriticalHomeUncached(resolvedProfileId) {
         LibrarySyncService.pull(),
         // A device new to this account has no tiles yet, and Home without them
         // looks like another app. Later starts show the stored ones at once.
+        ProfileManager.getSetupSharing?.(resolvedProfileId)?.mode === "all" ||
         CollectionsStore.getForProfile(resolvedProfileId).length ? null : CollectionSyncService.pull(resolvedProfileId)
       ])
     : [
@@ -352,7 +365,8 @@ export const StartupSyncService = {
           : null;
         const scopedTasks = includeProfileScoped
           ? {
-              collections: dispatchCurrent(() => CollectionSyncService.pull(activeProfileId)),
+              collections: dispatchCurrent(() => ProfileManager.getSetupSharing?.(activeProfileId)?.mode === "all"
+                ? null : CollectionSyncService.pull(activeProfileId)),
               plugins: dispatchCurrent(() => PluginSyncService.pull()),
               savedLibrary: dispatchCurrent(() => SavedLibrarySyncService.pull(activeProfileId)),
               watchedItems: watchedItemsTask,

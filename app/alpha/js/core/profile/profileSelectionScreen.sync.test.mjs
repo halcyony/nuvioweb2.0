@@ -25,6 +25,8 @@ async function loadScreen(dependencies) {
           ["profileManager.js", ["MAX_PROFILES", "ProfileManager"]],
           ["profileSyncService.js", ["ProfileSyncService"]],
           ["phoneSetupService.js", ["copyPrimaryProfileSettings"]],
+          ["profileSharing.js", ["ProfileSharing"]], ["collectionSyncService.js", ["CollectionSyncService"]],
+          ["collectionsStore.js", ["CollectionsStore"]],
           ["startupSyncService.js", ["StartupSyncService"]],
           ["playbackRestartCoordinator.js", ["consumePlaybackRestartPin", "restartPlaybackRoute"]],
           ["screen.js", ["ScreenUtils"]], ["avatarRepository.js", ["AvatarRepository"]],

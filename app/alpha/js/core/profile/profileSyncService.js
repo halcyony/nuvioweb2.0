@@ -67,6 +67,31 @@ function mapProfileRow(row, localProfiles) {
 }
 
 export const ProfileSyncService = {
+  async patchEditorProfile(profileId, fields) {
+    const generation = AuthManager.getSessionGeneration();
+    try {
+      const rows = await SupabaseApi.rpc("sync_patch_profile", {
+        p_profile_id: Number(profileId),
+        p_name: fields.name,
+        p_avatar_color_hex: fields.avatarColorHex,
+        p_avatar_id: fields.avatarId,
+        p_avatar_id_provided: true,
+        p_avatar_url: fields.avatarUrl,
+        p_avatar_url_provided: true
+      }, true, { expectedSessionGeneration: generation });
+      if (!rows?.[0] || !AuthManager.isSessionCurrent(generation)) return false;
+      return ProfileManager.updateProfile(mapProfileRow(rows[0], []));
+    } catch (error) {
+      if (!shouldTryProfileTableFallback(error) || !AuthManager.isSessionCurrent(generation)) return false;
+      const existing = (await ProfileManager.getProfiles()).find((profile) => String(profile.id) === String(profileId));
+      if (!existing || !AuthManager.isSessionCurrent(generation)) return false;
+      await ProfileManager.updateProfile({ ...existing, ...fields });
+      if (await this.push({ preserveRows: true })) return true;
+      if (AuthManager.isSessionCurrent(generation)) await ProfileManager.updateProfile(existing);
+      return false;
+    }
+  },
+
   async pull() {
     try {
       if (!AuthManager.isAuthenticated) {

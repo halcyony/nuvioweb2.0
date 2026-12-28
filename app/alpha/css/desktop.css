@@ -7317,6 +7317,10 @@ html.desktop-browser {
     grid-column: 2;
   }
 
+  .desktop-browser .profile-editor-preview > .profile-sharing {
+    grid-column: 1 / -1;
+  }
+
   .desktop-browser .profile-editor-divider {
     display: none;
   }

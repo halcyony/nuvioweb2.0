@@ -29,6 +29,7 @@ async function loadStartupSyncService() {
             ["watched", dependencyModule("WatchedItemsSyncService")],
             ["plugins", dependencyModule("PluginSyncService")],
             ["profile-settings", dependencyModule("ProfileSettingsSyncService")],
+            ["sharing", dependencyModule("ProfileSharing")],
             ["trakt", dependencyModule("TraktCredentialSyncService")],
             ["simkl-credentials", dependencyModule("SimklCredentialSyncService")],
             ["provider", dependencyModule("ProviderCredentialSyncService")],
@@ -50,6 +51,7 @@ async function loadStartupSyncService() {
             [/watchedItemsSyncService\.js$/, "watched"],
             [/pluginSyncService\.js$/, "plugins"],
             [/profileSettingsSyncService\.js$/, "profile-settings"],
+            [/profileSharing\.js$/, "sharing"],
             [/traktCredentialSyncService\.js$/, "trakt"],
             [/simklCredentialSyncService\.js$/, "simkl-credentials"],
             [/providerCredentialSyncService\.js$/, "provider"],
@@ -100,6 +102,7 @@ function installDependencies({ activeProfileId = "1" } = {}) {
       hasPendingLocalMutation: () => false
     },
     ProfileSettingsSyncService: { pull: async () => false },
+    ProfileSharing: { pull: async () => ({ status: "missing" }) },
     TraktCredentialSyncService: { pullFromRemote: async () => true },
     SimklCredentialSyncService: { pullFromRemote: async () => true },
     ProviderCredentialSyncService: { syncFromRemote: async () => true },

@@ -2,6 +2,9 @@ import { Router } from "../../ui/navigation/router.js";
 import { AuthManager } from "../auth/authManager.js";
 import { MAX_PROFILES, ProfileManager } from "../../core/profile/profileManager.js";
 import { ProfileSyncService } from "../../core/profile/profileSyncService.js";
+import { ProfileSharing } from "../../core/profile/profileSharing.js";
+import { CollectionSyncService } from "../../core/profile/collectionSyncService.js";
+import { CollectionsStore } from "../../data/local/collectionsStore.js";
 import { StartupSyncService } from "../../core/profile/startupSyncService.js";
 import { consumePlaybackRestartPin, restartPlaybackRoute } from "../../core/player/playbackRestartCoordinator.js";
 import { ScreenUtils } from "../../ui/navigation/screen.js";
@@ -766,8 +769,9 @@ export const ProfileSelectionScreen = {
       this.editorState.mode === "edit"
         ? t("profile_edit_label", {}, "Edit")
         : t("profile_create_title", {}, "Create Profile");
-    const editorButtonLabel =
-      this.editorState.mode === "edit"
+    const editorButtonLabel = this.editorState.saving
+      ? t("profile_sharing_saving", {}, "Saving…")
+      : this.editorState.mode === "edit"
         ? t("profile_save", {}, "Save")
         : t("profile_create_btn", {}, "Create");
     const previewName =
@@ -804,8 +808,9 @@ export const ProfileSelectionScreen = {
                     type="button"
                     data-action="cancel-editor"
                     data-focus-key="editor:cancel"
+                    ${this.editorState.saving ? "disabled" : ""}
                     tabindex="0">
-              ${escapeHtml(t("profile_cancel", {}, "Cancel"))}
+              ${escapeHtml(this.editorState.saved ? t("profile_sharing_done", {}, "Done") : t("profile_cancel", {}, "Cancel"))}
             </button>
             <button class="profile-overlay-button profile-overlay-button-primary profile-overlay-focusable${this.isEditorSubmitDisabled() ? " is-disabled" : ""}"
                     type="button"
@@ -839,13 +844,7 @@ export const ProfileSelectionScreen = {
                        tabindex="0"/>
               </label>
 
-              ${this.editorState.profileId !== "1" ? `
-                <button class="profile-editor-action profile-overlay-focusable"
-                        type="button" role="switch" aria-checked="${Boolean(this.editorState.shareSetup)}"
-                        data-action="toggle-share-setup" data-focus-key="editor:share-setup" tabindex="0">
-                  ${escapeHtml(t("profile_share_setup", {}, "Same setup as the main profile"))}
-                </button>
-              ` : ""}
+              ${this.renderEditorSharing()}
               ${this.renderEditorProfileActions()}
             </div>
 
@@ -1656,14 +1655,90 @@ export const ProfileSelectionScreen = {
   },
 
   isEditorSubmitDisabled() {
-    return !String(this.editorState?.name || "").trim();
+    return this.editorState?.saving || !String(this.editorState?.name || "").trim();
+  },
+
+  renderEditorSharing() {
+    const editor = this.editorState;
+    if (editor.profileId === "1") return "";
+    const status = editor.sharing?.status;
+    const checked = editor.shareSetup;
+    const ready = editor.mode === "create" || ["ready", "missing", "vanished"].includes(status);
+    const description = checked ? t("profile_sharing_on", {}, "Follows your main profile: add-ons, tiles and rows")
+      : editor.legacyAddons ? t("profile_sharing_addons_only", {}, "Shares add-ons only")
+        : t("profile_sharing_off", {}, "Uses its own setup");
+    const count = editor.ownCollections || 0;
+    const kept = count === 1
+      ? t("profile_sharing_collection_kept", {}, "Your 1 own collection is kept and returns when you switch this off.")
+      : t("profile_sharing_collections_kept", { count }, "Your {count} own collections are kept and return when you switch this off.");
+    const message = editor.sharingNotice || ({
+      loading: "profile_sharing_loading",
+      vanished: "profile_sharing_vanished",
+      unavailable: "profile_sharing_unread",
+      stale: "profile_sharing_unread",
+      newer: "profile_sharing_newer"
+    })[status];
+    return `
+      <div class="profile-sharing" aria-busy="${Boolean(editor.saving || status === "loading")}">
+        ${ready || editor.sharing?.record || status === "newer" ? `
+          <button class="profile-sharing-switch profile-overlay-focusable" type="button" role="switch"
+                  aria-labelledby="profile-sharing-label" aria-describedby="profile-sharing-description"
+                  aria-checked="${checked}" ${!ready || editor.saving ? "disabled" : ""}
+                  data-action="toggle-share-setup" data-focus-key="editor:share-setup" tabindex="0">
+            <span class="profile-sharing-copy">
+              <span id="profile-sharing-label">${escapeHtml(t("profile_share_setup", {}, "Same setup as the main profile"))}</span>
+              <span id="profile-sharing-description">${escapeHtml(description)}</span>
+            </span>
+            <span class="profile-sharing-track" aria-hidden="true"></span>
+          </button>` : ""}
+        ${checked && count ? `<p class="profile-sharing-note">${escapeHtml(kept)}</p>` : ""}
+        ${message ? `<p class="profile-sharing-note" role="status">${escapeHtml(t(message))}</p>` : ""}
+        ${["unavailable", "stale", "vanished"].includes(status) && !editor.saving ? `
+          <button class="profile-editor-action profile-overlay-focusable" type="button"
+                  data-action="retry-sharing" data-focus-key="editor:retry-sharing" tabindex="0">
+            ${escapeHtml(status === "vanished" ? t("profile_sharing_restore", {}, "Save this choice again") : t("profile_sharing_retry", {}, "Retry sharing check"))}
+          </button>` : ""}
+      </div>`;
+  },
+
+  async readEditorSharing(editor) {
+    const [state, tiles] = await Promise.all([
+      ProfileSharing.pull(editor.profileId, { reconcile: true }),
+      // With nothing stored here an empty answer is an answer, not a failure.
+      CollectionSyncService.pull(editor.profileId, {
+        acceptEmpty: !CollectionsStore.getForProfile(editor.profileId).length
+      }).catch(() => null)
+    ]);
+    if (this.editorState !== editor) return;
+    // Without a stored choice the profile's own tiles decide. If they could
+    // not be read, "none" would switch a customised profile to the main setup.
+    const tilesUnknown = !CollectionsStore.getForProfile(editor.profileId).length &&
+      (!tiles?.result || tiles.result === "FAILED");
+    this.applyEditorSharing(editor, state?.status === "missing" && tilesUnknown
+      ? { ...state, status: "unavailable" } : state);
+    this.pendingFocusKey = document.activeElement?.dataset?.focusKey || "editor:share-setup";
+    this.render();
+  },
+
+  applyEditorSharing(editor, state) {
+    if (!state) return;
+    const profile = this.getProfileById(editor.profileId);
+    const count = CollectionsStore.getForProfile(editor.profileId).length;
+    const legacyOn = state.status === "missing" && profile?.usesPrimaryAddons && profile?.usesPrimaryPlugins && !count;
+    editor.sharing = state;
+    editor.shareSetup = state.record?.mode === "all" || Boolean(legacyOn);
+    editor.migrateLegacy = state.status === "missing" && profile?.usesPrimaryAddons && profile?.usesPrimaryPlugins;
+    editor.legacyAddons = !editor.shareSetup && (state.record?.previousFlags.addons ||
+      (state.status === "missing" && profile?.usesPrimaryAddons));
+    editor.ownCollections = count;
+    editor.shareSetupChanged = false;
   },
 
   openCreateEditor() {
     this.deleteProfileId = null;
     this.editorState = {
       mode: "create",
-      shareSetup: true,
+      shareSetup: false,
       profileId: null,
       originalName: "",
       originalAvatarUrl: null,
@@ -1686,7 +1761,8 @@ export const ProfileSelectionScreen = {
     this.deleteProfileId = null;
     this.editorState = {
       mode: "edit",
-      shareSetup: profile.usesPrimaryAddons && profile.usesPrimaryPlugins,
+      shareSetup: false,
+      sharing: { status: "loading" },
       profileId: String(profile.id),
       originalName: String(profile.name || ""),
       originalAvatarUrl: String(profile.avatarUrl || "").trim() || null,
@@ -1700,9 +1776,11 @@ export const ProfileSelectionScreen = {
     };
     this.pendingFocusKey = "editor:name";
     this.render();
+    if (String(profile.id) !== "1") void this.readEditorSharing(this.editorState);
   },
 
   closeEditor() {
+    if (this.editorState?.saving) return;
     this.editorState = null;
     this.pendingFocusKey = this.lastProfileFocusKey || "profile:1";
     this.render();
@@ -2166,58 +2244,88 @@ export const ProfileSelectionScreen = {
       return;
     }
 
-    const editorState = { ...this.editorState };
+    const editorState = this.editorState;
     const trimmedName = String(editorState.name || "").trim();
     const focusProfileId =
       editorState.mode === "edit"
         ? editorState.profileId
         : String(ProfileManager.getNextProfileIndex(this.getVisibleProfiles()) || "");
 
-    this.editorState = null;
-    this.pendingFocusKey = `profile:${focusProfileId}`;
+    const originalMode = editorState.mode;
+    const explicitChoice = editorState.shareSetupChanged || originalMode === "create" ||
+      editorState.sharing?.status === "vanished" ||
+      editorState.migrateLegacy;
+    editorState.saving = true;
+    editorState.sharingNotice = null;
+    this.pendingFocusKey = "editor:cancel";
     this.render();
 
-    let success = false;
-    if (editorState.mode === "edit") {
-      const existing = this.getProfileById(editorState.profileId);
-      if (!existing) {
-        await this.reloadProfiles();
-        return;
-      }
-      success = await ProfileManager.updateProfile({
-        ...existing,
-        ...(editorState.shareSetupChanged && !existing.isPrimary ? {
-          usesPrimaryAddons: editorState.shareSetup,
-          usesPrimaryPlugins: editorState.shareSetup
-        } : {}),
+    try {
+      const fields = {
         name: trimmedName,
         avatarColorHex: editorState.selectedColorHex || getDefaultProfileColor(),
         avatarId: editorState.selectedAvatarId || null,
-        avatarUrl:
-          editorState.selectedAvatarId !== editorState.baseAvatarId
-            ? null
-            : String(existing.avatarUrl || "").trim() || null
-      });
-    } else {
-      success = await ProfileManager.createProfile({
-        name: trimmedName,
-        usesPrimaryAddons: editorState.shareSetup === true,
-        usesPrimaryPlugins: editorState.shareSetup === true,
-        avatarColorHex: editorState.selectedColorHex || getDefaultProfileColor(),
-        avatarId: editorState.selectedAvatarId || null,
-        avatarUrl: null
-      });
-    }
-
-    if (success !== false) {
-      await ProfileSyncService.push({ preserveRows: true });
-      if (editorState.mode === "create" && editorState.shareSetup && focusProfileId) {
-        const { copyPrimaryProfileSettings } = await import("../setup/phoneSetupService.js");
-        await copyPrimaryProfileSettings(focusProfileId);
+        avatarUrl: editorState.selectedAvatarId !== editorState.baseAvatarId ? null : editorState.originalAvatarUrl
+      };
+      if (originalMode === "create") {
+        if (!await ProfileManager.createProfile(fields)) throw new Error("Profile creation failed");
+        editorState.mode = "edit";
+        editorState.profileId = focusProfileId;
+        editorState.pendingProfile = true;
+        editorState.shareSetupChanged = true;
+        editorState.copySettings = true;
+        this.profiles = await ProfileManager.getProfiles();
       }
-      await this.refreshProfilePinStates();
+      if (editorState.pendingProfile) {
+        if (!await ProfileSyncService.push({ preserveRows: true })) throw new Error("Profile sync failed");
+        editorState.pendingProfile = false;
+        editorState.sharing = await ProfileSharing.pull(focusProfileId);
+      } else if (trimmedName !== editorState.originalName ||
+          fields.avatarId !== editorState.baseAvatarId || fields.avatarColorHex !== editorState.baseColorHex) {
+        if (!await ProfileSyncService.patchEditorProfile(focusProfileId, fields)) throw new Error("Profile sync failed");
+      }
+      if (explicitChoice && focusProfileId !== "1") {
+        const result = await ProfileSharing.save(focusProfileId, editorState.shareSetup ? "all" : "off", editorState.sharing);
+        this.applyEditorSharing(editorState, result.state);
+        editorState.sharingNotice = {
+          saved: "profile_sharing_saved", flagsPending: "profile_sharing_flags_pending",
+          conflict: "profile_sharing_conflict", failed: "profile_sharing_failed",
+          unavailable: "profile_sharing_unavailable"
+        }[result.status];
+        editorState.saved = ["saved", "flagsPending"].includes(result.status);
+        if (editorState.saved && editorState.copySettings) {
+          // Look, player and subtitle settings start as the main profile's, once.
+          editorState.copySettings = false;
+          if (editorState.shareSetup) {
+            const { copyPrimaryProfileSettings } = await import("../setup/phoneSetupService.js");
+            await copyPrimaryProfileSettings(focusProfileId).catch((error) => {
+              console.warn("Settings of the main profile could not be copied", error);
+            });
+          }
+        }
+      } else {
+        editorState.saved = true;
+        editorState.sharingNotice = "profile_sharing_profile_saved";
+      }
+      this.profiles = await ProfileManager.getProfiles();
+      const updated = this.getProfileById(focusProfileId);
+      editorState.originalName = updated?.name || trimmedName;
+      editorState.originalAvatarUrl = updated?.avatarUrl || null;
+      editorState.baseAvatarId = updated?.avatarId || null;
+      editorState.baseColorHex = fields.avatarColorHex;
+      if (focusProfileId === "1") {
+        editorState.saving = false;
+        this.closeEditor();
+      }
+    } catch {
+      editorState.sharingNotice = "profile_sharing_failed";
+    } finally {
+      if (this.editorState === editorState) {
+        editorState.saving = false;
+        this.pendingFocusKey = editorState.saved ? "editor:cancel" : "editor:submit";
+        this.render();
+      }
     }
-    await this.reloadProfiles(`profile:${focusProfileId}`);
   },
 
   async deleteProfile(profileId) {
@@ -2274,9 +2382,22 @@ export const ProfileSelectionScreen = {
       await this.submitEditor();
       return;
     }
-    if (action === "toggle-share-setup" && this.editorState) {
+    if (action === "retry-sharing" && this.editorState && !this.editorState.saving) {
+      if (this.editorState.sharing?.status === "vanished") {
+        await this.submitEditor();
+      } else {
+        this.editorState.sharingNotice = null;
+        this.editorState.sharing = { ...this.editorState.sharing, status: "loading" };
+        this.render();
+        await this.readEditorSharing(this.editorState);
+      }
+      return;
+    }
+    if (action === "toggle-share-setup" && this.editorState && !node.disabled) {
       this.editorState.shareSetup = !this.editorState.shareSetup;
       this.editorState.shareSetupChanged = true;
+      this.editorState.saved = false;
+      this.editorState.sharingNotice = null;
       this.pendingFocusKey = "editor:share-setup";
       this.render();
       return;

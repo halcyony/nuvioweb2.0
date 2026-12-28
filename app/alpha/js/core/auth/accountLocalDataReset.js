@@ -27,6 +27,8 @@ const ACCOUNT_LOCAL_STORAGE_KEYS = new Set([
   "watchProgressSyncState",
   "watchedItemsSyncState",
   "profileSettingsSyncCache",
+  "profileSharingChoices",
+  "sharedPrimaryPluginSources",
   "profileSettingsSyncPendingProfiles",
   "homeCatalogSettingsPendingPushTokens",
   "providerCredentialSyncPendingProfiles",
