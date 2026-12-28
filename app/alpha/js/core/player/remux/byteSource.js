@@ -16,7 +16,7 @@ const PROBE_BYTES = 64 * 1024;
 const CACHE_ENTRIES = 6;
 const MAX_DIRECT_RETRIES = 2;
 // The clips AIOStreams serves in place of a film (its StaticFiles list).
-const DELIVERY_NOTICES = new Set([
+export const DELIVERY_NOTICES = new Set([
   "200", "401", "403", "429", "500", "content_proxy_limit_reached", "download_failed", "downloading",
   "no_matching_file", "payment_required", "store_limit_exceeded", "unavailable_for_legal_reasons"
 ]);

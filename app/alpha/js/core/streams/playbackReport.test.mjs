@@ -98,3 +98,18 @@ test("a third response can honour Range without replacing the reported second st
   });
   assert.match(playbackHistoryLines({ sessionStorage: storage }).join("\n"), /first answer 200.*second answer 200.*Range honoured yes/);
 });
+
+test("codecs are read from names that glue the channels on, and every failure clip is named", async () => {
+  const { startPlaybackHistory, tracePlaybackRead, playbackHistoryLines } = await import("./playbackHistory.js");
+  const data = new Map();
+  const storage = { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) };
+  for (const [name, claimed] of [["Film.2160p.WEB.DDP5.1.H.265", "HEVC, E-AC-3"], ["Film.1080p.WEB.x264.AAC2.0", "H.264, AAC"], ["Film.1080p.DD5.1.H.264", "H.264, AC-3"]]) {
+    startPlaybackHistory({ url: "https://fixture.invalid/play", name }, storage);
+    await tracePlaybackRead("https://fixture.invalid/play", "check", async () => {
+      throw Object.assign(new Error("downloading"), { reason: "notice" });
+    }).catch(() => {});
+    const text = playbackHistoryLines({ sessionStorage: storage }).join("\n");
+    assert.ok(text.includes(claimed + " |"), text);
+    assert.match(text, /failure clip: downloading/);
+  }
+});

@@ -1,15 +1,16 @@
 import { isUsenetSource, sourceResolution, sourceText } from "./playHere.js";
 import { playabilityProbeUrl } from "./streamPlayability.js";
+import { DELIVERY_NOTICES as NOTICE_NAMES } from "../player/remux/byteSource.js";
 
 const STORAGE_KEY = "nuvio.playback.history";
 const STEPS = { check: "Check", page: "Page player", native: "Browser’s own player", outplayer: "Outplayer", external: "Player app", next: "Next copy" };
 const OUTCOMES = new Set(["opened", "playing", "failed", "cancelled", "handed off", "trying"]);
-const NOTICE_NAMES = new Set(["download_failed", "no_matching_file"]);
+// Release names glue the channels on: "DDP5.1", "AAC2.0".
 const CODECS = [
   [/\b(?:avc|h\.?264|x264)\b/i, "H.264"], [/\b(?:hevc|h\.?265|x265)\b/i, "HEVC"],
-  [/\bav1\b/i, "AV1"], [/\bvp9\b/i, "VP9"], [/\baac\b/i, "AAC"], [/\bopus\b/i, "Opus"],
-  [/\bflac\b/i, "FLAC"], [/\b(?:e-?ac-?3|ddp)\b/i, "E-AC-3"], [/\bac-?3\b/i, "AC-3"],
-  [/\bdts(?:hd)?\b/i, "DTS"], [/\btruehd\b/i, "TrueHD"]
+  [/\bav1\b/i, "AV1"], [/\bvp9\b/i, "VP9"], [/\baac(?=\b|\d)/i, "AAC"], [/\bopus(?=\b|\d)/i, "Opus"],
+  [/\bflac(?=\b|\d)/i, "FLAC"], [/\b(?:e-?ac-?3|ddp(?=\b|\d|a)|dd\+)/i, "E-AC-3"], [/\b(?:ac-?3\b|dd(?=\d))/i, "AC-3"],
+  [/\bdts(?:hd)?\b/i, "DTS"], [/\btruehd(?=\b|\d)/i, "TrueHD"]
 ];
 let active;
 
