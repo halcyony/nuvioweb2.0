@@ -142,3 +142,29 @@ test("buffered playback does not cancel a slow search for a working copy", { tim
 
 test("a copy switch uses the latest rewind and pause", { timeout: 5000 }, (t) =>
   checkCopySearch(t, { nextPosition: 300, pauseAfterStart: true }));
+
+test("a paused film whose next copy waits for Play is not taken for a stall", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(PlayerController, "getPlaybackReadyState", () => 1);
+  t.mock.method(PlayerController, "getAlternativePlaybackEngine", () => null);
+  const outcome = (startPaused) => {
+    let searches = 0;
+    PlayerController.playbackStartPaused = startPaused;
+    const screen = createScreen({
+      paused: startPaused,
+      loadingVisible: true,
+      hasPresentedPlaybackFrame: false,
+      schedulePlaybackStallGuard: PlayerScreen.schedulePlaybackStallGuard,
+      markPlaybackPresentedAfterAdvance: () => false,
+      updateMediaSessionPlaybackState() {},
+      tryNextCopy() { searches += 1; return true; }
+    });
+    screen.schedulePlaybackStallGuard = PlayerScreen.schedulePlaybackStallGuard;
+    screen.schedulePlaybackStallGuard({ timeoutMs: 10 });
+    t.mock.timers.tick(10);
+    return { searches, loading: screen.loadingVisible };
+  };
+  t.after(() => { PlayerController.playbackStartPaused = false; });
+  assert.deepEqual(outcome(false), { searches: 1, loading: true });
+  assert.deepEqual(outcome(true), { searches: 0, loading: false });
+});

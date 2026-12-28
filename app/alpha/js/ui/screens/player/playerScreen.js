@@ -11317,10 +11317,14 @@ export const PlayerScreen = {
         this.updateUiTick();
         return;
       }
-      if (readyState >= 3) {
+      // Chosen for a paused film: an iPhone may load nothing before Play, and
+      // that must not use up the other copies.
+      const waitsForPlay = startup && this.paused && PlayerController.playbackStartPaused;
+      if (readyState >= 3 || waitsForPlay) {
         this.loadingVisible = false;
         this.updateLoadingVisibility();
         this.updateUiTick();
+        if (waitsForPlay) this.setControlsVisible(true, { focus: false });
         return;
       }
 
