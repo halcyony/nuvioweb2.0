@@ -98,19 +98,20 @@ export async function tracePlaybackRead(url, stage, run) {
       sawAnswer = true;
       firstRange = range;
     }
-    const directRetry = !first && landed && target === landed && range === firstRange && !Object.hasOwn(entry, "second");
-    if (directRetry) entry.second = null;
+    const directRetry = Boolean(!first && landed && target === landed && range === firstRange);
+    const second = directRetry && !Object.hasOwn(entry, "second");
+    if (second) entry.second = null;
     const answer = await fetchImpl(target, init);
     if (first || directRetry) {
       const status = httpStatus(answer?.status);
       if (first) {
         entry.first = status;
         if (typeof answer?.redirected === "boolean") entry.redirected = answer.redirected;
-        if (answer?.redirected && status === 200) landed = answer.url;
-      } else {
+      } else if (second) {
         entry.second = status;
       }
-      if (status !== null) entry.range = status === 206;
+      landed = answer?.redirected && status === 200 ? answer.url : null;
+      entry.range = status === null ? undefined : status === 206;
       if (status === 206) {
         const total = /^bytes \d+-\d+\/(\d+)$/.exec(answer.headers?.get("content-range") || "")?.[1];
         copy.size = bytes(total) ?? copy.size;

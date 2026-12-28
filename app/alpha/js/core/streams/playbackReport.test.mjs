@@ -81,3 +81,20 @@ test("a response hidden by the browser has no invented status", async () => {
   await history.tracePlaybackRead(url, "check", (wrap) => wrap(async () => ({ status: 0 }))(url, { headers: { Range: "bytes=0-9" } }));
   assert.match(history.playbackHistoryLines({ sessionStorage: storage }).join("\n"), /first answer hidden by the browser/);
 });
+
+test("a third response can honour Range without replacing the reported second status", async () => {
+  const { startPlaybackHistory, tracePlaybackRead, playbackHistoryLines } = await import("./playbackHistory.js");
+  const data = new Map();
+  const storage = { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) };
+  const url = "https://fixture.invalid/play";
+  const first = "https://fixture.invalid/first", second = "https://fixture.invalid/second";
+  startPlaybackHistory({ url }, storage);
+  await tracePlaybackRead(url, "check", async (wrap) => {
+    const send = wrap(async (input) => input === second
+      ? { status: 206, redirected: false }
+      : { status: 200, redirected: true, url: input === url ? first : second });
+    const init = { headers: { Range: "bytes=0-9" } };
+    for (const target of [url, first, second]) await send(target, init);
+  });
+  assert.match(playbackHistoryLines({ sessionStorage: storage }).join("\n"), /first answer 200.*second answer 200.*Range honoured yes/);
+});
