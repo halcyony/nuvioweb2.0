@@ -26,6 +26,7 @@ const REASONS = {
   "video-codec": "Video codec is unsupported",
   cors: "Browser could not fetch the file (network or cross-origin restriction)",
   http: "Server returned an HTTP error",
+  notice: "Server sent a failure clip instead of the film",
   "no-range": "Server did not answer the byte-range request",
   "no-size": "Server did not provide the file size",
   container: "File container not recognized",
