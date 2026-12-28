@@ -147,7 +147,7 @@ function toDeleteKey(item = {}) {
   return key;
 }
 
-async function pullRemoteWatchedItems(profileId) {
+async function pullRemoteWatchedItems(profileId, requireFresh = false) {
   const allRows = [];
   let page = 1;
   while (true) {
@@ -160,6 +160,7 @@ async function pullRemoteWatchedItems(profileId) {
       },
       true
     );
+    if (requireFresh && !Array.isArray(rows)) return null;
     const pageRows = Array.isArray(rows) ? rows : [];
     allRows.push(...pageRows);
     if (pageRows.length < WATCHED_ITEMS_PAGE_SIZE) {
@@ -170,14 +171,14 @@ async function pullRemoteWatchedItems(profileId) {
 }
 
 export const WatchedItemsSyncService = {
-  async pull() {
+  async pull({ requireFresh = false } = {}) {
     try {
       if (!AuthManager.isAuthenticated) {
-        return [];
+        return requireFresh ? null : [];
       }
       const sessionGeneration = AuthManager.getSessionGeneration();
       if (!shouldUseSupabaseWatchProgressSync()) {
-        return [];
+        return requireFresh ? null : [];
       }
       const profileId = resolveProfileId();
       // The local store only: merging in the selected provider's history here
@@ -195,8 +196,9 @@ export const WatchedItemsSyncService = {
         Number(stateBeforeFetch.lastSuccessfulPushAt || 0),
         Number(stateBeforeFetch.lastSuccessfulPullAt || 0)
       );
-      const rows = await pullRemoteWatchedItems(profileId);
-      if (!AuthManager.isSessionCurrent(sessionGeneration)) return [];
+      const rows = await pullRemoteWatchedItems(profileId, requireFresh);
+      if (rows === null) return null;
+      if (!AuthManager.isSessionCurrent(sessionGeneration)) return requireFresh ? null : [];
       const remoteItems = (rows || [])
         .map((row) => mapRemoteItem(row))
         .filter((item) => Boolean(item.contentId));
@@ -215,7 +217,7 @@ export const WatchedItemsSyncService = {
       // built from, so getting it wrong undoes the completion outright.
       const currentLocalItems = await watchedItemsRepository.listLocal();
       if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
-        return localItems;
+        return requireFresh ? null : localItems;
       }
       if (!remoteItems.length && currentLocalItems.length) {
         return currentLocalItems;
@@ -226,7 +228,7 @@ export const WatchedItemsSyncService = {
         reconciledBeforeFetchAt
       );
       if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
-        return localItems;
+        return requireFresh ? null : localItems;
       }
       await watchedItemsRepository.replaceAll(mergedItems, profileId);
       // The two have just agreed. Recorded so the next pull can tell a row that
@@ -235,7 +237,7 @@ export const WatchedItemsSyncService = {
       return mergedItems;
     } catch (error) {
       console.warn("Watched items sync pull failed", error);
-      return [];
+      return requireFresh ? null : [];
     }
   },
 

@@ -1,4 +1,7 @@
 const reports = new Map();
+
+import { playbackRestartLine } from "../player/playbackRestart.js";
+
 const CONTAINERS = { matroska: "Matroska", webm: "WebM", mp4: "MP4" };
 const CODECS = [
   [/^avc[13](?:\.|$)/i, "H.264"], [/^(?:hvc1|hev1)(?:\.|$)/i, "HEVC"],
@@ -103,6 +106,7 @@ export function buildPlaybackReport(url, runtime = globalThis, failedCopies = []
   const available = (value) => value ? "yes" : "no";
   return [
     "Nuvio playback report",
+    ...playbackRestartLine(),
     "Device: " + device + " / " + browser,
     "Media Source: " + available(typeof runtime.MediaSource?.isTypeSupported === "function"),
     "Managed Media Source: " + available(typeof runtime.ManagedMediaSource?.isTypeSupported === "function"),

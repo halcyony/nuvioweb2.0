@@ -484,22 +484,22 @@ export const WatchProgressSyncService = {
   // for it, the merge reads a store that has not learned about the completion
   // yet and hands a stale partial back. The network calls still overlap; only
   // the merge waits.
-  async pull({ watchedItemsReady = null } = {}) {
+  async pull({ watchedItemsReady = null, requireFresh = false } = {}) {
     try {
       if (!AuthManager.isAuthenticated) {
-        return [];
+        return requireFresh ? null : [];
       }
       const sessionGeneration = AuthManager.getSessionGeneration();
       if (!shouldUseSupabaseWatchProgressSync()) {
-        return [];
+        return requireFresh ? null : [];
       }
       const profileId = resolveProfileId();
       const localItems = await watchProgressRepository.getAll();
       if (resolveProfileId() !== profileId) {
-        return localItems;
+        return requireFresh ? null : localItems;
       }
       const rows = await SupabaseApi.rpc(PULL_RPC, { p_profile_id: profileId }, true);
-      if (!AuthManager.isSessionCurrent(sessionGeneration)) return [];
+      if (!AuthManager.isSessionCurrent(sessionGeneration) || (requireFresh && !Array.isArray(rows))) return requireFresh ? null : [];
       const filteredRows = (Array.isArray(rows) ? rows : []).filter((row) => {
         const rowProfile = row?.profile_id ?? row?.profileId ?? null;
         if (rowProfile == null || rowProfile === "") {
@@ -516,7 +516,7 @@ export const WatchProgressSyncService = {
       // is the state this already handles conservatively by keeping the row.
       if (watchedItemsReady) await Promise.resolve(watchedItemsReady).catch(() => {});
       if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
-        return localItems;
+        return requireFresh ? null : localItems;
       }
       const watchedAtByKey = buildWatchedAtByKey(WatchedItemsStore.listForProfile(profileId));
       // Read local again, after the network. The list captured before the pull
@@ -528,13 +528,13 @@ export const WatchProgressSyncService = {
       // happened on the first attempt because the second had no pull in flight.
       const currentLocalItems = await watchProgressRepository.getAll();
       if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
-        return localItems;
+        return requireFresh ? null : localItems;
       }
       const mergedItems = mergeProgressItems(currentLocalItems, snapshotItems, baselineItems, {
         watchedAtByKey
       });
       if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
-        return localItems;
+        return requireFresh ? null : localItems;
       }
       // Stored first, and only then recorded. The baseline is this device's
       // claim about what the cloud holds and what it has taken in; recording it
@@ -551,7 +551,7 @@ export const WatchProgressSyncService = {
       return mergedItems;
     } catch (error) {
       console.warn("Watch progress sync pull failed", error);
-      return [];
+      return requireFresh ? null : [];
     }
   },
 

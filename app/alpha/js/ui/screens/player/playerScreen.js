@@ -100,6 +100,7 @@ import { TrackingScrobbleService } from "../../../data/repository/trackingScrobb
 import { StreamPreferencesStore } from "../../../data/local/streamPreferencesStore.js";
 
 import { buildStreamResumeIdentity } from "../../../core/streams/streamResumeIdentity.js";
+import { armPlaybackRestart, clearPlaybackRestart } from "../../../core/player/playbackRestartCoordinator.js";
 import { TrackPreferencesStore } from "../../../data/local/trackPreferencesStore.js";
 import { describeAudioTrackAvailability } from "../../../core/player/audioTrackAvailability.js";
 import {
@@ -150,7 +151,7 @@ function buildPendingPlaybackRestore(params = {}) {
   if (Number.isFinite(resumePositionMs) && resumePositionMs > 0) {
     return {
       timeSeconds: resumePositionMs / 1000,
-      paused: false,
+      paused: Boolean(params.restartPaused),
       attempts: 0,
       lastAttemptAt: 0
     };
@@ -166,7 +167,7 @@ function buildPendingPlaybackRestore(params = {}) {
       lastAttemptAt: 0
     };
   }
-  return null;
+  return params.restartPaused ? { timeSeconds: 0, paused: true, attempts: 0, lastAttemptAt: 0 } : null;
 }
 
 const AUDIO_TRACK_LANGUAGE_KEY_BY_CODE = {
@@ -4691,6 +4692,7 @@ export const PlayerScreen = {
       if (prepared.handoff) PlayerController.beginExternalPlaybackHandoff?.(prepared.handoff);
       PlayerController.video?.pause?.();
     } else clearExternalPlaybackHandoff();
+    if (requested) clearPlaybackRestart();
     return requested;
   },
 
@@ -6058,6 +6060,22 @@ export const PlayerScreen = {
         reason: "missing-url"
       });
       return;
+    }
+    if (Environment.isBrowser() && !this.offlineObjectUrl && !this.offlineDownloadId) {
+      let lastPositionMs = null;
+      let activityAt = 0;
+      this.noteRestartPlaybackPosition = () => {
+        if (this.pendingPlaybackRestore) return;
+        const positionMs = Math.round(Number(this.getPlaybackCurrentSeconds()) * 1000);
+        if (!Number.isFinite(positionMs) || positionMs < 0) return;
+        if (lastPositionMs !== null && positionMs !== lastPositionMs) activityAt = Date.now();
+        lastPositionMs = positionMs;
+      };
+      armPlaybackRestart(this.params, sourceCandidate, () => ({
+        state: this.hasPresentedPlaybackFrame ? (this.paused ? "paused" : "playing") : "loading",
+        positionMs: lastPositionMs ?? Math.round(Number(this.pendingPlaybackRestore?.timeSeconds || 0) * 1000),
+        activityAt
+      }));
     }
     PlayerController.setStartupPresentationAudioMuted?.(true);
     return Promise.resolve(PlayerController.play(playbackUrl, {
@@ -8706,6 +8724,7 @@ export const PlayerScreen = {
       if (this.isStartupErrorVisible()) {
         return;
       }
+      this.noteRestartPlaybackPosition?.();
       if (!this.pendingPlaybackRestore && PlayerController.notePlaybackRecoveryProgress()) this.endNextCopySearch();
       if (this.loadingVisible && !this.hasPresentedPlaybackFrame) {
         const playbackPresented = this.markPlaybackPresentedAfterAdvance();
@@ -10028,6 +10047,10 @@ export const PlayerScreen = {
   attemptPendingPlaybackRestore({ force = false } = {}) {
     const restore = this.pendingPlaybackRestore;
     if (!restore) {
+      return;
+    }
+    if (restore.paused && restore.timeSeconds === 0 && !restore.progressPercent) {
+      this.finalizePendingPlaybackRestore(restore);
       return;
     }
 
@@ -17906,6 +17929,7 @@ export const PlayerScreen = {
   },
 
   async handlePlaybackEnded() {
+    clearPlaybackRestart();
     // Immediate scrobble stop (may trigger mark-as-watched)
     if (TrackingScrobbleService.isEnabled() && !PlayerController.shouldSuppressOfflineProgress()) {
       TrackingScrobbleService.stop(this.buildScrobbleContext());
@@ -17965,6 +17989,8 @@ export const PlayerScreen = {
   },
 
   cleanup() {
+    clearPlaybackRestart();
+    this.noteRestartPlaybackPosition = null;
     try {
       this.playerRouteActive = false;
       this.externalPlayerChooserDialog?.destroy?.();
