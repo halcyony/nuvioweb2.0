@@ -69,7 +69,7 @@ function writeWatchedStateForProfile(profileId = resolveProfileId(), patch = {})
 
 // Exported for the tests that pin the pull-race rule; the service is the only
 // caller.
-export function mergeWatchedItems(localItems = [], remoteItems = [], reconciledAt = 0) {
+export function mergeWatchedItems(localItems = [], remoteItems = [], reconciledAt = 0, unsentKeys = []) {
   if (!remoteItems.length) {
     return [...localItems];
   }
@@ -112,9 +112,13 @@ export function mergeWatchedItems(localItems = [], remoteItems = [], reconciledA
   // read as a deletion made elsewhere. Skipping the whole pass there dropped
   // every local record instead, which on a device that had just finished an
   // episode is the completion itself.
+  //
+  // A pull alone cannot prove agreement about a mark whose save failed: the
+  // cloud answered without it. Those stay listed as unsent until they are saved.
+  const unsent = new Set(unsentKeys);
   localItems.forEach((item) => {
     const key = watchedItemKey(item);
-    if (!byKey.has(key) && Number(item.watchedAt || 0) > reconciledAt) {
+    if (!byKey.has(key) && (unsent.has(key) || Number(item.watchedAt || 0) > reconciledAt)) {
       byKey.set(key, item);
     }
   });
@@ -225,7 +229,8 @@ export const WatchedItemsSyncService = {
       const mergedItems = mergeWatchedItems(
         currentLocalItems,
         remoteItems,
-        reconciledBeforeFetchAt
+        reconciledBeforeFetchAt,
+        stateBeforeFetch.unsentKeys
       );
       if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
         return requireFresh ? null : localItems;
@@ -233,7 +238,19 @@ export const WatchedItemsSyncService = {
       await watchedItemsRepository.replaceAll(mergedItems, profileId);
       // The two have just agreed. Recorded so the next pull can tell a row that
       // arrived from the cloud from one this device wrote afterwards.
-      writeWatchedStateForProfile(profileId, { lastSuccessfulPullAt: Date.now() });
+      const remoteKeys = new Set(remoteItems.map(watchedItemKey));
+      // A save that went through during the round trip is not in these rows.
+      const savedMeanwhile =
+        watchedStateForProfile(profileId).lastSuccessfulPushAt !== stateBeforeFetch.lastSuccessfulPushAt;
+      writeWatchedStateForProfile(profileId, {
+        lastSuccessfulPullAt: Date.now(),
+        unsentKeys: savedMeanwhile
+          ? []
+          : mergedItems
+              .filter((item) => isNuvioSyncOwnedProgress(item))
+              .map(watchedItemKey)
+              .filter((key) => !remoteKeys.has(key))
+      });
       return mergedItems;
     } catch (error) {
       console.warn("Watched items sync pull failed", error);
@@ -270,7 +287,7 @@ export const WatchedItemsSyncService = {
         { expectedSessionGeneration: sessionGeneration }
       );
       if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
-      writeWatchedStateForProfile(profileId, { lastSuccessfulPushAt: snapshotAt });
+      writeWatchedStateForProfile(profileId, { lastSuccessfulPushAt: snapshotAt, unsentKeys: [] });
       return true;
     } catch (error) {
       console.warn("Watched items sync push failed", error);
@@ -290,7 +307,9 @@ export const WatchedItemsSyncService = {
   async hasUnsyncedItems() {
     try {
       if (!AuthManager.isAuthenticated) return true;
-      const since = Number(watchedStateForProfile().lastSuccessfulPushAt || 0);
+      const state = watchedStateForProfile();
+      if (state.unsentKeys?.length) return true;
+      const since = Number(state.lastSuccessfulPushAt || 0);
       const items = await watchedItemsRepository.listLocal();
       return items.some(
         (item) => isNuvioSyncOwnedProgress(item) && Number(item.watchedAt || 0) > since

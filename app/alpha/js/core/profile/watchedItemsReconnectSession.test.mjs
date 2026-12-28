@@ -132,3 +132,40 @@ test("a watched push pinned to another profile is refused", async () => {
   );
   assert.deepEqual(calls, []);
 });
+
+test("a mark whose save failed outlives any number of reads, and an un-mark elsewhere still counts", async (t) => {
+  switchAccount();
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["Date"], now: 1_790_000_000_000 });
+  const profileId = Number(ProfileManager.getActiveProfileId()) || 1;
+  const saved = new Map([[watchedRow.content_id, watchedRow]]);
+  let failing = true;
+  installCloud((procedure, body) => {
+    if (procedure === "sync_pull_watched_items") return [...saved.values()];
+    if (procedure === "sync_push_watched_items") {
+      if (failing) throw new Error("offline");
+      body.p_items.forEach((item) => saved.set(item.content_id, item));
+    }
+    return [];
+  });
+  const marked = async () => (await watchedItemsRepository.listLocal()).some((item) => item.contentId === "tt-new");
+  await watchedItemsRepository.replaceAll([{ contentId: "tt-new", contentType: "movie", watchedAt: Date.now() }], profileId);
+  for (let sync = 0; sync < 4; sync += 1) {
+    t.mock.timers.tick(120_000);
+    await WatchedItemsSyncService.pull({ requireFresh: true });
+    assert.equal(await marked(), true, `read ${sync + 1}`);
+    assert.equal(await WatchedItemsSyncService.hasUnsyncedItems(), true);
+    assert.equal(await WatchedItemsSyncService.push(), false);
+  }
+  failing = false;
+  assert.equal(await WatchedItemsSyncService.push(), true);
+  assert.equal(await WatchedItemsSyncService.hasUnsyncedItems(), false);
+  t.mock.timers.tick(120_000);
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.equal(await marked(), true);
+  saved.delete("tt-new");
+  t.mock.timers.tick(120_000);
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.equal(await marked(), false);
+});
