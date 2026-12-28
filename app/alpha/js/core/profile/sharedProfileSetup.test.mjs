@@ -148,7 +148,7 @@ test("a server that omits sharing flags preserves the existing choice", async (t
   assert.equal(profile.usesPrimaryPlugins, true);
 });
 
-test("creating a profile with sharing stores only the sharing choice and leaves personal settings at their defaults", async (t) => {
+test("creating a profile with sharing stores the choice and copies look, player and subtitle settings once", async (t) => {
   await installAccount(t);
   let saved;
   const rpc = t.mock.method(SupabaseApi, "rpc", async (name, args) => {
@@ -179,24 +179,22 @@ test("creating a profile with sharing stores only the sharing choice and leaves 
   screen.editorState.name = "Third";
   assert.equal(screen.editorState.shareSetup, false);
   await screen.activateFocusedNode({ dataset: { action: "toggle-share-setup" } });
-  const personal = {
-    player: PlayerSettingsStore.getForProfile("3"),
-    tmdb: TmdbSettingsStore.getForProfile("3"),
-    mdblist: MdbListSettingsStore.getForProfile("3")
-  };
   await screen.submitEditor();
   const profile = (await ProfileManager.getProfiles()).find(({ id }) => id === "3");
   assert.equal(profile.usesPrimaryAddons, true);
   assert.equal(profile.usesPrimaryPlugins, true);
   assert.deepEqual(Object.keys(saved).sort(), ["changeId", "mode", "previousFlags", "version"]);
   assert.equal(saved.mode, "all");
-  assert.deepEqual(TmdbSettingsStore.getForProfile("3"), personal.tmdb);
-  assert.deepEqual(MdbListSettingsStore.getForProfile("3"), personal.mdblist);
-  assert.deepEqual(PlayerSettingsStore.getForProfile("3"), personal.player);
+  assert.equal(TmdbSettingsStore.getForProfile("3").apiKey, "test-main-tmdb");
+  assert.equal(MdbListSettingsStore.getForProfile("3").apiKey, "");
+  assert.equal(PlayerSettingsStore.getForProfile("3").subtitleLanguage, "fr");
   assert.equal(TraktAuthStore.isAuthenticated("3"), false);
   assert.equal(SimklAuthStore.isAuthenticated("3"), false);
-  assert.deepEqual(rpc.mock.calls.map(({ arguments: [name] }) => name), [
+  assert.deepEqual(rpc.mock.calls.map(({ arguments: [name] }) => name).slice(0, 5), [
     "sync_push_profiles", "sync_pull_profile_settings_blob", "sync_push_profile_settings_blob_guarded",
     "sync_pull_profile_settings_blob", "sync_patch_profile"
   ]);
+  PlayerSettingsStore.setForProfile("3", { subtitleStyle: { preferredLanguage: "de" } }, { silentSync: true });
+  await screen.submitEditor();
+  assert.equal(PlayerSettingsStore.getForProfile("3").subtitleLanguage, "de");
 });
