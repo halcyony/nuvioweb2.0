@@ -15,7 +15,11 @@ export class RemuxUnavailableError extends Error {
 const PROBE_BYTES = 64 * 1024;
 const CACHE_ENTRIES = 6;
 const MAX_DIRECT_RETRIES = 2;
-const DELIVERY_NOTICES = new Set(["download_failed", "no_matching_file"]);
+// The clips AIOStreams serves in place of a film (its StaticFiles list).
+const DELIVERY_NOTICES = new Set([
+  "200", "401", "403", "429", "500", "content_proxy_limit_reached", "download_failed", "downloading",
+  "no_matching_file", "payment_required", "store_limit_exceeded", "unavailable_for_legal_reasons"
+]);
 // A phone changes networks and a Usenet read can stall: a film should wait a
 // moment and go on, not stop. About 15 s in all before giving up.
 const RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000];
@@ -37,6 +41,11 @@ function pause(ms, signal) {
 
 function discard(response) {
   response.body?.cancel?.().catch(() => {});
+}
+
+// AbortSignal.throwIfAborted is missing in older TV browsers.
+function stopIfAborted(signal) {
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
 }
 
 async function readRangeBody(response, limit) {
@@ -113,11 +122,11 @@ export async function openHttpSource(
     let target = firstTarget;
     const visited = new Set([target]);
     for (let retry = 0; ; retry += 1) {
-      signal?.throwIfAborted();
+      stopIfAborted(signal);
       const response = await send(target, start, end, signal, method);
       if (signal?.aborted) {
         discard(response);
-        signal.throwIfAborted();
+        stopIfAborted(signal);
       }
       const landed = response.redirected && /^https?:\/\//i.test(response.url)
         ? parseUrl(response.url)

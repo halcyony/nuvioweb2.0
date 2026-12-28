@@ -235,3 +235,23 @@ test("a direct retry cannot consume an oversized partial response", async () => 
   assert.deepEqual(await source.read(65_000, 65_535), FILE.slice(65_000, 65_535));
   assert.deepEqual(cancelled, [link, target]);
 });
+
+test("every AIOStreams failure clip is recognised, also a time-out", async () => {
+  for (const name of ["200", "401", "403", "429", "500", "content_proxy_limit_reached", "download_failed", "downloading",
+    "no_matching_file", "payment_required", "store_limit_exceeded", "unavailable_for_legal_reasons"]) {
+    const { fetchImpl } = safari({ lands: `https://a.example/static/${name}.mp4` });
+    await assert.rejects(openHttpSource("https://a.example/play", { fetchImpl, retryDelaysMs: quick }), { reason: "notice", message: name });
+  }
+});
+
+test("a browser without AbortSignal.throwIfAborted can still read, and cancel", async (t) => {
+  const own = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "throwIfAborted");
+  delete AbortSignal.prototype.throwIfAborted;
+  t.after(() => Object.defineProperty(AbortSignal.prototype, "throwIfAborted", own));
+  const { file, fetchImpl } = safari();
+  const controller = new AbortController();
+  const source = await openHttpSource("https://a.example/play", { fetchImpl, signal: controller.signal, retryDelaysMs: quick });
+  assert.deepEqual(await source.read(200000, 200050), file.slice(200000, 200050));
+  controller.abort();
+  await assert.rejects(source.read(100000, 100050), { name: "AbortError" });
+});
