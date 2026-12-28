@@ -37,6 +37,7 @@ import { skipIntroRepository } from "../../../data/repository/skipIntroRepositor
 import { PlayerSettingsStore } from "../../../data/local/playerSettingsStore.js";
 import { StreamBadgeSettingsStore } from "../../../data/local/streamBadgeSettingsStore.js";
 import { captureFailedPlaybackReport, copyPlaybackReport, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
+import { notePlaybackStep, registerPlaybackCopy } from "../../../core/streams/playbackHistory.js";
 import { playabilityProbeUrl } from "../../../core/streams/streamPlayability.js";
 import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
@@ -4688,6 +4689,7 @@ export const PlayerScreen = {
     }
     const requested = launchBrowserExternalPlayer({ href: prepared.launch.href });
     if (requested) {
+      notePlaybackStep(this.activePlaybackUrl, player === "outplayer" ? "outplayer" : "external");
       if (prepared.handoff) PlayerController.beginExternalPlaybackHandoff?.(prepared.handoff);
       PlayerController.video?.pause?.();
     } else clearExternalPlaybackHandoff();
@@ -8601,6 +8603,7 @@ export const PlayerScreen = {
         TrackingScrobbleService.start(this.buildScrobbleContext());
       }
       this.lastPlaybackErrorAt = 0;
+      notePlaybackStep(this.activePlaybackUrl, PlayerController.playbackEngine === "remux" ? "page" : "native", "playing");
       this.sourcesError = "";
       this.markPlaybackProgress();
       this.paused = false;
@@ -8818,6 +8821,7 @@ export const PlayerScreen = {
       rememberPlaybackReportFailure(this.activePlaybackUrl, reportHttpStatus
         ? { reason: "http", status: reportHttpStatus }
         : { reason: eventDetail.recoveryTimedOut ? "recovery-timeout" : eventDetail.remuxReason || `media-${mediaErrorCode}` });
+      notePlaybackStep(this.activePlaybackUrl, PlayerController.playbackEngine === "remux" ? "page" : "native", "failed");
       // The source this failure belongs to. Every message below reports it, and
       // it was referenced here without ever being declared -- so each branch
       // threw at its first mention instead of showing anything. This handler is
@@ -11001,6 +11005,7 @@ export const PlayerScreen = {
       );
     }
     this.rememberSelectedStreamPreference(streamCandidate);
+    registerPlaybackCopy(streamCandidate, targetUrl);
     await this.playStreamByUrl(targetUrl, {
       ...options,
       mountToken,
@@ -11102,13 +11107,15 @@ export const PlayerScreen = {
       const found = await findNextCopy({
         failed,
         streams: others,
-        probe: probeStreamPlayability,
+        probe: (address, options) => probeStreamPlayability(address, { ...options, recordHistory: true }),
         left: MAX_OTHER_SOURCES - this.copiesTried,
         isCurrent,
         signal,
         onFailed: rememberFailedCopy,
         onTry: (copy) => {
           attempted.push(copy);
+          registerPlaybackCopy(copy);
+          notePlaybackStep(playabilityProbeUrl(copy), "next");
           this.copiesTried += 1;
           this.showCopyStatus(t("player_next_copy", { number: this.copiesTried, most: MAX_OTHER_SOURCES }, "This copy stopped working. Trying another ({{number}} of {{most}})…"));
         }

@@ -140,6 +140,7 @@ test("explicit player launches keep the gesture, follow the progress setting and
       video: { pause: () => calls.push("pause") }
     },
     launchBrowserExternalPlayer: () => { calls.push("request"); return requested; },
+    notePlaybackStep: (_url, step) => calls.push(step),
     clearExternalPlaybackHandoff: () => calls.push("clear")
   });
   const context = { mediaUrl: "https://fixture.invalid/a", source: { url: "https://fixture.invalid/a" } };
@@ -149,7 +150,7 @@ test("explicit player launches keep the gesture, follow the progress setting and
   assert.equal(screen.launchExternalPlayer("infuse"), true);
   assert.equal(preparedOptions.progressMode, "manual");
   assert.equal(preparedOptions.source, context.source);
-  assert.deepEqual(calls, ["prepare", "request", "begin", "pause"]);
+  assert.deepEqual(calls, ["prepare", "request", "external", "begin", "pause"]);
   calls.length = 0;
   requested = false;
   assert.equal(screen.launchExternalPlayer("infuse"), false);
@@ -158,7 +159,9 @@ test("explicit player launches keep the gesture, follow the progress setting and
   // decides whether this site has a relay to send it to.
   settings = { externalPlayerProgress: "automatic", externalReturnMethod: "automation" };
   requested = true;
-  screen.launchExternalPlayer("infuse");
+  calls.length = 0;
+  screen.launchExternalPlayer("outplayer");
+  assert.deepEqual(calls, ["prepare", "request", "outplayer", "begin", "pause"]);
   assert.equal(preparedOptions.progressMode, "automatic");
   assert.equal(preparedOptions.returnMethod, "automation");
 });

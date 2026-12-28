@@ -64,6 +64,7 @@ import {
 } from "../../components/browserStreamSourceCard.js";
 import { resolveBrowserStreamCardClickAction } from "../../components/browserStreamCardClick.js";
 import { captureFailedPlaybackReport, copyPlaybackReport } from "../../../core/streams/playbackReport.js";
+import { notePlaybackStep, registerPlaybackCopy, startPlaybackHistory } from "../../../core/streams/playbackHistory.js";
 import { renderRouteHandoffShell } from "../../components/routeHandoffShell.js";
 import { resolveHandoffReturnRoute } from "../../../core/streams/streamAutoResolve.js";
 import {
@@ -3115,9 +3116,11 @@ export const StreamScreen = {
         onFailed: rememberFailedCopy,
         mustRead: Boolean(globalThis.ManagedMediaSource) || getBrowserExternalPlayerPlatform() === "ios",
         probe: async (url, options) =>
-          (await import("../../../core/player/remux/remuxAudio.js")).probeStreamPlayability(url, options),
+          (await import("../../../core/player/remux/remuxAudio.js")).probeStreamPlayability(url, { ...options, recordHistory: true }),
         onTryOther: (copy) => {
           attempted.push(copy);
+          registerPlaybackCopy(copy);
+          notePlaybackStep(playabilityProbeUrl(copy), "next");
           const label = t("stream_trying_other_source", {}, "That one can't play here. Trying another source…");
           if (!this.setStartingLabel(label)) this.showStreamToast(label);
         }
@@ -3202,7 +3205,10 @@ export const StreamScreen = {
         if (!prepared?.launch?.href) return false;
         const requested = launchBrowserExternalPlayer({ href: prepared.launch.href });
         if (!requested) clearExternalPlaybackHandoff();
-        if (requested) context.onRequested?.();
+        if (requested) {
+          notePlaybackStep(playabilityProbeUrl(selected), player === "outplayer" ? "outplayer" : "external");
+          context.onRequested?.();
+        }
         return requested;
       }
     };
@@ -3241,6 +3247,7 @@ export const StreamScreen = {
     if (!selected) {
       return;
     }
+    if (Environment.isBrowser()) startPlaybackHistory(selected);
     let failedPlaybackReports = [];
     let copiesTried = 0;
     let recoveryRemainingMs;

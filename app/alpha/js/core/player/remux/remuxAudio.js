@@ -11,6 +11,7 @@ import { RemuxSession, canRemuxInThisBrowser, isRemuxTrackPlayable } from "./rem
 import { createEmbeddedSubtitleLoader, listTextSubtitleTracks } from "./mkvSubtitles.js";
 import { classifyStreamProbe } from "../../streams/streamPlayability.js";
 import { rememberPlaybackReport, rememberPlaybackReportFailure } from "../../streams/playbackReport.js";
+import { tracePlaybackRead } from "../../streams/playbackHistory.js";
 
 export { createEmbeddedSubtitleLoader, listTextSubtitleTracks };
 
@@ -106,8 +107,14 @@ function isCommentary(track) {
  */
 export async function openForPlayback(
   url,
-  { fetchImpl, signal, onRetry, openSource = openHttpSource, canTranscode = canTranscodeInThisBrowser } = {}
+  { fetchImpl = globalThis.fetch, signal, onRetry, openSource = openHttpSource, canTranscode = canTranscodeInThisBrowser } = {}
 ) {
+  return tracePlaybackRead(url, "page", (wrap) =>
+    openForPlaybackInternal(url, { fetchImpl: wrap(fetchImpl), signal, onRetry, openSource, canTranscode })
+  );
+}
+
+async function openForPlaybackInternal(url, { fetchImpl, signal, onRetry, openSource, canTranscode }) {
   if (!canRemuxInThisBrowser()) throw new RemuxUnavailableError("no-mse");
   const source = await openSource(url, { fetchImpl, signal, onRetry });
   const container = sniffContainer(await source.read(0, Math.min(source.size, 64)));
@@ -205,7 +212,10 @@ function budgetedFetch(fetchImpl, signal, budget) {
  */
 export async function probeStreamPlayability(url, options = {}) {
   try {
-    const probe = await readStreamPlayability(url, options);
+    const probe = options.recordHistory
+      ? await tracePlaybackRead(url, "check", (wrap) =>
+        readStreamPlayability(url, { ...options, fetchImpl: wrap(options.fetchImpl ?? globalThis.fetch) }))
+      : await readStreamPlayability(url, options);
     if (!options.signal?.aborted) rememberPlaybackReport(url, probe, classifyStreamProbe(probe)?.reason);
     return probe;
   } catch (error) {

@@ -1,3 +1,5 @@
+import { playbackHistoryLines } from "./playbackHistory.js";
+
 const reports = new Map();
 const CONTAINERS = { matroska: "Matroska", webm: "WebM", mp4: "MP4" };
 const CODECS = [
@@ -108,7 +110,8 @@ export function buildPlaybackReport(url, runtime = globalThis, failedCopies = []
     "Managed Media Source: " + available(typeof runtime.ManagedMediaSource?.isTypeSupported === "function"),
     "AudioEncoder: " + available(typeof runtime.AudioEncoder === "function"),
     ...reportFields(report, "Source has not been checked"),
-    ...failedCopies.flatMap((copy, index) => ["", "Failed copy " + (index + 1), ...reportFields(copy, "Playback failed")])
+    ...failedCopies.flatMap((copy, index) => ["", "Failed copy " + (index + 1), ...reportFields(copy, "Playback failed")]),
+    ...playbackHistoryLines(runtime)
   ].join("\n");
 }
 

@@ -1,0 +1,172 @@
+import { isUsenetSource, sourceResolution, sourceText } from "./playHere.js";
+import { playabilityProbeUrl } from "./streamPlayability.js";
+
+const STORAGE_KEY = "nuvio.playback.history";
+const STEPS = { check: "Check", page: "Page player", native: "Browser’s own player", outplayer: "Outplayer", external: "Player app", next: "Next copy" };
+const OUTCOMES = new Set(["opened", "playing", "failed", "cancelled", "handed off", "trying"]);
+const NOTICE_NAMES = new Set(["download_failed", "no_matching_file"]);
+const CODECS = [
+  [/\b(?:avc|h\.?264|x264)\b/i, "H.264"], [/\b(?:hevc|h\.?265|x265)\b/i, "HEVC"],
+  [/\bav1\b/i, "AV1"], [/\bvp9\b/i, "VP9"], [/\baac\b/i, "AAC"], [/\bopus\b/i, "Opus"],
+  [/\bflac\b/i, "FLAC"], [/\b(?:e-?ac-?3|ddp)\b/i, "E-AC-3"], [/\bac-?3\b/i, "AC-3"],
+  [/\bdts(?:hd)?\b/i, "DTS"], [/\btruehd\b/i, "TrueHD"]
+];
+let active;
+
+function storageFor(runtime = globalThis) {
+  try {
+    return runtime.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function save(history) {
+  if (history !== active) return;
+  try {
+    const used = new Set(history.steps.map((step) => step.copy));
+    const sources = [...history.sources.values()].filter((source) => used.has(source.number));
+    history.storage?.setItem(STORAGE_KEY, JSON.stringify({ steps: history.steps, sources, result: history.result }));
+  } catch {
+    // Diagnostics stay available in memory if storage is restricted.
+  }
+}
+
+function bytes(value) {
+  const size = Number(value);
+  return Number.isSafeInteger(size) && size > 0 ? size : null;
+}
+
+export function startPlaybackHistory(stream, storage = storageFor()) {
+  active = { storage, sources: new Map(), steps: [], result: null };
+  registerPlaybackCopy(stream);
+  save(active);
+}
+
+export function registerPlaybackCopy(stream, url = playabilityProbeUrl(stream)) {
+  if (!active || !url || active.sources.has(url)) return;
+  const text = sourceText(stream);
+  active.sources.set(url, {
+    number: active.sources.size + 1,
+    resolution: sourceResolution(stream),
+    codecs: CODECS.flatMap(([pattern, label]) => pattern.test(text) ? [label] : []),
+    size: bytes(stream?.raw?.behaviorHints?.videoSize ?? stream?.behaviorHints?.videoSize),
+    usenet: isUsenetSource(stream)
+  });
+}
+
+function createStep(url, stage, outcome) {
+  const copy = active?.sources.get(url);
+  if (!copy || !Object.hasOwn(STEPS, stage)) return null;
+  const entry = { copy: copy.number, stage, outcome };
+  active.steps.push(entry);
+  if (active.steps.length > 20) active.steps.shift();
+  return { history: active, entry, copy };
+}
+
+export function notePlaybackStep(url, stage, outcome = "trying") {
+  const last = active?.steps.at(-1);
+  const number = active?.sources.get(url)?.number;
+  if (last?.copy === number && last?.stage === stage && last?.outcome === outcome) return;
+  const step = createStep(url, stage, outcome);
+  if (!step) return;
+  if (stage === "native") step.entry.first = null;
+  if (stage === "outplayer" || stage === "external") {
+    step.entry.outcome = "handed off";
+    active.result = { copy: number, stage };
+  } else if (outcome === "playing" || outcome === "failed") {
+    active.result = { copy: number, stage, outcome };
+  }
+  save(active);
+}
+
+function httpStatus(value) {
+  return Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
+}
+
+export async function tracePlaybackRead(url, stage, run) {
+  const step = createStep(url, stage);
+  if (!step) return run((fetchImpl) => fetchImpl);
+  const { history, entry, copy } = step;
+  const start = Date.now();
+  entry.first = null;
+  let firstRange, landed, sawAnswer;
+  const wrap = (fetchImpl) => async (target, init) => {
+    const range = init?.headers?.Range;
+    const first = !sawAnswer && Boolean(range);
+    if (first) {
+      sawAnswer = true;
+      firstRange = range;
+    }
+    const directRetry = !first && landed && target === landed && range === firstRange && !Object.hasOwn(entry, "second");
+    if (directRetry) entry.second = null;
+    const answer = await fetchImpl(target, init);
+    if (first || directRetry) {
+      const status = httpStatus(answer?.status);
+      if (first) {
+        entry.first = status;
+        if (typeof answer?.redirected === "boolean") entry.redirected = answer.redirected;
+        if (answer?.redirected && status === 200) landed = answer.url;
+      } else {
+        entry.second = status;
+      }
+      if (status !== null) entry.range = status === 206;
+      if (status === 206) {
+        const total = /^bytes \d+-\d+\/(\d+)$/.exec(answer.headers?.get("content-range") || "")?.[1];
+        copy.size = bytes(total) ?? copy.size;
+      }
+    }
+    return answer;
+  };
+  try {
+    const result = await run(wrap);
+    entry.outcome = "opened";
+    return result;
+  } catch (error) {
+    entry.outcome = error?.name === "AbortError" ? "cancelled" : "failed";
+    if (error?.reason === "notice") entry.notice = NOTICE_NAMES.has(error.message) ? error.message : "unknown";
+    throw error;
+  } finally {
+    entry.elapsed = Math.max(0, Date.now() - start);
+    save(history);
+  }
+}
+
+export function playbackHistoryLines(runtime = globalThis) {
+  const storage = storageFor(runtime);
+  let history;
+  try {
+    history = active && active.storage === storage
+      ? { ...active, sources: [...active.sources.values()] }
+      : JSON.parse(storage?.getItem(STORAGE_KEY) || "null");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(history?.steps) || !Array.isArray(history.sources) || !history.steps.length) return [];
+  const status = (value) => httpStatus(value) ?? "hidden by the browser";
+  const lines = history.steps.slice(-20).flatMap((step) => {
+    const stage = Object.hasOwn(STEPS, step?.stage) ? STEPS[step.stage] : null;
+    const copy = history.sources.find((source) => source?.number === step?.copy);
+    if (!stage || !copy || !Number.isSafeInteger(copy.number) || copy.number < 1) return [];
+    const codecs = CODECS.map(([, name]) => name).filter((name) => Array.isArray(copy.codecs) && copy.codecs.includes(name));
+    const picture = [2160, 1080, 720, 576, 480].includes(copy.resolution) ? `${copy.resolution}p` : "unknown";
+    const details = [
+      Object.hasOwn(step, "first") ? "first answer " + status(step.first) : "",
+      typeof step.redirected === "boolean" ? "redirected " + (step.redirected ? "yes" : "no") : "",
+      Object.hasOwn(step, "second") ? "second answer " + status(step.second) : "",
+      typeof step.range === "boolean" ? "Range honoured " + (step.range ? "yes" : "no") : "",
+      step.notice ? "failure clip: " + (NOTICE_NAMES.has(step.notice) ? step.notice : "unknown") : "",
+      Number.isSafeInteger(step.elapsed) && step.elapsed >= 0 ? step.elapsed + " ms" : "",
+      OUTCOMES.has(step.outcome) ? step.outcome : ""
+    ].filter(Boolean);
+    return [`copy ${copy.number} | claimed ${picture} ${codecs.join(", ") || "unknown codecs"} | ${bytes(copy.size) ?? "unknown"} bytes | ${copy.usenet === true ? "Usenet" : "other"} | ${[stage, ...details].join(", ")}`];
+  });
+  const result = history.result;
+  if (Number.isSafeInteger(result?.copy) && result.copy > 0) {
+    if (result.stage === "outplayer") lines.push(`Handed to Outplayer: copy ${result.copy}`);
+    else if (result.stage === "external") lines.push(`Handed to player app: copy ${result.copy}`);
+    else if (result.outcome === "playing") lines.push(`Playing now: copy ${result.copy} in the page`);
+    else if (result.outcome === "failed") lines.push(`Playback failed: copy ${result.copy}`);
+  }
+  return ["", "Last playback attempt in this tab", ...lines];
+}
