@@ -306,7 +306,7 @@ export const StartupSyncService = {
     }
     const generation = lifecycleGeneration;
     const activeProfileId = ProfileManager.getActiveProfileId();
-    const syncContext = await SyncHydrationState.capture(activeProfileId).catch(() => null);
+    const syncContextPromise = SyncHydrationState.capture(activeProfileId).catch(() => null);
     const dispatchCurrent = (operation) => Promise.resolve().then(() =>
       generation === lifecycleGeneration && isActiveProfile(activeProfileId) ? operation() : null
     );
@@ -393,6 +393,7 @@ export const StartupSyncService = {
           const offset = 4;
           pullResults.collections = settledValue(settled[offset], null);
           pullResults.plugins = settledValue(settled[offset + 1], null);
+          const syncContext = await syncContextPromise;
           const stillOwned = async () =>
             generation === lifecycleGeneration && await SyncHydrationState.isCurrent(syncContext);
           if (syncContext && isActiveProfile(activeProfileId)) {
