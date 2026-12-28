@@ -183,6 +183,10 @@ export const ProfileManager = {
 
   getSetupSharing(profileId = this.getActiveProfileId()) {
     if (String(profileId) === "1") return { addons: false, plugins: false, setup: false };
+    const choice = ProfileSharing.choice(profileId);
+    if (choice?.mode === "all") return { mode: "all", addons: true, plugins: true, setup: true };
+    if (choice?.mode === "off") return { mode: "off", ...choice.previousFlags, setup: false };
+    if (choice?.mode === "newer") return { mode: "newer", addons: false, plugins: false, setup: false };
     const profiles = LocalStore.get(PROFILES_KEY, []);
     const profile = (Array.isArray(profiles) ? profiles : []).find(
       (entry) => String(entry.id ?? entry.profileIndex ?? entry.profile_index) === String(profileId)
@@ -192,3 +196,4 @@ export const ProfileManager = {
     return { addons, plugins, setup: addons && plugins };
   }
 };
+import { ProfileSharing } from "./profileSharing.js";

@@ -74,6 +74,8 @@ export async function resolveAddonProfileId() {
   if (profileId === 1) {
     return 1;
   }
+  const choice = ProfileManager.getSetupSharing(profileId);
+  if (choice.mode) return choice.addons ? 1 : profileId;
 
   const profiles = await ProfileManager.getProfiles();
   const activeProfile = profiles.find((profile) => {
@@ -149,7 +151,8 @@ async function applyRemoteAddonRows(rows, profileId) {
 }
 
 async function restorePendingAddonAdditions(profileId, remoteUrls = []) {
-  if (ProfileManager.getSetupSharing().setup) return remoteUrls;
+  const sharing = ProfileManager.getSetupSharing();
+  if (sharing.setup || (sharing.mode && sharing.addons)) return remoteUrls;
   const pending = pendingLocalSnapshots.get(String(ProfileManager.getActiveProfileId() || "1"));
   if (!pending) return remoteUrls;
   const beforeUrls = pending.before?.urls || [];
@@ -310,7 +313,8 @@ export const LibrarySyncService = {
       if (!AuthManager.isAuthenticated) {
         return false;
       }
-      if (ProfileManager.getSetupSharing().setup) return false;
+      const sharing = ProfileManager.getSetupSharing();
+      if (sharing.setup || (sharing.mode && sharing.addons)) return false;
       const profileId = await resolveAddonProfileId();
       const syncContext = context || (await SyncHydrationState.capture(profileId));
       if (automatic && !(await SyncHydrationState.allowsAutomaticPush(syncContext, "addons"))) {

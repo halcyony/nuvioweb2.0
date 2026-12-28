@@ -39,9 +39,11 @@ Signed in, these lists live on the Nuvio account and are shared with the Nuvio T
 | Collections | Yes | Any edit | `sync_push_collections` blob, the native apps' JSON |
 | Home catalog layout | Yes | Any change | `sync_push_home_catalog_settings`, shared namespace |
 | App settings | Yes | Any change | `sync_push_profile_settings_blob`, `desktop` namespace |
+| Follow the main profile | Yes, per secondary profile | Save in the profile editor | Guarded save to the `web_profile_sharing` namespace |
 
 Limits:
 
+- **Profile sharing in the web client** follows the main profile's add-ons, plugin repositories, collections and catalog row layout. Switching it off restores access to the profile's own setup and its previous add-on and plugin flags. Profile settings, watch history, library, ratings, PINs and sign-ins are personal.
 - **Each push replaces the whole list.** The account API has no merge. If two devices change the same list within one sync cycle, the later push wins.
 - **App settings are shared with the desktop app only.** The account keeps one settings blob per app family. The web app writes the desktop one and never the TV or mobile one, which would overwrite their settings with keys they do not use. It reads the TV one once, to import settings on first use.
 - **Plugin settings stay on this device.** Per-plugin on/off, each plugin's own settings and the proxy have no account field, and may hold tokens.

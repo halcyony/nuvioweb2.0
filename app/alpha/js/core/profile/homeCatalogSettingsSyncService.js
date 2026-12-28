@@ -564,7 +564,8 @@ export const HomeCatalogSettingsSyncService = {
       const remote = await retryRead(() => fetchBestRemotePayload(1, localPayload));
       if (!(await SyncHydrationState.isCurrent(context)) ||
         !CollectionsStore.isHomeShared(profileId)) return false;
-      applyPayload(1, remote?.payload || {}, { rowsOnly: true });
+      if (!remote?.payload) return false;
+      applyPayload(1, remote.payload, { rowsOnly: true });
       return true;
     } catch (error) {
       console.warn("Shared home row settings could not be loaded", error);

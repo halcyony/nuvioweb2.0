@@ -42,6 +42,8 @@ async function resolvePluginProfileId() {
   if (profileId === 1) {
     return 1;
   }
+  const choice = ProfileManager.getSetupSharing(profileId);
+  if (choice.mode) return choice.plugins ? 1 : profileId;
   const profiles = await ProfileManager.getProfiles();
   const activeProfile = profiles.find((profile) => {
     const id = Number(profile?.profileIndex || profile?.id || 1);
@@ -238,6 +240,14 @@ export const PluginSyncService = {
         return { result: SyncPullResult.FAILED, items: localSources };
       }
       const remoteSources = mapRemoteRowsToSources(rows);
+      const sharing = ProfileManager.getSetupSharing();
+      if (sharing.mode && sharing.plugins) {
+        if (profileId !== 1) return { result: SyncPullResult.FAILED, items: localSources };
+        PluginRuntime.saveSources(remoteSources, { shared: true });
+        const result = remoteSources.length ? SyncPullResult.SUCCESS_WITH_DATA : SyncPullResult.SUCCESS_EMPTY;
+        await SyncHydrationState.completePull(syncContext, "plugins", result);
+        return { result, items: remoteSources };
+      }
       // An empty account list only means "removed elsewhere" for repositories
       // this device saw on the account before; with no baseline (a new
       // account, or the first sync after an update) local ones are kept.
@@ -271,7 +281,8 @@ export const PluginSyncService = {
       if (!AuthManager.isAuthenticated) {
         return false;
       }
-      if (ProfileManager.getSetupSharing().setup) return false;
+      const sharing = ProfileManager.getSetupSharing();
+      if (sharing.setup || (sharing.mode && sharing.plugins)) return false;
       const profileId = await resolvePluginProfileId();
       const syncContext = context || (await SyncHydrationState.capture(profileId));
       if (automatic && !(await SyncHydrationState.allowsAutomaticPush(syncContext, "plugins"))) {

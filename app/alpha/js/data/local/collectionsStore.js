@@ -301,8 +301,9 @@ export const CollectionsStore = {
   },
 
   getHomeProfileId(profileId = ProfileManager.getActiveProfileId()) {
-    const { addons, plugins } = ProfileManager.getSetupSharing(profileId);
-    return addons && plugins && !this.getForProfile(profileId).length ? "1" : String(profileId);
+    const { mode, addons, plugins } = ProfileManager.getSetupSharing(profileId);
+    const followsMain = mode === "all" || (!mode && addons && plugins && !this.getForProfile(profileId).length);
+    return followsMain ? "1" : String(profileId);
   },
 
   isHomeShared(profileId = ProfileManager.getActiveProfileId()) {

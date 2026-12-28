@@ -99,6 +99,45 @@ test("an existing customized profile keeps its collections and order, with progr
   assert.equal(push.mock.callCount(), 0);
 });
 
+test("Home refresh follows the main profile with a confirmed choice despite own collections, including a failed refresh", async (t) => {
+  await installAccount(t);
+  CollectionsStore.replaceForProfile("2", [{ id: "own", title: "Own" }], { silentSync: true });
+  await HomeCatalogStore.setForProfile("2", { order: ["collection_own"], disabled: ["collection_own"] }, { silentSync: true });
+  const original = ["collectionsState", "homeCatalogPrefs"].map((key) => JSON.parse(localStorage.getItem(key)).profiles["2"]);
+  const record = { version: 1, mode: "all", changeId: "saved-choice", previousFlags: { addons: true, plugins: true } };
+  let main = "current";
+  let offline = false;
+  const reads = [];
+  t.mock.method(SupabaseApi, "select", async (table, filter) => {
+    if (table === "addons") reads.push(filter);
+    return [];
+  });
+  t.mock.method(SupabaseApi, "rpc", async (name, args) => {
+    if (args.p_platform === "web_profile_sharing") return [{ updated_at: "2026-12-28T00:00:00.123456+00:00", settings_json: record }];
+    if (name === "sync_pull_collections" && Number(args.p_profile_id) === 1) {
+      if (offline) throw new Error("offline");
+      return [{ collections_json: [{ id: main, title: main }] }];
+    }
+    if (name === "sync_pull_home_catalog_settings" && Number(args.p_profile_id) === 1 && !offline) {
+      return [{ settings_json: { items: [{ is_collection: true, collection_id: main, enabled: false, order: 0 }] } }];
+    }
+    return [];
+  });
+  await StartupSyncService.hydrateCriticalHome("2");
+  assert.equal(CollectionsStore.get()[0].id, "current");
+  assert.deepEqual(HomeCatalogStore.get().order, ["collection_current"]);
+  assert.ok(reads.some((filter) => filter.includes("profile_id=eq.1")));
+  main = "updated";
+  await StartupSyncService.hydrateCriticalHome("2");
+  assert.equal(CollectionsStore.get()[0].id, "updated");
+  assert.deepEqual(HomeCatalogStore.get().disabled, ["collection_updated"]);
+  offline = true;
+  await StartupSyncService.hydrateCriticalHome("2");
+  assert.equal(CollectionsStore.get()[0].id, "updated");
+  assert.deepEqual(HomeCatalogStore.get().disabled, ["collection_updated"]);
+  assert.deepEqual(["collectionsState", "homeCatalogPrefs"].map((key) => JSON.parse(localStorage.getItem(key)).profiles["2"]), original);
+});
+
 test("a server that omits sharing flags preserves the existing choice", async (t) => {
   await installAccount(t);
   t.mock.method(SupabaseApi, "rpc", async () => [{ profile_index: 2, name: "Renamed" }]);
@@ -109,9 +148,24 @@ test("a server that omits sharing flags preserves the existing choice", async (t
   assert.equal(profile.usesPrimaryPlugins, true);
 });
 
-test("the profile editor enables sharing by default and copies subtitle preferences only on creation", async (t) => {
+test("creating a profile with sharing stores only the sharing choice and leaves personal settings at their defaults", async (t) => {
   await installAccount(t);
-  t.mock.method(SupabaseApi, "rpc", async () => []);
+  let saved;
+  const rpc = t.mock.method(SupabaseApi, "rpc", async (name, args) => {
+    if (name === "sync_push_profile_settings_blob_guarded") {
+      assert.equal(args.p_profile_id, 3);
+      assert.equal(args.p_platform, "web_profile_sharing");
+      assert.equal(args.p_expected_updated_at, null);
+      saved = args.p_settings_json;
+    }
+    if (name === "sync_pull_profile_settings_blob" && saved) {
+      return [{ settings_json: saved, updated_at: "2026-12-28T00:00:00.123456+00:00" }];
+    }
+    if (name === "sync_patch_profile") {
+      return [{ uses_primary_addons: args.p_uses_primary_addons, uses_primary_plugins: args.p_uses_primary_plugins }];
+    }
+    return [];
+  });
   PlayerSettingsStore.setForProfile("1", { subtitleStyle: { preferredLanguage: "fr" } }, { silentSync: true });
   MdbListSettingsStore.setForProfile("1", { apiKey: "test-main-mdb" }, { silentCredentialSync: true, silentSync: true });
   TmdbSettingsStore.setApiKeyForProfile("1", "test-main-tmdb", { silentCredentialSync: true });
@@ -123,14 +177,26 @@ test("the profile editor enables sharing by default and copies subtitle preferen
   };
   screen.openCreateEditor();
   screen.editorState.name = "Third";
+  assert.equal(screen.editorState.shareSetup, false);
+  await screen.activateFocusedNode({ dataset: { action: "toggle-share-setup" } });
+  const personal = {
+    player: PlayerSettingsStore.getForProfile("3"),
+    tmdb: TmdbSettingsStore.getForProfile("3"),
+    mdblist: MdbListSettingsStore.getForProfile("3")
+  };
   await screen.submitEditor();
   const profile = (await ProfileManager.getProfiles()).find(({ id }) => id === "3");
   assert.equal(profile.usesPrimaryAddons, true);
   assert.equal(profile.usesPrimaryPlugins, true);
-  assert.equal(TmdbSettingsStore.getForProfile("3").apiKey, "test-main-tmdb");
-  assert.equal(MdbListSettingsStore.getForProfile("3").apiKey, "");
+  assert.deepEqual(Object.keys(saved).sort(), ["changeId", "mode", "previousFlags", "version"]);
+  assert.equal(saved.mode, "all");
+  assert.deepEqual(TmdbSettingsStore.getForProfile("3"), personal.tmdb);
+  assert.deepEqual(MdbListSettingsStore.getForProfile("3"), personal.mdblist);
+  assert.deepEqual(PlayerSettingsStore.getForProfile("3"), personal.player);
   assert.equal(TraktAuthStore.isAuthenticated("3"), false);
   assert.equal(SimklAuthStore.isAuthenticated("3"), false);
-  PlayerSettingsStore.setForProfile("1", { subtitleStyle: { preferredLanguage: "de" } }, { silentSync: true });
-  assert.equal(PlayerSettingsStore.getForProfile("3").subtitleLanguage, "fr");
+  assert.deepEqual(rpc.mock.calls.map(({ arguments: [name] }) => name), [
+    "sync_push_profiles", "sync_pull_profile_settings_blob", "sync_push_profile_settings_blob_guarded",
+    "sync_pull_profile_settings_blob", "sync_patch_profile"
+  ]);
 });
