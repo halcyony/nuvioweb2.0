@@ -8,18 +8,22 @@ on:
   push:
     branches: [custom/setup]
     paths: ['app/**', 'tests/**', 'deploy/own/**', '.github/workflows/own-release.yml']
+  # The same tests before a merge; nothing is built or published for a pull request.
+  pull_request:
+    branches: [custom/setup]
+    paths: ['app/**', 'tests/**', 'deploy/own/**', '.github/workflows/own-release.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: own-release
+  group: own-release${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.number) || '' }}
   cancel-in-progress: false
 
 jobs:
   test:
-    if: github.ref == 'refs/heads/custom/setup'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/custom/setup'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -49,6 +53,7 @@ jobs:
 
   release:
     needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/custom/setup'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     permissions:
