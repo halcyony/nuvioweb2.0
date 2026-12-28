@@ -207,3 +207,11 @@ test("an unusable cache reports no locks rather than failing", async () => {
     }
   );
 });
+
+test("only a caller that asks for a fresh answer can get none", async () => {
+  await withProfileGlobals({ localStorage: createLocalStorage(), authenticated: true, rpc: async () => LOCKED_ROWS }, async (service) => {
+    // The session is not current here: a normal reader still learns of the lock.
+    assert.equal((await service.pullProfileLockStates())["2"], true);
+    assert.equal(await service.pullProfileLockStates({ requireFresh: true }), null);
+  });
+});

@@ -250,7 +250,9 @@ export const ProfileSyncService = {
       }
       const generation = AuthManager.getSessionGeneration();
       const rows = await SupabaseApi.rpc(PULL_LOCKS_RPC, {}, true);
-      if (!AuthManager.isSessionCurrent(generation) || (requireFresh && !Array.isArray(rows))) return null;
+      // Only the restart asks for a fresh answer or none. Everyone else reads
+      // null as "no PIN anywhere", so they always get the locks.
+      if (requireFresh && (!AuthManager.isSessionCurrent(generation) || !Array.isArray(rows))) return null;
       const states = (Array.isArray(rows) ? rows : []).reduce((accumulator, row) => {
         const profileIndex = Number(row?.profile_index ?? row?.profileIndex ?? row?.id ?? 0);
         if (Number.isFinite(profileIndex) && profileIndex > 0) {

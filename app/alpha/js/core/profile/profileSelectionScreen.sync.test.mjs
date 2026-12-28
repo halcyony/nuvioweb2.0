@@ -26,6 +26,7 @@ async function loadScreen(dependencies) {
           ["profileSyncService.js", ["ProfileSyncService"]],
           ["phoneSetupService.js", ["copyPrimaryProfileSettings"]],
           ["startupSyncService.js", ["StartupSyncService"]],
+          ["playbackRestartCoordinator.js", ["consumePlaybackRestartPin", "restartPlaybackRoute"]],
           ["screen.js", ["ScreenUtils"]], ["avatarRepository.js", ["AvatarRepository"]],
           ["index.js", ["I18n"]], ["nuvioDialog.js", ["NuvioDialog"]],
           ["detailWatchedEnrichmentService.js", ["detailWatchedEnrichmentService"]],
@@ -82,6 +83,8 @@ async function fixture(t, { current = true } = {}) {
     },
     detailWatchedEnrichmentService: { invalidateAllCache: () => {} },
     renderLoadingIndicator: () => "",
+    consumePlaybackRestartPin: () => null,
+    restartPlaybackRoute: async () => false,
     resolveExperienceRoute: async () => "home",
     HomeScreen: { initialLoadPromise: paint.promise }
   };
