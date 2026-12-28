@@ -14,6 +14,12 @@ export class RemuxUnavailableError extends Error {
 
 const PROBE_BYTES = 64 * 1024;
 const CACHE_ENTRIES = 6;
+const MAX_DIRECT_RETRIES = 2;
+// The clips AIOStreams serves in place of a film (its StaticFiles list).
+const DELIVERY_NOTICES = new Set([
+  "200", "401", "403", "429", "500", "content_proxy_limit_reached", "download_failed", "downloading",
+  "no_matching_file", "payment_required", "store_limit_exceeded", "unavailable_for_legal_reasons"
+]);
 // A phone changes networks and a Usenet read can stall: a film should wait a
 // moment and go on, not stop. About 15 s in all before giving up.
 const RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000];
@@ -33,6 +39,50 @@ function pause(ms, signal) {
   });
 }
 
+function discard(response) {
+  response.body?.cancel?.().catch(() => {});
+}
+
+// AbortSignal.throwIfAborted is missing in older TV browsers.
+function stopIfAborted(signal) {
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
+}
+
+async function readRangeBody(response, limit) {
+  const reader = response.body?.getReader?.();
+  if (!reader) return new Uint8Array(await response.arrayBuffer()).subarray(0, limit);
+  const bytes = new Uint8Array(limit);
+  let received = 0;
+  try {
+    while (received < limit) {
+      const { done, value } = await reader.read();
+      if (done) return bytes.subarray(0, received);
+      const remaining = limit - received;
+      bytes.set(value.subarray(0, remaining), received);
+      received += Math.min(value.length, remaining);
+    }
+    // Even a 206 can contain more bytes than the requested range.
+    void reader.cancel().catch(() => {});
+    return bytes;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function parseUrl(address) {
+  try {
+    return new URL(address);
+  } catch {
+    return null;
+  }
+}
+
+function noticeName(target, original) {
+  if (target?.origin !== original?.origin) return "";
+  const name = /^\/static\/([\w-]+)\.mp4$/.exec(target?.pathname || "")?.[1];
+  return DELIVERY_NOTICES.has(name) ? name : "";
+}
+
 function parseTotalSize(contentRange) {
   const match = /\/(\d+)\s*$/.exec(String(contentRange || ""));
   return match ? Number(match[1]) : NaN;
@@ -41,7 +91,8 @@ function parseTotalSize(contentRange) {
 /**
  * Opens `url` for ranged reads. Throws RemuxUnavailableError with reason
  * "cors" (fetch refused, usually missing Access-Control-Allow-Origin),
- * "http" (bad status), "no-range" (server ignored Range) or "no-size".
+ * "http" (bad status), "notice" (a clip that explains a failure came instead
+ * of the film), "no-range" (server ignored Range) or "no-size".
  */
 export async function openHttpSource(
   url,
@@ -53,15 +104,57 @@ export async function openHttpSource(
   // After the first answer, read from where the link led: a link that only
   // redirects should not have to work out the file again for every read.
   let address = url;
-  const request = (start, end, signal, method = "GET") =>
-    fetchImpl(address, {
+  const original = parseUrl(url);
+  const send = (target, start, end, signal, method) =>
+    fetchImpl(target, {
       method,
       mode: "cors",
       credentials: "omit",
       cache: "no-store",
       signal,
-      headers: method === "HEAD" ? { ...headers } : { ...headers, Range: `bytes=${start}-${end}` }
+      headers: {
+        ...(target === url || parseUrl(target)?.origin === original?.origin ? headers : {}),
+        ...(method === "HEAD" ? {} : { Range: `bytes=${start}-${end}` })
+      }
     });
+  const request = async (start, end, signal, method = "GET", firstTarget = address) => {
+    const previousAddress = address;
+    let target = firstTarget;
+    const visited = new Set([target]);
+    for (let retry = 0; ; retry += 1) {
+      stopIfAborted(signal);
+      const response = await send(target, start, end, signal, method);
+      if (signal?.aborted) {
+        discard(response);
+        stopIfAborted(signal);
+      }
+      const landed = response.redirected && /^https?:\/\//i.test(response.url)
+        ? parseUrl(response.url)
+        : null;
+      const notice = noticeName(landed, original);
+      if (notice) {
+        discard(response);
+        throw new RemuxUnavailableError("notice", notice);
+      }
+      if (method !== "GET") return response;
+      if (response.status !== 200) {
+        if (response.status === 206) {
+          if (address === previousAddress) address = landed?.href ?? target;
+        } else {
+          discard(response);
+        }
+        return response;
+      }
+      // Some browsers follow redirects without Range. Cancel the full response
+      // before reissuing the range at the final URL.
+      discard(response);
+      if (!landed || retry >= MAX_DIRECT_RETRIES || visited.has(landed.href)) {
+        throw new RemuxUnavailableError("no-range");
+      }
+      target = landed.href;
+      visited.add(target);
+    }
+  };
 
   const controller = new AbortController();
   const opening = combineAbortSignals(controller.signal, sourceSignal);
@@ -75,20 +168,15 @@ export async function openHttpSource(
       if (error instanceof RemuxUnavailableError || opening.signal.aborted) throw error;
       throw new RemuxUnavailableError("cors", String(error?.message || error));
     }
-    if (response.status === 200) {
-      controller.abort();
-      throw new RemuxUnavailableError("no-range");
-    }
     if (response.status !== 206) throw new RemuxUnavailableError("http", `HTTP ${response.status}`);
-    if (response.redirected && /^https?:\/\//i.test(String(response.url || ""))) address = response.url;
     size = parseTotalSize(response.headers.get("content-range"));
-    head = new Uint8Array(await response.arrayBuffer());
+    head = await readRangeBody(response, PROBE_BYTES);
     if (!Number.isFinite(size)) {
       try {
         const headResponse = await request(0, 0, opening.signal, "HEAD");
         size = Number(headResponse.headers.get("content-length"));
       } catch (error) {
-        if (opening.signal.aborted) throw error;
+        if (opening.signal.aborted || error?.reason === "notice") throw error;
         size = NaN;
       }
     }
@@ -129,11 +217,13 @@ export async function openHttpSource(
       try {
         let result;
         let bytes;
+        let readAddress;
         for (let attempt = 0; ; attempt += 1) {
           try {
-            result = await request(from, to - 1, signal);
+            readAddress = address;
+            result = await request(from, to - 1, signal, "GET", readAddress);
             if (result.status >= 500 || result.status === 429) throw new Error(`Range read failed with HTTP ${result.status}`);
-            bytes = result.status === 206 ? new Uint8Array(await result.arrayBuffer()) : null;
+            bytes = result.status === 206 ? await readRangeBody(result, to - from) : null;
             if (bytes && bytes.length < to - from) throw new Error("Range read ended early");
             break;
           } catch (error) {
@@ -142,21 +232,18 @@ export async function openHttpSource(
             await pause(retryDelaysMs[attempt], signal);
           }
         }
-        if (address !== url && [401, 403, 404, 410].includes(result.status)) {
+        if (readAddress !== url && [401, 403, 404, 410].includes(result.status)) {
           // The redirect target has expired: ask the original link again.
-          address = url;
-          result = await request(from, to - 1, signal);
-          bytes = null;
-          if (result.redirected && result.url) address = result.url;
+          result = await request(from, to - 1, signal, "GET", address === readAddress ? url : address);
         }
-        if (result.status !== 206 && !(result.status === 200 && from === 0 && to === size)) {
+        if (result.status !== 206) {
           throw new Error(`Range read failed with HTTP ${result.status}`);
         }
-        bytes ||= new Uint8Array(await result.arrayBuffer());
-        const exact = bytes.length > to - from ? bytes.subarray(0, to - from) : bytes;
-        if (to - from <= 256 * 1024) remember(from, exact);
+        bytes ||= await readRangeBody(result, to - from);
+        if (bytes.length < to - from) throw new Error("Range read ended early");
+        if (to - from <= 256 * 1024) remember(from, bytes);
         succeeded = true;
-        return exact;
+        return bytes;
       } finally {
         dispose();
         finishRetry?.(succeeded);
