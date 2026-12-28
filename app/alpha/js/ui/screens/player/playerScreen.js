@@ -10801,6 +10801,7 @@ export const PlayerScreen = {
       isHlsPlayback: this.isCurrentSourceLikelyHls(streamUrl, sourceCandidate)
     });
 
+    const hadPresentedFrame = this.hasPresentedPlaybackFrame;
     this.hasPresentedPlaybackFrame = false;
     this.startupPlaybackBaselineSeconds = null;
     this.startupPlaybackHasAdvanced = false;
@@ -10823,10 +10824,12 @@ export const PlayerScreen = {
       );
       const hasUsefulCurrentPosition =
         Number.isFinite(restoreTimeSeconds) && restoreTimeSeconds > 1;
-      if (!(hasExistingResumeRestore && !hasUsefulCurrentPosition)) {
+      if (!(hasExistingResumeRestore && !hasUsefulCurrentPosition && !hadPresentedFrame)) {
         this.pendingPlaybackRestore = {
           timeSeconds: Number.isFinite(restoreTimeSeconds) ? restoreTimeSeconds : 0,
-          paused: Boolean(this.paused || video?.paused),
+          paused: preserveRecovery
+            ? Boolean((hadPresentedFrame && this.paused) || this.pendingPlaybackRestore?.paused)
+            : Boolean(this.paused || video?.paused),
           attempts: 0,
           lastAttemptAt: 0
         };
@@ -10881,6 +10884,7 @@ export const PlayerScreen = {
     const playbackContext = {
       ...this.buildPlaybackContext(sourceCandidate),
       forceEngine,
+      startPaused: preserveRecovery && Boolean(this.pendingPlaybackRestore?.paused),
       preserveRecovery: preserveRecovery || Boolean(forceEngine)
     };
     const startPlaybackBeforeAncillaryProbes = Boolean(didReplaceBrowserMediaSession);
@@ -10905,7 +10909,7 @@ export const PlayerScreen = {
         sourceCandidate
       });
     }
-    this.paused = false;
+    this.paused = playbackContext.startPaused;
     this.refreshTrackDialogs();
     this.updateUiTick();
     this.setControlsVisible(true, { focus: false });
@@ -11098,15 +11102,10 @@ export const PlayerScreen = {
     this.markPlaybackSourceFailed(url);
     const controller = new AbortController();
     const { signal, dispose: disposeSignal } = combineAbortSignals(recoverySignal, controller.signal);
-    const search = { giveUp, wasPaused: Boolean(this.paused) && this.hasPresentedPlaybackFrame, controller, disposeSignal };
+    const search = { giveUp, controller, disposeSignal };
     this.nextCopySearch = search;
-    const position = () => Math.max(Number(this.getPlaybackCurrentSeconds() || 0), Number(this.pendingPlaybackRestore?.timeSeconds || 0));
-    const stoppedAt = position();
-    const isCurrent = () => {
-      if (signal.aborted || this.nextCopySearch !== search || this.activePlaybackUrl !== url || !this.isActiveMountToken()) return false;
-      // The copy came back to life by itself.
-      return Boolean(search.giveUp) || !this.hasPresentedPlaybackFrame || position() <= stoppedAt + 1;
-    };
+    const isCurrent = () =>
+      !signal.aborted && this.nextCopySearch === search && this.activePlaybackUrl === url && this.isActiveMountToken();
     if (giveUp) {
       this.clearPlaybackStallGuard();
       this.loadingVisible = true;
@@ -11165,9 +11164,7 @@ export const PlayerScreen = {
           this.failedPlaybackReports.push(captureFailedPlaybackReport(playabilityProbeUrl(copy)));
         }
         rememberFailedCopy(failed, "broken");
-        const resumeAt = Math.max(stoppedAt, position());
         void this.playStreamCandidate(next, { preservePlaybackState: true, preserveRecovery: true });
-        this.pendingPlaybackRestore = { ...(this.pendingPlaybackRestore || { attempts: 0, lastAttemptAt: 0 }), paused: search.wasPaused, ...(resumeAt > 1 ? { timeSeconds: resumeAt } : {}) };
       });
     return true;
   },
@@ -11320,10 +11317,14 @@ export const PlayerScreen = {
         this.updateUiTick();
         return;
       }
-      if (readyState >= 3) {
+      // Chosen for a paused film: an iPhone may load nothing before Play, and
+      // that must not use up the other copies.
+      const waitsForPlay = startup && this.paused && PlayerController.playbackStartPaused;
+      if (readyState >= 3 || waitsForPlay) {
         this.loadingVisible = false;
         this.updateLoadingVisibility();
         this.updateUiTick();
+        if (waitsForPlay) this.setControlsVisible(true, { focus: false });
         return;
       }
 

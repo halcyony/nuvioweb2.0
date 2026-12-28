@@ -591,7 +591,7 @@ export const PlayerController = {
   },
 
   resumePlaybackAfterStartupGate() {
-    if (!this.video) {
+    if (!this.video || this.playbackStartPaused) {
       return;
     }
     try {
@@ -635,7 +635,7 @@ export const PlayerController = {
     onRejected = null,
     playToken = null
   } = {}) {
-    if (!this.video || (playToken !== null && playToken !== this.playRequestToken)) {
+    if (!this.video || this.playbackStartPaused || (playToken !== null && playToken !== this.playRequestToken)) {
       return Promise.resolve(false);
     }
 
@@ -697,6 +697,8 @@ export const PlayerController = {
   },
 
   getCurrentTimeSeconds() {
+    // Loading the empty element at the recovery deadline resets currentTime.
+    if (this.recoveryExpiryPosition != null) return this.recoveryExpiryPosition;
     // Between two starts of the same film the element says 0: the viewer's
     // place is where the film goes on, and that is what gets saved.
     const remux = this.remuxAudio;
@@ -769,6 +771,7 @@ export const PlayerController = {
     }
     try {
       this.video.currentTime = seconds;
+      if (this.recoveryExpiryPosition != null) this.recoveryExpiryPosition = seconds;
       if (restoringProgress) {
         this.rememberRestoredProgress(seconds);
       }
@@ -1016,6 +1019,7 @@ export const PlayerController = {
       remainingMs,
       paused: this.playbackRecoveryPaused,
       onExpire: () => {
+        this.recoveryExpiryPosition = this.getCurrentTimeSeconds();
         this.playRequestToken += 1;
         this.teardownAdaptiveInstances();
         this.video.pause();
@@ -1057,7 +1061,9 @@ export const PlayerController = {
 
   notePlaybackRecoveryProgress() {
     if (!this.playbackRecovery || this.playbackRecovery.signal.aborted || this.video.seeking || this.video.readyState < 3) return false;
-    if (this.remuxAudio?.fromStart && (this.remuxAudio.status !== "ready" || this.remuxAudio.retryingReads)) return false;
+    const remux = this.remuxAudio;
+    if (remux?.fromStart && (remux.status !== "ready" || remux.retryingReads ||
+      !remux.session || remux.session.fatal || remux.session.destroyed)) return false;
     const time = this.getCurrentTimeSeconds();
     if (this.recoveryProgressTime == null || time < this.recoveryProgressTime) this.recoveryProgressTime = time;
     if (time <= this.recoveryProgressTime + 1) return false;
@@ -2114,7 +2120,8 @@ export const PlayerController = {
       offlinePlayback = false,
       canRecoverPlayback = false,
       recoveryRemainingMs,
-      preserveRecovery = false
+      preserveRecovery = false,
+      startPaused = false
     } = {}
   ) {
     if (!this.video) return;
@@ -2127,6 +2134,8 @@ export const PlayerController = {
       this.setPlaybackRecoveryPaused(false);
     }
     this.canRecoverPlayback = canRecoverPlayback;
+    this.playbackStartPaused = startPaused;
+    if (startPaused) this.setPlaybackRecoveryPaused(true);
     this.recoveryProgressTime = null;
     if (this.beginPlaybackRecovery(recoveryRemainingMs)?.aborted) return;
 
@@ -2134,6 +2143,7 @@ export const PlayerController = {
     if (!this.isPlaybackRequestActive(playToken)) {
       return;
     }
+    this.recoveryExpiryPosition = null;
 
     // Starting a new built-in playback session is an intentional local-player
     // action. Any stale protection left by an earlier external handoff must
@@ -2247,8 +2257,8 @@ export const PlayerController = {
       this.startRemuxAudioProbe(url, requestHeaders, sourceType || null);
     }
 
-    this.isPlaying = true;
-    this.startProgressSaveTimer();
+    this.isPlaying = !this.playbackStartPaused;
+    if (this.isPlaying) this.startProgressSaveTimer();
   },
 
   // Only active playback needs periodic saves. Pausing or handing off leaves
@@ -2287,6 +2297,7 @@ export const PlayerController = {
   resume() {
     if (!this.video) return;
 
+    this.playbackStartPaused = false;
     this.setPlaybackRecoveryPaused(false);
 
     // A user explicitly resumed the built-in player after an external return.
@@ -2322,6 +2333,7 @@ export const PlayerController = {
       ? this.flushCurrentProgress({ forceCloudSync, allowCloudSync })
       : Promise.resolve(false);
     if (!this.playbackSessionActive) {
+      this.recoveryExpiryPosition = null;
       this.stopProgressSaveTimer();
       return flushPromise;
     }
@@ -2334,6 +2346,7 @@ export const PlayerController = {
     // actually changes -- so a report left to route cleanup runs after
     // video.load() has reset currentTime, and has no position left to send.
     this.scrobbleTerminalReport();
+    this.recoveryExpiryPosition = null;
 
     try {
       this.video.pause();

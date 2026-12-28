@@ -131,7 +131,7 @@ test("buffered frames do not reset recovery while a remux read is still retrying
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   const player = Object.assign(Object.create(PlayerController), {
     canRecoverPlayback: true,
-    remuxAudio: { fromStart: true, status: "ready", retryingReads: 1 },
+    remuxAudio: { fromStart: true, status: "ready", session: {}, retryingReads: 1 },
     video: { readyState: 4, seeking: false },
     getCurrentTimeSeconds: () => 10,
     recoveryProgressTime: 8
@@ -140,6 +140,9 @@ test("buffered frames do not reset recovery while a remux read is still retrying
   assert.equal(player.notePlaybackRecoveryProgress(), false);
   assert.equal(player.beginPlaybackRecovery(), recovery);
   player.remuxAudio.retryingReads = 0;
+  player.remuxAudio.session.destroyed = true;
+  assert.equal(player.notePlaybackRecoveryProgress(), false);
+  player.remuxAudio.session = {};
   assert.equal(player.notePlaybackRecoveryProgress(), true);
 });
 
