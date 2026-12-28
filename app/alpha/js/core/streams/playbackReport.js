@@ -1,3 +1,5 @@
+import { playbackHistoryLines } from "./playbackHistory.js";
+
 const reports = new Map();
 
 import { playbackRestartLine } from "../player/playbackRestart.js";
@@ -27,6 +29,7 @@ const REASONS = {
   "video-codec": "Video codec is unsupported",
   cors: "Browser could not fetch the file (network or cross-origin restriction)",
   http: "Server returned an HTTP error",
+  notice: "Server sent a failure clip instead of the film",
   "no-range": "Server did not answer the byte-range request",
   "no-size": "Server did not provide the file size",
   container: "File container not recognized",
@@ -112,7 +115,8 @@ export function buildPlaybackReport(url, runtime = globalThis, failedCopies = []
     "Managed Media Source: " + available(typeof runtime.ManagedMediaSource?.isTypeSupported === "function"),
     "AudioEncoder: " + available(typeof runtime.AudioEncoder === "function"),
     ...reportFields(report, "Source has not been checked"),
-    ...failedCopies.flatMap((copy, index) => ["", "Failed copy " + (index + 1), ...reportFields(copy, "Playback failed")])
+    ...failedCopies.flatMap((copy, index) => ["", "Failed copy " + (index + 1), ...reportFields(copy, "Playback failed")]),
+    ...playbackHistoryLines(runtime)
   ].join("\n");
 }
 
