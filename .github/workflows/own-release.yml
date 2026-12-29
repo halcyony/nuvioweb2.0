@@ -8,10 +8,10 @@ on:
   push:
     branches: [custom/setup]
     paths: ['app/**', 'tests/**', 'deploy/own/**', '.github/workflows/own-release.yml']
-  # The same tests before a merge; nothing is built or published for a pull request.
+  # The same tests before a merge; nothing is built or published for a pull
+  # request. No path filter: a required check that never runs blocks a merge.
   pull_request:
     branches: [custom/setup]
-    paths: ['app/**', 'tests/**', 'deploy/own/**', '.github/workflows/own-release.yml']
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,8 @@ permissions:
 
 concurrency:
   group: own-release${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.number) || '' }}
-  cancel-in-progress: false
+  # A newer push to a pull request replaces its older run. A release is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
