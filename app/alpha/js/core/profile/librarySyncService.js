@@ -166,13 +166,15 @@ async function restorePendingAddonAdditions(profileId, remoteUrls, context) {
   if (!(await SyncHydrationState.isCurrent(context))) return remoteUrls;
   addonRepository.setAddonEnabledStates(
     mergedUrls
-      .filter((url) => !beforeSet.has(url) || pending.before.enabled?.[url] !== pending.after.enabled?.[url])
+      .filter((url) => (afterSet.has(url) && !beforeSet.has(url)) ||
+        pending.before.enabled?.[url] !== pending.after.enabled?.[url])
       .map((url) => ({ url, enabled: pending.after.enabled?.[url] !== false })),
     { replace: false }
   );
   addonRepository.setAddonDisplayNameOverrides(
     mergedUrls
-      .filter((url) => !beforeSet.has(url) || pending.before.names?.[url] !== pending.after.names?.[url])
+      .filter((url) => (afterSet.has(url) && !beforeSet.has(url)) ||
+        pending.before.names?.[url] !== pending.after.names?.[url])
       .map((url) => ({ url, name: pending.after.names?.[url] || "" })),
     { replace: false }
   );
@@ -243,10 +245,12 @@ export const LibrarySyncService = {
         return { result, items: resolvedUrls };
       } catch (addonsTableError) {
         addonTableMissing = isMissingResourceError(addonsTableError);
-        if (!addonTableMissing) {
-          readError = addonsTableError;
-        }
         console.warn("Addon sync pull addons-table read failed", addonsTableError);
+        if (!addonTableMissing) {
+          recordPullStatus("error", { count: localUrls.length, error: addonsTableError });
+          await SyncHydrationState.completePull(syncContext, "addons", SyncPullResult.FAILED);
+          return { result: SyncPullResult.FAILED, items: localUrls };
+        }
       }
 
       let tvTableMissing = false;

@@ -132,13 +132,15 @@ export const CatalogOrderScreen = {
     const reordered = [...current];
     const moved = reordered.splice(index, 1)[0];
     reordered.splice(nextIndex, 0, moved);
-    HomeCatalogStore.setOrder(reordered);
+    HomeCatalogStore.setOrder(reordered, {
+      move: { key, anchorKey: current[nextIndex], after: direction > 0 }
+    });
     this.focusRow = nextIndex;
     await this.render();
   },
 
-  async toggleItem(disableKey) {
-    HomeCatalogStore.toggleDisabled(disableKey);
+  async toggleItem(key, legacyKey) {
+    HomeCatalogStore.toggleDisabled(key, { legacyKey });
     await this.render();
   },
 
@@ -180,7 +182,7 @@ export const CatalogOrderScreen = {
                     data-row="${index}"
                     data-col="2"
                     data-action="toggle"
-                    data-disable-key="${escapeHtml(item.disableKey)}"
+                    data-key="${escapeHtml(item.key)}" data-disable-key="${escapeHtml(item.disableKey)}"
                     tabindex="-1">${item.isDisabled ? "Enable" : "Disable"}</button>
           </div>
         </article>
@@ -225,7 +227,7 @@ export const CatalogOrderScreen = {
     } else if (action === "down") {
       await this.moveItem(String(current.dataset.key || ""), 1);
     } else if (action === "toggle") {
-      await this.toggleItem(String(current.dataset.disableKey || ""));
+      await this.toggleItem(current.dataset.key, current.dataset.disableKey);
     }
   },
 

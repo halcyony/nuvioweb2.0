@@ -2,6 +2,7 @@ import { addMissingRows } from "../../core/addons/suggestedRowOrder.js";
 import { createProfileScopedStore } from "./profileScopedStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
 import { CollectionsStore } from "./collectionsStore.js";
+import { HomeCatalogSettingsSyncService } from "../../core/profile/homeCatalogSettingsSyncService.js";
 
 const KEY = "homeCatalogPrefs";
 
@@ -55,7 +56,9 @@ function normalizeHomeCatalogPrefs(value = {}) {
 
 const store = createProfileScopedStore({
   key: KEY,
-  normalize: normalizeHomeCatalogPrefs
+  normalize: normalizeHomeCatalogPrefs,
+  seedFromPrimary: false,
+  legacyMigration: "active"
 });
 const changeListeners = new Set();
 
@@ -71,17 +74,6 @@ function notifyChange(profileId, reason) {
       console.warn("Home catalog store change listener failed", error);
     }
   });
-}
-
-function queueHomeCatalogSettingsSync(profileId = null) {
-  return import("../../core/profile/homeCatalogSettingsSyncService.js")
-    .then(({ HomeCatalogSettingsSyncService }) =>
-      HomeCatalogSettingsSyncService.triggerPush(profileId)
-    )
-    .catch((error) => {
-      console.warn("Home catalog settings sync enqueue failed", error);
-      return false;
-    });
 }
 
 export const HomeCatalogStore = {
@@ -118,18 +110,18 @@ export const HomeCatalogStore = {
     ) {
       return Promise.resolve(null);
     }
-    store.replaceForProfile(profileId, next, options);
+    const sync = options.silentSync
+      ? Promise.resolve(null)
+      : HomeCatalogSettingsSyncService.triggerPush(resolvedProfileId, current, next, options.move);
+    store.replaceForProfile(profileId, next, { silentSync: true });
     if (!options.silentNotify) {
       notifyChange(resolvedProfileId, options.reason || "set");
     }
-    if (!options.silentSync) {
-      return queueHomeCatalogSettingsSync(profileId);
-    }
-    return Promise.resolve(null);
+    return sync;
   },
 
-  set(partial, { silentSync = false, silentNotify = false, profileId = null, reason } = {}) {
-    return this.setForProfile(profileId, partial, { silentSync, silentNotify, reason });
+  set(partial, { profileId = null, ...options } = {}) {
+    return this.setForProfile(profileId, partial, options);
   },
 
   isDisabled(key) {
@@ -138,8 +130,9 @@ export const HomeCatalogStore = {
 
   toggleDisabled(key, options = {}) {
     const current = this.get();
-    const disabled = current.disabled.includes(key)
-      ? current.disabled.filter((item) => item !== key)
+    const legacyKey = options.legacyKey ?? key;
+    const disabled = current.disabled.includes(key) || current.disabled.includes(legacyKey)
+      ? current.disabled.filter((item) => item !== key && item !== legacyKey)
       : [...current.disabled, key];
     return this.set({ disabled }, options);
   },

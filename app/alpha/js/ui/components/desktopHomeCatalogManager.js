@@ -106,10 +106,10 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     await rerender();
   };
 
-  const saveOrder = async () => {
+  const saveOrder = async (move = null) => {
     const order = state.items.map((item) => item.key);
     await saveAndSync(
-      () => HomeCatalogStore.setOrder(order),
+      () => HomeCatalogStore.setOrder(order, { move }),
       () => {
         const savedOrder = HomeCatalogStore.get().order || [];
         return order.every((key, index) => savedOrder[index] === key);
@@ -142,7 +142,7 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
 
   const toggleVisibility = async (item) => {
     if (!item?.disableKey) return;
-    const syncResult = HomeCatalogStore.toggleDisabled(item.disableKey);
+    const syncResult = HomeCatalogStore.toggleDisabled(item.key, { legacyKey: item.disableKey });
     await loadItems();
     await saveAndSync(() => syncResult);
   };
@@ -187,12 +187,14 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
   };
 
   const bindDrag = (container) => {
+    let move = null;
     const moveItem = (fromIndex, toIndex) => {
       if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
       if (fromIndex >= state.items.length || toIndex >= state.items.length) return;
       const next = [...state.items];
       const [moved] = next.splice(fromIndex, 1);
       next.splice(toIndex, 0, moved);
+      move = { key: moved.key, anchorKey: state.items[toIndex].key, after: fromIndex < toIndex };
       state.items = next;
     };
     bindListReorderDrag({
@@ -204,7 +206,7 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
       onMove: moveItem,
       onDrop: () => {
         state.orderBefore = null;
-        return saveOrder();
+        return saveOrder(move);
       }
     });
   };
