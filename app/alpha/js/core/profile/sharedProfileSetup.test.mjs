@@ -202,17 +202,20 @@ test("creating a profile with sharing stores the choice and copies look, player 
 
 test("editing profile details or saving again leaves the sharing choice alone", async (t) => {
   await installAccount(t);
-  t.mock.method(ProfileSharing, "pull", async () => ({ status: "missing" }));
   t.mock.method(SupabaseApi, "rpc", async () => []);
   const patch = t.mock.method(ProfileSyncService, "patchEditorProfile", async () => true);
   const save = t.mock.method(ProfileSharing, "save", async () => ({
     status: "saved", state: { status: "ready", record: { mode: "off", previousFlags: {} } }
   }));
 
-  const screen = { ...ProfileSelectionScreen, render() {}, profiles: await ProfileManager.getProfiles() };
+  const screen = {
+    ...ProfileSelectionScreen,
+    render() {},
+    profiles: await ProfileManager.getProfiles(),
+    async readEditorSharing(editor) { this.applyEditorSharing(editor, { status: "missing" }); }
+  };
   const profile = screen.getProfileById("2");
   screen.openEditEditor(profile);
-  screen.applyEditorSharing(screen.editorState, { status: "missing" });
   assert.equal(screen.editorState.shareSetup, true);
   screen.editorState.name = "Renamed";
   await screen.submitEditor();
