@@ -180,7 +180,11 @@ export const WatchedItemsSyncService = {
       if (operations.deleting || revision !== operations.revision) return this.pull({ requireFresh });
 
       const remoteItems = rows.map((row) => ({ ...mapRemoteItem(row), syncVersion: null }));
-      const mergedItems = mergeWatchedItems(localItemsForSync(profileId), remoteItems, 0, versionsAtPull);
+      const localItems = localItemsForSync(profileId);
+      // An empty cloud next to a filled device is more likely a fault than a
+      // whole history removed elsewhere, and only one of the two can be undone.
+      if (!remoteItems.length && localItems.length) return WatchedItemsStore.listForProfile(profileId);
+      const mergedItems = mergeWatchedItems(localItems, remoteItems, 0, versionsAtPull);
       operations.revision += 1;
       WatchedItemsStore.replaceForProfile(profileId, mergedItems, { fromSync: true });
       return WatchedItemsStore.listForProfile(profileId);

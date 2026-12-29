@@ -331,3 +331,21 @@ test("a pull during a cloud delete cannot restore the locally removed mark", asy
   assert.deepEqual(await pulling, []);
   assert.deepEqual(await watchedItemsRepository.listLocal(), []);
 });
+
+test("an empty answer from the cloud never clears the marks on this device", async () => {
+  switchAccount();
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  const profileId = Number(ProfileManager.getActiveProfileId()) || 1;
+  let rows = [watchedRow, { ...watchedRow, content_id: "tt-other" }];
+  installCloud((procedure) => (procedure === "sync_pull_watched_items" ? rows : []));
+  await watchedItemsRepository.replaceAll([], profileId);
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.equal((await watchedItemsRepository.listLocal()).length, 2);
+  rows = [];
+  assert.equal((await WatchedItemsSyncService.pull({ requireFresh: true })).length, 2);
+  assert.equal((await watchedItemsRepository.listLocal()).length, 2);
+  // One left in the cloud is an answer: the other was removed elsewhere.
+  rows = [watchedRow];
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.equal((await watchedItemsRepository.listLocal()).length, 1);
+});
