@@ -4017,15 +4017,16 @@ export const HomeScreen = {
     }
     const firstDelay = Platform.isBrowser() ? 5000 : HERO_ROTATE_FIRST_DELAY_MS;
     const interval = Platform.isBrowser() ? 5000 : HERO_ROTATE_INTERVAL_MS;
-    this.heroRotateTimeout = setTimeout(() => {
+    // Home stays alive under a title or a film: nothing to turn while covered.
+    const turn = () => {
+      if (Router.getCurrent() !== "home") return;
       if (!this.container?.querySelector(".home-hero-card.focusable.focused")) {
         this.rotateHero(1);
       }
-      this.heroRotateTimer = setInterval(() => {
-        if (!this.container?.querySelector(".home-hero-card.focusable.focused")) {
-          this.rotateHero(1);
-        }
-      }, interval);
+    };
+    this.heroRotateTimeout = setTimeout(() => {
+      turn();
+      this.heroRotateTimer = setInterval(turn, interval);
     }, firstDelay);
   },
 
