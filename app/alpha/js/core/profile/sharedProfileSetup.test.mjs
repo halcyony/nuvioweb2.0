@@ -17,6 +17,7 @@ import { ProfileManager } from "./profileManager.js";
 import { ProfileSyncService } from "./profileSyncService.js";
 import { StartupSyncService } from "./startupSyncService.js";
 import { LibrarySyncService } from "./librarySyncService.js";
+import { ProfileSharing } from "./profileSharing.js";
 import { ProfileSelectionScreen } from "./profileSelectionScreen.js";
 import { ThemeManager } from "../../ui/theme/themeManager.js";
 
@@ -197,4 +198,52 @@ test("creating a profile with sharing stores the choice and copies look, player 
   PlayerSettingsStore.setForProfile("3", { subtitleStyle: { preferredLanguage: "de" } }, { silentSync: true });
   await screen.submitEditor();
   assert.equal(PlayerSettingsStore.getForProfile("3").subtitleLanguage, "de");
+});
+
+test("editing profile details or saving again leaves the sharing choice alone", async (t) => {
+  await installAccount(t);
+  t.mock.method(SupabaseApi, "rpc", async () => []);
+  const patch = t.mock.method(ProfileSyncService, "patchEditorProfile", async () => true);
+  const save = t.mock.method(ProfileSharing, "save", async () => ({
+    status: "saved", state: { status: "ready", record: { mode: "off", previousFlags: {} } }
+  }));
+
+  const screen = {
+    ...ProfileSelectionScreen,
+    render() {},
+    profiles: await ProfileManager.getProfiles(),
+    async readEditorSharing(editor) { this.applyEditorSharing(editor, { status: "missing" }); }
+  };
+  const profile = screen.getProfileById("2");
+  screen.openEditEditor(profile);
+  assert.equal(screen.editorState.shareSetup, true);
+  screen.editorState.name = "Renamed";
+  await screen.submitEditor();
+  assert.equal(patch.mock.callCount(), 1);
+  assert.equal(save.mock.callCount(), 0);
+
+  const record = { mode: "all", previousFlags: {} };
+  screen.applyEditorSharing(screen.editorState, { status: "vanished", record });
+  await screen.submitEditor();
+  assert.equal(save.mock.callCount(), 0);
+  await screen.activateFocusedNode({ dataset: { action: "retry-sharing" } });
+  assert.equal(save.mock.callCount(), 1);
+  assert.equal(save.mock.calls[0].arguments[1], "all");
+});
+
+test("creating a profile with sharing off leaves its sharing choice unset", async (t) => {
+  await installAccount(t);
+  t.mock.method(ProfileSharing, "pull", async () => ({ status: "missing" }));
+  const save = t.mock.method(ProfileSharing, "save", async () => ({ status: "saved" }));
+  t.mock.method(ProfileSyncService, "push", async () => true);
+
+  const screen = { ...ProfileSelectionScreen, render() {}, profiles: await ProfileManager.getProfiles() };
+  screen.openCreateEditor();
+  screen.editorState.name = "Third";
+  const toggle = { dataset: { action: "toggle-share-setup" } };
+  await screen.activateFocusedNode(toggle);
+  await screen.activateFocusedNode(toggle);
+  await screen.submitEditor();
+  assert.ok((await ProfileManager.getProfiles()).some(({ name }) => name === "Third"));
+  assert.equal(save.mock.callCount(), 0);
 });
