@@ -10553,6 +10553,7 @@ export const PlayerScreen = {
       return;
     }
 
+    if (this.pendingPlaybackRestore) this.pendingPlaybackRestore.paused = true;
     PlayerController.pause();
     this.paused = true;
     this.updateMediaSessionPlaybackState();

@@ -2293,6 +2293,8 @@ export const PlayerController = {
     if (!this.video) return;
 
     this.setPlaybackRecoveryPaused(true);
+    // Paused before the film was let go: the opening gate must not start it.
+    if (this.startupAudioGateActive) this.playbackStartPaused = true;
     this.video.pause();
     this.stopProgressSaveTimer();
     this.flushCurrentProgress({ forceCloudSync: true });

@@ -235,3 +235,32 @@ test("a source picked after the recovery limit plays and is saved regularly", as
   assert.deepEqual(calls, ["play"]);
   assert.ok(player.progressSaveTimer);
 });
+
+test("the last of Play and Pause counts while the next copy still loads", async (t) => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const run = async (presses) => {
+    const { player, calls } = gatedPlayer(t, { playbackStartPaused: true });
+    const mocks = ["resume", "pause"].map((name) => {
+      const original = PlayerController[name];
+      return t.mock.method(PlayerController, name, () => original.call(player));
+    });
+    mocks.push(t.mock.method(PlayerController, "finishProgressRestore", () => {}));
+    const restore = { timeSeconds: 620, paused: true };
+    const screen = createScreen({
+      paused: true,
+      pendingPlaybackRestore: restore,
+      getPlaybackCurrentSeconds: () => 620,
+      dismissPauseOverlay() {}, schedulePauseOverlay() {}, updateMediaSessionPlaybackState() {}, renderControlButtons() {}
+    });
+    for (let press = 0; press < presses; press += 1) screen.togglePause();
+    await settle();
+    screen.finalizePendingPlaybackRestore(restore);
+    player.setStartupAudioGate(false);
+    await settle();
+    mocks.forEach((mock) => mock.mock.restore());
+    return { shown: screen.paused, film: player.video.paused, last: calls.at(-1) };
+  };
+  assert.deepEqual(await run(1), { shown: false, film: false, last: "play" });
+  assert.deepEqual(await run(2), { shown: true, film: true, last: "pause" });
+  assert.deepEqual(await run(3), { shown: false, film: false, last: "play" });
+});
