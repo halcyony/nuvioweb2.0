@@ -23,7 +23,9 @@ const HOME_CATALOG_LEGACY_SYNC_PLATFORMS = ["tv", "mobile"];
 const PUSH_DEBOUNCE_MS = 500;
 const HIDE_UNRELEASED_CONTENT_KEY = "hide_unreleased_content";
 const HIDE_CATALOG_UNDERLINE_KEY = "hide_catalog_underline";
-const PENDING_PUSH_TOKENS_KEY = "homeCatalogSettingsPendingPushTokens";
+// Not the older "homeCatalogSettingsPendingPushTokens": earlier versions expect
+// a number there and would never clear one of these, after going back to them.
+const PENDING_PUSH_TOKENS_KEY = "homeCatalogSettingsPendingEdits";
 
 function resolveProfileId(profileId = null) {
   const raw = Number(profileId ?? ProfileManager.getActiveProfileId() ?? 1);
@@ -648,8 +650,10 @@ export const HomeCatalogSettingsSyncService = {
       const edits = readPendingPushTokens()[pullToken]?.edits || [];
       const changed = Boolean(remote?.payload &&
         payloadSignature(remote.payload) !== payloadSignature(localPayload));
-      if (edits.length || (changed && remote.payload.items.length)) {
-        applyPayload(resolvedProfileId, remote?.payload || {}, {
+      // Nothing saved in the account: this device's rows already hold the edits,
+      // so they are sent as they are.
+      if (remote?.payload.items.length && (edits.length || changed)) {
+        applyPayload(resolvedProfileId, remote.payload, {
           edits,
           available: localPayload.items.map(syncItemKey)
         });

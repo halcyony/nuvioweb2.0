@@ -73,6 +73,34 @@ test("a failed first order read cannot push, and a queued hide preserves the pro
   assert.deepEqual(HomeCatalogStore.getForProfile("1").disabled, [catalogKey("main")]);
 });
 
+test("a first edit keeps the rows of this device when the account has none saved", async (t) => {
+  for (const saved of [[], [{ settings_json: { items: [] } }]]) {
+    installAccount(t);
+    t.mock.method(addonRepository, "getInstalledAddons", async () => [{
+      id: "fixture", baseUrl: "https://catalog.example.invalid",
+      catalogs: ["a", "b", "c"].map((id) => ({ apiType: "movie", id, name: id }))
+    }]);
+    await HomeCatalogStore.setForProfile("2", {
+      order: ["c", "b", "a"].map(catalogKey), disabled: [catalogKey("b")],
+      customTitles: { [catalogKey("c")]: "Custom title" }
+    }, { silentSync: true });
+    let items;
+    t.mock.method(SupabaseApi, "rpc", async (name, args) => {
+      if (name !== "sync_push_home_catalog_settings") return saved;
+      items = args.p_settings_json.items;
+      return null;
+    });
+    const hide = HomeCatalogStore.toggleDisabled(catalogKey("a"));
+    await HomeCatalogSettingsSyncService.pull(2);
+    assert.equal(await hide, true);
+    assert.deepEqual(items
+      .map(({ catalog_id, enabled, custom_title }) => [catalog_id, enabled, custom_title]), [
+      ["c", true, "Custom title"], ["b", false, ""], ["a", false, ""]
+    ]);
+    assert.equal(LocalStore.get("homeCatalogSettingsPendingPushTokens", null), null);
+  }
+});
+
 test("an unavailable add-ons table cannot hydrate from an empty legacy table", async (t) => {
   installAccount(t);
   const a = "https://a.example.invalid";
