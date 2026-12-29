@@ -10093,7 +10093,11 @@ export const PlayerScreen = {
     const currentSeconds = this.getPlaybackCurrentSeconds();
     const toleranceSeconds = Math.max(1.5, Math.min(8, targetSeconds * 0.03));
 
+    // An empty video element answers with the place it was asked for. That is
+    // no arrival: ending the restore here starts the film at 0:00.
+    const holdsNothing = PlayerController.video?.readyState === 0;
     if (
+      !holdsNothing &&
       Number.isFinite(currentSeconds) &&
       currentSeconds >= Math.max(0, targetSeconds - toleranceSeconds)
     ) {
