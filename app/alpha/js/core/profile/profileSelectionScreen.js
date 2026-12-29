@@ -1727,7 +1727,6 @@ export const ProfileSelectionScreen = {
     const legacyOn = state.status === "missing" && profile?.usesPrimaryAddons && profile?.usesPrimaryPlugins && !count;
     editor.sharing = state;
     editor.shareSetup = state.record?.mode === "all" || Boolean(legacyOn);
-    editor.migrateLegacy = state.status === "missing" && profile?.usesPrimaryAddons && profile?.usesPrimaryPlugins;
     editor.legacyAddons = !editor.shareSetup && (state.record?.previousFlags.addons ||
       (state.status === "missing" && profile?.usesPrimaryAddons));
     editor.ownCollections = count;
@@ -2239,7 +2238,7 @@ export const ProfileSelectionScreen = {
     this.restoreFocus();
   },
 
-  async submitEditor() {
+  async submitEditor({ restoreSharing = false } = {}) {
     if (!this.editorState || this.isEditorSubmitDisabled()) {
       return;
     }
@@ -2252,9 +2251,9 @@ export const ProfileSelectionScreen = {
         : String(ProfileManager.getNextProfileIndex(this.getVisibleProfiles()) || "");
 
     const originalMode = editorState.mode;
-    const explicitChoice = editorState.shareSetupChanged || originalMode === "create" ||
-      editorState.sharing?.status === "vanished" ||
-      editorState.migrateLegacy;
+    const explicitChoice = originalMode === "create"
+      ? editorState.shareSetupChanged && editorState.shareSetup
+      : editorState.shareSetupChanged || restoreSharing;
     editorState.saving = true;
     editorState.sharingNotice = null;
     this.pendingFocusKey = "editor:cancel";
@@ -2272,8 +2271,8 @@ export const ProfileSelectionScreen = {
         editorState.mode = "edit";
         editorState.profileId = focusProfileId;
         editorState.pendingProfile = true;
-        editorState.shareSetupChanged = true;
-        editorState.copySettings = true;
+        editorState.shareSetupChanged = explicitChoice;
+        editorState.copySettings = explicitChoice;
         this.profiles = await ProfileManager.getProfiles();
       }
       if (editorState.pendingProfile) {
@@ -2384,7 +2383,7 @@ export const ProfileSelectionScreen = {
     }
     if (action === "retry-sharing" && this.editorState && !this.editorState.saving) {
       if (this.editorState.sharing?.status === "vanished") {
-        await this.submitEditor();
+        await this.submitEditor({ restoreSharing: true });
       } else {
         this.editorState.sharingNotice = null;
         this.editorState.sharing = { ...this.editorState.sharing, status: "loading" };
