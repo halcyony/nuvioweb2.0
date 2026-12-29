@@ -217,3 +217,117 @@ test("a mark made after an overlapping save is still waiting, not agreed", async
   await WatchedItemsSyncService.pull({ requireFresh: true });
   assert.deepEqual((await ids()).filter((id) => id !== watchedRow.content_id), ["tt-second"]);
 });
+
+test("a mark pulled in during a save still disappears when another device removes it", async () => {
+  switchAccount();
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  const saved = new Map([[watchedRow.content_id, watchedRow]]);
+  const saveStarted = Promise.withResolvers();
+  const finishSave = Promise.withResolvers();
+  installCloud(async (procedure, body) => {
+    if (procedure === "sync_pull_watched_items") return [...saved.values()];
+    if (procedure === "sync_push_watched_items") {
+      saveStarted.resolve();
+      await finishSave.promise;
+      body.p_items.forEach((item) => saved.set(item.content_id, item));
+    }
+    return [];
+  });
+  const fromOtherDevice = { ...watchedRow, content_id: "tt-elsewhere", watched_at: Date.now() + 60_000 };
+  await watchedItemsRepository.replaceAll([{ contentId: "tt-here", contentType: "movie" }]);
+  const saving = WatchedItemsSyncService.push();
+  await saveStarted.promise;
+  saved.set(fromOtherDevice.content_id, fromOtherDevice);
+  const pulled = await WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.ok(pulled.some((item) => item.contentId === fromOtherDevice.content_id));
+  finishSave.resolve();
+  assert.equal(await saving, true);
+
+  saved.delete(fromOtherDevice.content_id);
+  const afterRemoval = await WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.deepEqual(afterRemoval.map((item) => item.contentId).sort(), ["tt-here", watchedRow.content_id]);
+  assert.equal(await WatchedItemsSyncService.hasUnsyncedItems(), false);
+});
+
+test("an old save cannot acknowledge a mark removed and set again at the same time", async (t) => {
+  switchAccount();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_790_000_000_000 });
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  const saveStarted = Promise.withResolvers();
+  const finishSave = Promise.withResolvers();
+  const finishedDelete = Promise.withResolvers();
+  installCloud(async (procedure) => {
+    if (procedure === "sync_push_watched_items") {
+      saveStarted.resolve();
+      await finishSave.promise;
+    }
+    if (procedure === "sync_delete_watched_items") finishedDelete.resolve();
+    if (procedure === "sync_pull_watched_items") return [watchedRow];
+    return [];
+  });
+  const item = { contentId: "tt-marked-again", contentType: "movie" };
+  await watchedItemsRepository.mark(item, { skipTrackingWrite: true });
+  const saving = WatchedItemsSyncService.push();
+  await saveStarted.promise;
+  await watchedItemsRepository.unmark(item.contentId, { skipTrackingWrite: true });
+  await watchedItemsRepository.mark(item, { skipTrackingWrite: true });
+  finishSave.resolve();
+  assert.equal(await saving, true);
+  await finishedDelete.promise;
+  const pulled = await WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.ok(pulled.some((entry) => entry.contentId === item.contentId));
+  assert.equal(await WatchedItemsSyncService.hasUnsyncedItems(), true);
+});
+
+test("an offline mark survives a restart and a successful delete of another mark", async (t) => {
+  switchAccount();
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_790_000_000_000 });
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  const saved = new Map([[watchedRow.content_id, watchedRow], ["tt-remove", { ...watchedRow, content_id: "tt-remove" }]]);
+  installCloud((procedure, body) => {
+    if (procedure === "sync_push_watched_items") throw new Error("offline");
+    if (procedure === "sync_delete_watched_items") body.p_keys.forEach((item) => saved.delete(item.content_id));
+    if (procedure === "sync_pull_watched_items") return [...saved.values()];
+    return [];
+  });
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  await watchedItemsRepository.mark({ contentId: "tt-offline", watchedAt: watchedRow.watched_at }, { skipTrackingWrite: true });
+  assert.equal(await WatchedItemsSyncService.push(), false);
+  await watchedItemsRepository.unmark("tt-remove", { skipTrackingWrite: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(saved.has("tt-remove"), false);
+  const { WatchedItemsSyncService: reopened } = await import("./watchedItemsSyncService.js?reopened");
+  for (let read = 0; read < 4; read += 1) {
+    t.mock.timers.tick(120_000);
+    const pulled = await reopened.pull({ requireFresh: true });
+    assert.deepEqual(pulled.map((item) => item.contentId).sort(), ["tt-offline", watchedRow.content_id]);
+    assert.equal(await reopened.hasUnsyncedItems(), true);
+  }
+});
+
+test("a pull during a cloud delete cannot restore the locally removed mark", async (t) => {
+  switchAccount();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  const deleteStarted = Promise.withResolvers();
+  const finishDelete = Promise.withResolvers();
+  let saved = [watchedRow];
+  installCloud(async (procedure) => {
+    if (procedure === "sync_delete_watched_items") {
+      deleteStarted.resolve();
+      await finishDelete.promise;
+      saved = [];
+    }
+    if (procedure === "sync_pull_watched_items") return saved;
+    return [];
+  });
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  await watchedItemsRepository.unmark(watchedRow.content_id, { skipTrackingWrite: true });
+  await deleteStarted.promise;
+  const pulling = WatchedItemsSyncService.pull({ requireFresh: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  finishDelete.resolve();
+  assert.deepEqual(await pulling, []);
+  assert.deepEqual(await watchedItemsRepository.listLocal(), []);
+});

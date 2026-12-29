@@ -1,4 +1,5 @@
 import { LocalStore } from "../../core/storage/localStore.js";
+import { isNuvioSyncOwnedProgress } from "../repository/watchProgressProvenance.js";
 
 const WATCHED_ITEMS_KEY = "watchedItems";
 const changeListeners = new Set();
@@ -43,11 +44,12 @@ function normalizeItem(item = {}, profileId) {
     // source's completions from another's. Absent on rows that predate it, and
     // on rows pulled from a cloud that has no column for it.
     ...(String(item.source || "").trim() ? { source: String(item.source).trim() } : {}),
-    watchedAt: Number(item.watchedAt || Date.now())
+    watchedAt: Number(item.watchedAt || Date.now()),
+    ...(item.syncVersion !== undefined ? { syncVersion: item.syncVersion } : {})
   };
 }
 
-function watchedItemKey(item = {}) {
+export function watchedItemKey(item = {}) {
   const contentId = String(item.contentId || "").trim();
   const season = item.season == null ? "" : String(Number(item.season));
   const episode = item.episode == null ? "" : String(Number(item.episode));
@@ -72,6 +74,21 @@ function dedupeAndSort(items = []) {
   );
 }
 
+function listStored() {
+  const raw = LocalStore.get(WATCHED_ITEMS_KEY, []);
+  return dedupeAndSort(Array.isArray(raw) ? raw : []);
+}
+
+function withoutSyncVersion({ syncVersion: _syncVersion, ...item }) {
+  return item;
+}
+
+function newSyncVersion(item) {
+  return isNuvioSyncOwnedProgress(item)
+    ? globalThis.crypto.getRandomValues(new Uint32Array(4)).join("-")
+    : null;
+}
+
 export const WatchedItemsStore = {
   subscribe(listener) {
     if (typeof listener !== "function") {
@@ -82,13 +99,16 @@ export const WatchedItemsStore = {
   },
 
   listAll() {
-    const raw = LocalStore.get(WATCHED_ITEMS_KEY, []);
-    return dedupeAndSort(Array.isArray(raw) ? raw : []);
+    return listStored().map(withoutSyncVersion);
   },
 
   listForProfile(profileId) {
+    return this.listForSync(profileId).map(withoutSyncVersion);
+  },
+
+  listForSync(profileId) {
     const pid = String(profileId || 1);
-    return this.listAll().filter((item) => String(item.profileId || "1") === pid);
+    return listStored().filter((item) => item.profileId === pid);
   },
 
   upsert(item, profileId, { authoritative = false } = {}) {
@@ -97,15 +117,16 @@ export const WatchedItemsStore = {
     if (!normalized.contentId) {
       return;
     }
+    normalized.syncVersion = newSyncVersion(normalized);
     const key = watchedItemKey(normalized);
     const next = dedupeAndSort([
       normalized,
-      ...this.listAll().filter(
+      ...listStored().filter(
         (entry) => !(String(entry.profileId || "1") === pid && watchedItemKey(entry) === key)
       )
     ]).slice(0, 5000);
     LocalStore.set(WATCHED_ITEMS_KEY, next);
-    notifyChange(pid, "upsert", { authoritative, item: normalized });
+    notifyChange(pid, "upsert", { authoritative, item: withoutSyncVersion(normalized) });
   },
 
   remove(contentId, profileId, options = null) {
@@ -115,7 +136,7 @@ export const WatchedItemsStore = {
     const targetEpisode = normalizeEpisodeNumber(options?.episode);
     const rootOnly = options?.rootOnly === true;
     const hasScopedEpisode = targetSeason != null || targetEpisode != null;
-    const next = this.listAll().filter((entry) => {
+    const next = listStored().filter((entry) => {
       if (String(entry.profileId || "1") !== pid || entry.contentId !== targetContentId) {
         return true;
       }
@@ -133,18 +154,25 @@ export const WatchedItemsStore = {
     notifyChange(pid, "remove", { authoritative: true });
   },
 
-  replaceForProfile(profileId, items = []) {
+  replaceForProfile(profileId, items = [], { fromSync = false, notify = true } = {}) {
     const pid = String(profileId || 1);
-    const keepOtherProfiles = this.listAll().filter(
-      (entry) => String(entry.profileId || "1") !== pid
-    );
+    const stored = listStored();
+    const keepOtherProfiles = stored.filter((entry) => entry.profileId !== pid);
     const normalized = (Array.isArray(items) ? items : [])
       .map((item) => normalizeItem(item, pid))
       .filter((item) => Boolean(item.contentId));
+    if (!fromSync) {
+      const previous = new Map(stored.filter((item) => item.profileId === pid).map((item) => [watchedItemKey(item), item]));
+      for (const item of normalized) {
+        const prior = previous.get(watchedItemKey(item));
+        const unchanged = prior && JSON.stringify(withoutSyncVersion(prior)) === JSON.stringify(withoutSyncVersion(item));
+        item.syncVersion = unchanged ? prior.syncVersion : newSyncVersion(item);
+      }
+    }
     LocalStore.set(
       WATCHED_ITEMS_KEY,
       dedupeAndSort([...normalized, ...keepOtherProfiles]).slice(0, 5000)
     );
-    notifyChange(pid, "replaceForProfile");
+    if (notify) notifyChange(pid, "replaceForProfile");
   }
 };
