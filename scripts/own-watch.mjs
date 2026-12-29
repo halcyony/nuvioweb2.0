@@ -53,18 +53,19 @@ export async function check({
     const finalStart = deadline - timeout;
     if (healthy || started >= finalStart || performance.now() >= deadline) {
       if (await superseded()) return "superseded";
-      return healthy ? "up" : "down";
+      if (healthy) return "up";
+      // The page may be fine and only the new version missing: no outage.
+      return (await probe({ url, timeout, request })) ? "missing" : "down";
     }
     const next = Math.min(started + interval, finalStart);
     await delay(Math.max(0, next - performance.now()));
   }
 }
 
-export function notification(before, after, release = false) {
-  if (before !== "down" && after === "down") {
-    return release ? "Nuvio web release verification failed." : "Nuvio web health check failed.";
-  }
-  if (before === "down" && after === "up") return "Nuvio web check recovered.";
+export function notification(before, after) {
+  if (after === "missing") return "Nuvio web: the new version did not arrive. The previous one still runs.";
+  if (before !== "down" && after === "down") return "Nuvio web is down.";
+  if (before === "down" && after === "up") return "Nuvio web is back.";
 }
 
 export async function report(url, message) {
@@ -131,8 +132,8 @@ async function main(env) {
     console.log("Skipped verification because a newer release succeeded.");
     return;
   }
-  await report(env.ALERT_URL, notification(before, state, Boolean(release)));
-  await appendFile(env.GITHUB_OUTPUT, `state=${state}\n`);
+  await report(env.ALERT_URL, notification(before, state));
+  await appendFile(env.GITHUB_OUTPUT, `state=${state === "missing" ? "up" : state}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

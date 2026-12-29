@@ -43,12 +43,10 @@ jobs:
           ALERT_URL: ${{ secrets.ALERT_URL }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/own-watch.mjs
+      # An outage does not fail the run: GitHub would mail about it every hour.
       - name: Record healthy
         if: steps.watch.outputs.state == 'up'
         run: echo "Web client check passed."
       - name: Record outage
         if: steps.watch.outputs.state == 'down'
         run: echo "Web client check failed."
-      - name: Mark failed check
-        if: steps.watch.outputs.state == 'down'
-        run: exit 1

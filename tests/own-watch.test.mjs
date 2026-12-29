@@ -53,13 +53,16 @@ test("the monitor checks real HTTP responses from a local server", async (t) => 
   assert.equal(await checkPage(), "down");
   health = true;
   version = "abcdef0";
+  assert.equal(await checkPage(releaseCheck), "missing");
+  home = 503;
   assert.equal(await checkPage(releaseCheck), "down");
+  home = 200;
   assert.equal(await checkPage(), "up");
   await send("down", "up");
   await send("up", "up");
   assert.equal(messages.length, 2);
-  assert.match(messages[0], /failed/);
-  assert.match(messages[1], /recovered/);
+  assert.match(messages[0], /is down/);
+  assert.match(messages[1], /is back/);
 
   slow = true;
   assert.equal(await checkPage({ timeout: 50 }), "down");
@@ -120,4 +123,10 @@ test("skipped and failed checks without a state marker preserve the last reporte
     return { jobs: [{ name: "Check web client", steps }] };
   };
   assert.equal(await previousState(api, "4"), "down");
+});
+
+test("a version that did not arrive is told once and never called recovered", () => {
+  assert.match(notification("up", "missing"), /did not arrive/);
+  // Recorded as up, so the next hourly check has nothing to report.
+  assert.equal(notification("up", "up"), undefined);
 });
