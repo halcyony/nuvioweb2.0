@@ -67,17 +67,37 @@ export function createPluginRuntime({
   let repoLoader = loader;
   const getLoader = () => (repoLoader ||= createPluginRepoLoader({ cache: createPluginCache() }));
 
+  function sourcesByProfile(profileId) {
+    const saved = store.get(SOURCES_KEY, null);
+    if (Array.isArray(saved)) {
+      const profiles = { [profileId]: normalizeSources(saved) };
+      store.set(SOURCES_KEY, { profiles }, { strict: true });
+      return profiles;
+    }
+    return saved?.profiles || {};
+  }
+
   const runtime = {
     listSources() {
-      const sharing = ProfileManager.getSetupSharing?.();
-      const key = sharing?.mode && sharing.plugins ? SHARED_SOURCES_KEY : SOURCES_KEY;
-      return normalizeSources(store.get(key, []));
+      const profileId = String(ProfileManager.getActiveProfileId?.() || "1");
+      const sharing = ProfileManager.getSetupSharing?.(profileId);
+      const profiles = sourcesByProfile(profileId);
+      if (sharing?.mode && sharing.plugins) {
+        return normalizeSources(store.get(SHARED_SOURCES_KEY, []));
+      }
+      return normalizeSources(profiles[sharing?.plugins ? "1" : profileId]);
     },
 
     saveSources(sources, { shared = false } = {}) {
-      const sharing = ProfileManager.getSetupSharing?.();
-      if (!shared && sharing?.mode && sharing.plugins) return;
-      store.set(shared ? SHARED_SOURCES_KEY : SOURCES_KEY, normalizeSources(sources));
+      const profileId = String(ProfileManager.getActiveProfileId?.() || "1");
+      const sharing = ProfileManager.getSetupSharing?.(profileId);
+      const profiles = sourcesByProfile(profileId);
+      if (shared) {
+        store.set(SHARED_SOURCES_KEY, normalizeSources(sources));
+      } else if (!(sharing?.mode && sharing.plugins)) {
+        const owner = sharing?.plugins ? "1" : profileId;
+        store.set(SOURCES_KEY, { profiles: { ...profiles, [owner]: normalizeSources(sources) } });
+      }
     },
 
     addSource(source) {

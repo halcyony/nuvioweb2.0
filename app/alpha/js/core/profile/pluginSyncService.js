@@ -1,4 +1,5 @@
 import { AuthManager } from "../auth/authManager.js";
+import { registerAccountRuntimeResetHandler } from "../auth/accountLocalDataReset.js";
 import { LocalStore } from "../storage/localStore.js";
 import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
 import { PluginRuntime } from "../player/pluginRuntime.js";
@@ -29,33 +30,9 @@ function writeBaseline(profileId, sources = []) {
   });
 }
 
-function resolveProfileId() {
-  const raw = Number(ProfileManager.getActiveProfileId() || 1);
-  if (Number.isFinite(raw) && raw > 0) {
-    return Math.trunc(raw);
-  }
-  return 1;
-}
-
-async function resolvePluginProfileId() {
-  const profileId = resolveProfileId();
-  if (profileId === 1) {
-    return 1;
-  }
-  const choice = ProfileManager.getSetupSharing(profileId);
-  if (choice.mode) return choice.plugins ? 1 : profileId;
-  const profiles = await ProfileManager.getProfiles();
-  const activeProfile = profiles.find((profile) => {
-    const id = Number(profile?.profileIndex || profile?.id || 1);
-    return Number.isFinite(id) && Math.trunc(id) === profileId;
-  });
-  const usesPrimaryPlugins =
-    typeof activeProfile?.usesPrimaryPlugins === "boolean"
-      ? activeProfile.usesPrimaryPlugins
-      : typeof activeProfile?.uses_primary_plugins === "boolean"
-        ? activeProfile.uses_primary_plugins
-        : false;
-  return usesPrimaryPlugins ? 1 : profileId;
+function resolvePluginProfileId(profileId = ProfileManager.getActiveProfileId()) {
+  const id = Number(profileId);
+  return Number.isInteger(id) && id > 1 && !ProfileManager.getSetupSharing(id).plugins ? id : 1;
 }
 
 function shouldTryLegacyTable(error) {
@@ -207,7 +184,7 @@ function writeLocalSources(sources) {
 
 export const PluginSyncService = {
   recordLocalMutation(profileId = null, before = [], after = []) {
-    const key = String(resolveProfileId(profileId));
+    const key = String(resolvePluginProfileId(profileId ?? undefined));
     const existing = pendingLocalChanges.get(key);
     pendingLocalChanges.set(key, {
       before: existing?.before || before,
@@ -216,7 +193,7 @@ export const PluginSyncService = {
   },
 
   hasPendingLocalMutation(profileId = null) {
-    return pendingLocalChanges.has(String(resolveProfileId(profileId)));
+    return pendingLocalChanges.has(String(resolvePluginProfileId(profileId ?? undefined)));
   },
 
   async pull({ context = null } = {}) {
@@ -225,8 +202,10 @@ export const PluginSyncService = {
         return { result: SyncPullResult.FAILED, items: [] };
       }
       const localSources = readLocalSources();
-      const profileId = await resolvePluginProfileId();
-      const syncContext = context || (await SyncHydrationState.capture(profileId));
+      const profileId = resolvePluginProfileId();
+      const syncContext = context
+        ? { ...context, profileId: String(profileId) }
+        : await SyncHydrationState.capture(profileId);
       if (!(await SyncHydrationState.beginPull(syncContext, "plugins"))) {
         return { result: SyncPullResult.FAILED, items: localSources };
       }
@@ -236,7 +215,7 @@ export const PluginSyncService = {
         `user_id=eq.${encodeURIComponent(ownerId)}&profile_id=eq.${profileId}&select=*&order=sort_order.asc`,
         true
       );
-      if (!(await SyncHydrationState.isCurrent(syncContext))) {
+      if (!(await SyncHydrationState.isCurrent(syncContext)) || resolvePluginProfileId() !== profileId) {
         return { result: SyncPullResult.FAILED, items: localSources };
       }
       const remoteSources = mapRemoteRowsToSources(rows);
@@ -256,8 +235,7 @@ export const PluginSyncService = {
         await SyncHydrationState.completePull(syncContext, "plugins", SyncPullResult.SUCCESS_EMPTY);
         return { result: SyncPullResult.SUCCESS_EMPTY, items: localSources };
       }
-      const pendingKey = [String(resolveProfileId()), String(profileId)].find((key) => pendingLocalChanges.has(key));
-      const pending = pendingKey ? pendingLocalChanges.get(pendingKey) : null;
+      const pending = pendingLocalChanges.get(String(profileId));
       const mergedSources = mergeWithAccount(localSources, remoteSources, baseline, pending);
       writeLocalSources(mergedSources);
       writeBaseline(profileId, remoteSources);
@@ -283,16 +261,20 @@ export const PluginSyncService = {
       }
       const sharing = ProfileManager.getSetupSharing();
       if (sharing.setup || (sharing.mode && sharing.plugins)) return false;
-      const profileId = await resolvePluginProfileId();
-      const syncContext = context || (await SyncHydrationState.capture(profileId));
-      if (automatic && !(await SyncHydrationState.allowsAutomaticPush(syncContext, "plugins"))) {
-        console.info("[Sync] plugins automatic push blocked", { hydration: SyncHydrationState.get(syncContext, "plugins") });
-        return false;
-      }
+      const profileId = resolvePluginProfileId();
+      const syncContext = context
+        ? { ...context, profileId: String(profileId) }
+        : await SyncHydrationState.capture(profileId);
+      const canPush = async () => {
+        if (!syncContext || !(await SyncHydrationState.allowsAutomaticPush(syncContext, "plugins"))) return false;
+        const current = ProfileManager.getSetupSharing();
+        return resolvePluginProfileId() === profileId && !current.setup && !(current.mode && current.plugins);
+      };
+      if (!(await canPush())) return false;
       // Pull-only by default: the account list is only rewritten after the
       // user changed plugins on this device.
-      const pendingKeys = [String(resolveProfileId()), String(profileId)];
-      if (automatic && !pendingKeys.some((key) => pendingLocalChanges.has(key))) {
+      const pendingKey = String(profileId);
+      if (automatic && !pendingLocalChanges.has(pendingKey)) {
         return false;
       }
       const sentSources = readLocalSources();
@@ -300,15 +282,15 @@ export const PluginSyncService = {
       // A change made while this push is on the wire records a new pending
       // entry. Only the entries this push carries may be cleared by it; a
       // newer one is kept, measured from what this push sent.
-      const sentPending = new Map(pendingKeys.map((key) => [key, pendingLocalChanges.get(key)]));
-      const settlePush = () => {
-        pendingKeys.forEach((key) => {
-          const current = pendingLocalChanges.get(key);
-          if (current === sentPending.get(key)) pendingLocalChanges.delete(key);
-          else if (current) pendingLocalChanges.set(key, { before: sentSources, after: current.after });
-        });
+      const sentPending = pendingLocalChanges.get(pendingKey);
+      const settlePush = async () => {
+        if (!(await SyncHydrationState.isCurrent(syncContext))) return;
+        const current = pendingLocalChanges.get(pendingKey);
+        if (current === sentPending) pendingLocalChanges.delete(pendingKey);
+        else if (current) pendingLocalChanges.set(pendingKey, { before: sentSources, after: current.after });
         writeBaseline(profileId, sentSources);
       };
+      const request = { expectedSessionGeneration: syncContext.sessionGeneration };
       try {
         await SupabaseApi.rpc(
           PUSH_RPC,
@@ -316,9 +298,10 @@ export const PluginSyncService = {
             p_profile_id: profileId,
             p_plugins: pushRows
           },
-          true
+          true,
+          request
         );
-        settlePush();
+        await settlePush();
         return true;
       } catch (rpcError) {
         if (!shouldTryLegacyTable(rpcError)) {
@@ -326,6 +309,7 @@ export const PluginSyncService = {
         }
       }
 
+      if (!(await canPush())) return false;
       const ownerId = await AuthManager.getEffectiveUserId();
       // Deployments without the RPC predate the repo_type column; sending it
       // there would fail after the delete below and leave the list empty.
@@ -334,19 +318,21 @@ export const PluginSyncService = {
         profile_id: profileId,
         ...row
       }));
+      if (!(await canPush())) return false;
       await SupabaseApi.delete(
         TABLE,
         `user_id=eq.${encodeURIComponent(ownerId)}&profile_id=eq.${profileId}`,
-        true
+        true,
+        request
       );
       if (rows.length) {
         try {
-          await SupabaseApi.upsert(TABLE, rows, "user_id,profile_id,url", true);
+          await SupabaseApi.upsert(TABLE, rows, "user_id,profile_id,url", true, request);
         } catch {
-          await SupabaseApi.upsert(TABLE, rows, null, true);
+          await SupabaseApi.upsert(TABLE, rows, null, true, request);
         }
       }
-      settlePush();
+      await settlePush();
       return true;
     } catch (error) {
       console.warn("Plugin sync push failed", error);
@@ -354,3 +340,5 @@ export const PluginSyncService = {
     }
   }
 };
+
+registerAccountRuntimeResetHandler(() => pendingLocalChanges.clear());

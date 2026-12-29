@@ -303,3 +303,41 @@ test("a profile that uses the primary profile's plugins keeps its unsent changes
   });
   assert.deepEqual(await device.urls(), []);
 });
+
+test("unshared profiles on one browser keep their own plugin lists and writes", async () => {
+  const cloud = createCloud();
+  cloud.rows.set(1, [{ url: REPO_A, enabled: true }]);
+  cloud.rows.set(2, [{ url: REPO_B, enabled: true }]);
+  const device = await createDevice(cloud);
+  await device.pull();
+  device.storage.setItem("activeProfileId", JSON.stringify("2"));
+  await device.pull();
+  assert.deepEqual(await device.urls(), [REPO_B]);
+
+  await device.edit((manager) => manager.setPluginSourceEnabled(manager.listPluginSources()[0].id, false));
+  assert.deepEqual(cloud.rows.get(2).map(({ url, enabled }) => [url, enabled]), [[REPO_B, false]]);
+  assert.deepEqual(cloud.rows.get(1).map(({ url, enabled }) => [url, enabled]), [[REPO_A, true]]);
+  device.storage.setItem("activeProfileId", JSON.stringify("1"));
+  assert.deepEqual(await device.urls(), [REPO_A]);
+});
+
+test("only the profile open during upgrade takes over the legacy list", async () => {
+  const cloud = createCloud();
+  const device = await createDevice(cloud, { activeProfileId: "2" });
+  device.storage.setItem("pluginSources", JSON.stringify([{ id: "legacy", url: REPO_B }]));
+  assert.deepEqual(await device.urls(), [REPO_B]);
+  assert.equal(await device.run(({ PluginSyncService }) => PluginSyncService.push()), false);
+  assert.equal(cloud.rows.has(2), false);
+
+  device.storage.setItem("activeProfileId", JSON.stringify("1"));
+  assert.deepEqual(await device.urls(), []);
+  await device.pull();
+  assert.equal(cloud.rows.has(1), false);
+
+  device.storage.setItem("activeProfileId", JSON.stringify("2"));
+  const reopened = await createDevice(cloud, { reopen: device });
+  assert.deepEqual(await reopened.urls(), [REPO_B]);
+  await reopened.pull();
+  await reopened.edit((manager) => manager.setPluginSourceEnabled("legacy", false));
+  assert.deepEqual(cloud.rows.get(2).map(({ url, enabled }) => [url, enabled]), [[REPO_B, false]]);
+});

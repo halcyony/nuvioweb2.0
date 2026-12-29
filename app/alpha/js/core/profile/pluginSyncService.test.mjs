@@ -112,5 +112,5 @@ test("pull ignores template rows from the account and keeps repository rows", as
   });
   const pulled = await PluginSyncService.pull();
   assert.deepEqual(pulled.items.map((item) => item.url), [REPO]);
-  assert.deepEqual(store.get("pluginSources").map((item) => item.url), [REPO]);
+  assert.deepEqual(store.get("pluginSources").profiles["1"].map((item) => item.url), [REPO]);
 });
