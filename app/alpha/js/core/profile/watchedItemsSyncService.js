@@ -1,6 +1,6 @@
 import { AuthManager } from "../auth/authManager.js";
 import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
-import { watchedItemsRepository } from "../../data/repository/watchedItemsRepository.js";
+import { WatchedItemsStore, watchedItemKey } from "../../data/local/watchedItemsStore.js";
 import { isNuvioSyncOwnedProgress } from "../../data/repository/watchProgressProvenance.js";
 import { ProfileManager } from "./profileManager.js";
 import { LocalStore } from "../storage/localStore.js";
@@ -43,84 +43,66 @@ function mapRemoteItem(row = {}) {
   };
 }
 
-function watchedItemKey(item = {}) {
-  const contentId = String(item.contentId || "").trim();
-  const season = item.season == null ? "" : String(Number(item.season));
-  const episode = item.episode == null ? "" : String(Number(item.episode));
-  return `${contentId}:${season}:${episode}`;
-}
-
-function watchedStateForProfile(profileId = resolveProfileId()) {
-  const state = LocalStore.get(SYNC_STATE_KEY, {});
-  const profileState = state && typeof state === "object" ? state[String(profileId)] : null;
-  return profileState && typeof profileState === "object" ? profileState : {};
-}
-
-function writeWatchedStateForProfile(profileId = resolveProfileId(), patch = {}) {
-  const state = LocalStore.get(SYNC_STATE_KEY, {});
-  const next = state && typeof state === "object" ? state : {};
-  next[String(profileId)] = {
-    ...(next[String(profileId)] || {}),
-    ...patch,
-    updatedAt: Date.now()
-  };
-  LocalStore.set(SYNC_STATE_KEY, next);
-}
-
-// Exported for the tests that pin the pull-race rule; the service is the only
-// caller.
-export function mergeWatchedItems(localItems = [], remoteItems = [], reconciledAt = 0) {
-  if (!remoteItems.length) {
-    return [...localItems];
-  }
-  const byKey = new Map();
-  const upsert = (item, preferIncomingOnTie = false) => {
-    const key = watchedItemKey(item);
-    if (key.startsWith(":")) {
-      return;
-    }
-    const existing = byKey.get(key);
-    if (!existing) {
-      byKey.set(key, item);
-      return;
-    }
-    const existingWatchedAt = Number(existing.watchedAt || 0);
-    const incomingWatchedAt = Number(item.watchedAt || 0);
-    if (
-      incomingWatchedAt > existingWatchedAt ||
-      (incomingWatchedAt === existingWatchedAt && preferIncomingOnTie)
-    ) {
-      byKey.set(key, item);
-    }
-  };
-
-  remoteItems.forEach((item) => upsert(item, true));
-  // A local record the cloud does not have is either something un-watched on
-  // another device -- which must disappear here too -- or something this device
-  // recorded and the cloud has not been told about. What tells them apart is
-  // the last time this device and the cloud agreed: older than that, the cloud
-  // knew about it and no longer does; newer, the cloud has never seen it.
-  //
-  // That moment is a pull as much as a push. Asking only about pushes read a row
-  // this device had *received* from the cloud as one of its own: its watchedAt
-  // is whenever the episode was originally watched, which on the receiving
-  // device is newer than its own last push. So an episode un-marked on the first
-  // device survived the second device's pull and was pushed straight back up,
-  // and the two never settled.
-  //
-  // With nothing on record there has been no agreement, so nothing local can be
-  // read as a deletion made elsewhere. Skipping the whole pass there dropped
-  // every local record instead, which on a device that had just finished an
-  // episode is the completion itself.
-  localItems.forEach((item) => {
-    const key = watchedItemKey(item);
-    if (!byKey.has(key) && Number(item.watchedAt || 0) > reconciledAt) {
-      byKey.set(key, item);
-    }
+function localItemsForSync(profileId) {
+  const state = LocalStore.get(SYNC_STATE_KEY, {})?.[profileId] || {};
+  const reconciledAt = Math.max(Number(state.lastSuccessfulPushAt || 0), Number(state.lastSuccessfulPullAt || 0));
+  const legacyUnsent = new Set(state.unsentKeys);
+  return WatchedItemsStore.listForSync(profileId).map((item) => {
+    // Only rows from older versions need the timestamp heuristic. The next
+    // successful sync persists their explicit status with the watched rows.
+    if (item.syncVersion !== undefined) return item;
+    const legacyKey = watchedItemKey(item).replace(/::/g, ":");
+    const pending = isNuvioSyncOwnedProgress(item) &&
+      (item.watchedAt > reconciledAt || legacyUnsent.has(legacyKey));
+    return { ...item, syncVersion: pending ? `legacy:${item.watchedAt}` : null };
   });
-  return Array.from(byKey.values()).sort(
-    (left, right) => Number(right.watchedAt || 0) - Number(left.watchedAt || 0)
-  );
+}
+
+let currentSessionGeneration;
+const profileOperations = new Map();
+
+function operationsFor(sessionGeneration, profileId) {
+  if (currentSessionGeneration !== sessionGeneration) {
+    profileOperations.clear();
+    currentSessionGeneration = sessionGeneration;
+  }
+  if (!profileOperations.has(profileId)) {
+    profileOperations.set(profileId, { revision: 0, write: null, deleting: null });
+  }
+  return profileOperations.get(profileId);
+}
+
+function enqueueWrite(operations, write) {
+  const task = Promise.resolve(operations.write).then(write);
+  operations.write = task.then(() => undefined, () => undefined);
+  return task;
+}
+
+// A pending local row survives until the cloud has seen that version. The
+// timestamp fallback is for callers supplying legacy rows without sync status.
+export function mergeWatchedItems(localItems = [], remoteItems = [], reconciledAt = 0, versionsAtPull = new Map()) {
+  const byKey = new Map();
+  for (const item of remoteItems) {
+    const key = watchedItemKey(item);
+    const existing = byKey.get(key);
+    if (item.contentId && (!existing || item.watchedAt >= existing.watchedAt)) byKey.set(key, item);
+  }
+  for (const item of localItems) {
+    if (!item.contentId) continue;
+    const key = watchedItemKey(item);
+    const remote = byKey.get(key);
+    if (item.syncVersion) {
+      if (!remote || versionsAtPull.get(key) !== item.syncVersion || remote.watchedAt < item.watchedAt) {
+        byKey.set(key, item);
+      }
+    } else if (!remote && (
+      !isNuvioSyncOwnedProgress(item) ||
+      (item.syncVersion === undefined && item.watchedAt > reconciledAt)
+    )) {
+      byKey.set(key, item);
+    }
+  }
+  return [...byKey.values()].sort((left, right) => right.watchedAt - left.watchedAt);
 }
 
 function toRemoteItem(item = {}) {
@@ -147,7 +129,7 @@ function toDeleteKey(item = {}) {
   return key;
 }
 
-async function pullRemoteWatchedItems(profileId, requireFresh = false) {
+async function pullRemoteWatchedItems(profileId, sessionGeneration) {
   const allRows = [];
   let page = 1;
   while (true) {
@@ -158,10 +140,11 @@ async function pullRemoteWatchedItems(profileId, requireFresh = false) {
         p_page: page,
         p_page_size: WATCHED_ITEMS_PAGE_SIZE
       },
-      true
+      true,
+      { expectedSessionGeneration: sessionGeneration }
     );
-    if (requireFresh && !Array.isArray(rows)) return null;
-    const pageRows = Array.isArray(rows) ? rows : [];
+    if (!Array.isArray(rows)) return null;
+    const pageRows = rows;
     allRows.push(...pageRows);
     if (pageRows.length < WATCHED_ITEMS_PAGE_SIZE) {
       return allRows;
@@ -172,129 +155,85 @@ async function pullRemoteWatchedItems(profileId, requireFresh = false) {
 
 export const WatchedItemsSyncService = {
   async pull({ requireFresh = false } = {}) {
+    const sessionGeneration = AuthManager.getSessionGeneration();
+    const profileId = resolveProfileId();
     try {
-      if (!AuthManager.isAuthenticated) {
+      if (!AuthManager.isAuthenticated || !shouldUseSupabaseWatchProgressSync()) {
         return requireFresh ? null : [];
       }
-      const sessionGeneration = AuthManager.getSessionGeneration();
-      if (!shouldUseSupabaseWatchProgressSync()) {
+      const operations = operationsFor(sessionGeneration, profileId);
+      while (operations.deleting) await operations.deleting;
+      if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
         return requireFresh ? null : [];
       }
-      const profileId = resolveProfileId();
-      // The local store only: merging in the selected provider's history here
-      // would persist it as Nuvio Sync's own on the next replaceAll.
-      const localItems = await watchedItemsRepository.listLocal();
-      // Read before the network, because it describes the rows that are about
-      // to be fetched. Read afterwards it can already have moved: a push that
-      // succeeds during the round trip advances it past a completion written
-      // just before, and the merge below then reads that completion as
-      // something the cloud was told about and has since dropped -- so it
-      // deletes it, while the very snapshot it is comparing against was taken
-      // before that push and could not have contained it.
-      const stateBeforeFetch = watchedStateForProfile(profileId);
-      const reconciledBeforeFetchAt = Math.max(
-        Number(stateBeforeFetch.lastSuccessfulPushAt || 0),
-        Number(stateBeforeFetch.lastSuccessfulPullAt || 0)
+      const revision = operations.revision;
+      const versionsAtPull = new Map(
+        localItemsForSync(profileId).filter((item) => item.syncVersion)
+          .map((item) => [watchedItemKey(item), item.syncVersion])
       );
-      const rows = await pullRemoteWatchedItems(profileId, requireFresh);
-      if (rows === null) return null;
-      if (!AuthManager.isSessionCurrent(sessionGeneration)) return requireFresh ? null : [];
-      const remoteItems = (rows || [])
-        .map((row) => mapRemoteItem(row))
-        .filter((item) => Boolean(item.contentId));
-      // Read local again, after the network. The list captured before the pull
-      // is a snapshot of a store that kept being written while the round trip
-      // was in flight -- a couple of seconds, which is exactly long enough for
-      // an external player's report to land. A completion written in that
-      // window is in neither list: not in the cloud, which has not been told
-      // yet, and not in the stale local copy either. replaceAll then wrote the
-      // watched set from before the episode finished back over it, and
-      // Continue Watching moved on to the next episode and then returned to
-      // the one that had just been watched.
-      //
-      // The progress service already reads twice for this reason. This one is
-      // the half that decides what counts as watched, which is what Next Up is
-      // built from, so getting it wrong undoes the completion outright.
-      const currentLocalItems = await watchedItemsRepository.listLocal();
-      if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
-        return requireFresh ? null : localItems;
+      const rows = await pullRemoteWatchedItems(profileId, sessionGeneration);
+      if (rows === null || !AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
+        return requireFresh ? null : [];
       }
-      if (!remoteItems.length && currentLocalItems.length) {
-        return currentLocalItems;
-      }
-      const mergedItems = mergeWatchedItems(
-        currentLocalItems,
-        remoteItems,
-        reconciledBeforeFetchAt
-      );
-      if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
-        return requireFresh ? null : localItems;
-      }
-      await watchedItemsRepository.replaceAll(mergedItems, profileId);
-      // The two have just agreed. Recorded so the next pull can tell a row that
-      // arrived from the cloud from one this device wrote afterwards.
-      writeWatchedStateForProfile(profileId, { lastSuccessfulPullAt: Date.now() });
-      return mergedItems;
+      // A stale read could otherwise put an unmarked row back before the
+      // queued delete reaches the cloud.
+      if (operations.deleting || revision !== operations.revision) return this.pull({ requireFresh });
+
+      const remoteItems = rows.map((row) => ({ ...mapRemoteItem(row), syncVersion: null }));
+      const localItems = localItemsForSync(profileId);
+      // An empty cloud next to a filled device is more likely a fault than a
+      // whole history removed elsewhere, and only one of the two can be undone.
+      if (!remoteItems.length && localItems.length) return WatchedItemsStore.listForProfile(profileId);
+      const mergedItems = mergeWatchedItems(localItems, remoteItems, 0, versionsAtPull);
+      operations.revision += 1;
+      WatchedItemsStore.replaceForProfile(profileId, mergedItems, { fromSync: true });
+      return WatchedItemsStore.listForProfile(profileId);
     } catch (error) {
       console.warn("Watched items sync pull failed", error);
       return requireFresh ? null : [];
     }
   },
 
-  // The push sends the whole local set as the profile's snapshot, so it must go
-  // to the session and profile that set was read for. A caller that reconciled
-  // under a particular session passes it; without one, the moment of the call
-  // is the owner.
   async push({
     sessionGeneration = AuthManager.getSessionGeneration(),
     profileId = resolveProfileId()
   } = {}) {
+    const owned = () =>
+      AuthManager.isAuthenticated && AuthManager.isSessionCurrent(sessionGeneration) && resolveProfileId() === profileId;
+    if (!owned()) return false;
+    const operations = operationsFor(sessionGeneration, profileId);
     try {
-      const owned = () =>
-        AuthManager.isSessionCurrent(sessionGeneration) && resolveProfileId() === profileId;
-      if (!AuthManager.isAuthenticated || !owned()) {
-        return false;
-      }
-      const snapshotAt = Date.now();
-      const items = (await watchedItemsRepository.listLocal()).filter((item) =>
-        isNuvioSyncOwnedProgress(item)
-      );
-      if (!owned()) return false;
-      await SupabaseApi.rpc(
-        PUSH_RPC,
-        {
-          p_profile_id: profileId,
-          p_items: items.map((item) => toRemoteItem(item))
-        },
-        true,
-        { expectedSessionGeneration: sessionGeneration }
-      );
-      if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
-      writeWatchedStateForProfile(profileId, { lastSuccessfulPushAt: snapshotAt });
-      return true;
+      return await enqueueWrite(operations, async () => {
+        if (!owned()) return false;
+        const items = localItemsForSync(profileId).filter(isNuvioSyncOwnedProgress);
+        const sent = new Map(items.filter((item) => item.syncVersion).map((item) => [watchedItemKey(item), item.syncVersion]));
+        await SupabaseApi.rpc(
+          PUSH_RPC,
+          { p_profile_id: profileId, p_items: items.map(toRemoteItem) },
+          true,
+          { expectedSessionGeneration: sessionGeneration }
+        );
+        if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
+        operations.revision += 1;
+        if (sent.size) {
+          const acknowledged = localItemsForSync(profileId).map((item) =>
+            item.syncVersion && item.syncVersion === sent.get(watchedItemKey(item))
+              ? { ...item, syncVersion: null }
+              : item
+          );
+          WatchedItemsStore.replaceForProfile(profileId, acknowledged, { fromSync: true, notify: false });
+        }
+        return true;
+      });
     } catch (error) {
       console.warn("Watched items sync push failed", error);
       return false;
     }
   },
 
-  // Whether this device is holding completions the cloud has not accepted.
-  //
-  // Asked of the data rather than of a failure flag, for the same reason the
-  // progress side is: a push that was never attempted leaves no flag behind, and
-  // an offline session is exactly when one might not be. Unanswerable means yes,
-  // because asking needlessly costs a round trip while skipping wrongly loses a
-  // completion -- which is what happened: a title finished with no network
-  // advanced Continue Watching here and reached no other device, because nothing
-  // after the failed 250ms push ever tried again.
   async hasUnsyncedItems() {
     try {
-      if (!AuthManager.isAuthenticated) return true;
-      const since = Number(watchedStateForProfile().lastSuccessfulPushAt || 0);
-      const items = await watchedItemsRepository.listLocal();
-      return items.some(
-        (item) => isNuvioSyncOwnedProgress(item) && Number(item.watchedAt || 0) > since
-      );
+      return !AuthManager.isAuthenticated || localItemsForSync(resolveProfileId()).some((item) => Boolean(item.syncVersion));
     } catch (_) {
       return true;
     }
@@ -304,31 +243,32 @@ export const WatchedItemsSyncService = {
     sessionGeneration = AuthManager.getSessionGeneration(),
     profileId = resolveProfileId()
   } = {}) {
+    const owned = () => AuthManager.isSessionCurrent(sessionGeneration) && resolveProfileId() === profileId;
+    if (!owned()) return false;
+    if (!shouldUseSupabaseWatchProgressSync()) return true;
+    const keys = (Array.isArray(items) ? items : []).filter((item) => item?.contentId).map(toDeleteKey);
+    if (!keys.length) return true;
+    const operations = operationsFor(sessionGeneration, profileId);
     try {
-      if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
-        return false;
-      }
-      if (!shouldUseSupabaseWatchProgressSync()) {
+      // Order deletes against pushes for the same profile so an earlier push
+      // cannot put back a row that was just removed.
+      const deleting = enqueueWrite(operations, async () => {
+        if (!owned()) return false;
+        await SupabaseApi.rpc(
+          DELETE_RPC,
+          { p_profile_id: profileId, p_keys: keys },
+          true,
+          { expectedSessionGeneration: sessionGeneration }
+        );
+        if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
+        operations.revision += 1;
         return true;
-      }
-      const keys = (Array.isArray(items) ? items : [])
-        .filter((item) => Boolean(item?.contentId))
-        .map((item) => toDeleteKey(item));
-      if (!keys.length) {
-        return true;
-      }
-      await SupabaseApi.rpc(
-        DELETE_RPC,
-        {
-          p_profile_id: profileId,
-          p_keys: keys
-        },
-        true,
-        { expectedSessionGeneration: sessionGeneration }
-      );
-      if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
-      writeWatchedStateForProfile(profileId, { lastSuccessfulPushAt: Date.now() });
-      return true;
+      });
+      const barrier = operations.write.finally(() => {
+        if (operations.deleting === barrier) operations.deleting = null;
+      });
+      operations.deleting = barrier;
+      return await deleting;
     } catch (error) {
       console.warn("Watched items sync delete failed", error);
       return false;
