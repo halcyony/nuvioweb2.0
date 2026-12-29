@@ -169,3 +169,51 @@ test("a mark whose save failed outlives any number of reads, and an un-mark else
   await WatchedItemsSyncService.pull({ requireFresh: true });
   assert.equal(await marked(), false);
 });
+
+test("a mark made after an overlapping save is still waiting, not agreed", async (t) => {
+  switchAccount();
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  t.mock.timers.enable({ apis: ["Date"], now: 1_790_000_000_000 });
+  const profileId = Number(ProfileManager.getActiveProfileId()) || 1;
+  const saved = new Map([[watchedRow.content_id, watchedRow]]);
+  let holding = null;
+  installCloud(async (procedure, body) => {
+    if (procedure === "sync_pull_watched_items") {
+      const rows = [...saved.values()];
+      if (holding) await holding;
+      return rows;
+    }
+    if (procedure === "sync_push_watched_items") body.p_items.forEach((item) => saved.set(item.content_id, item));
+    return [];
+  });
+  const ids = async () => (await watchedItemsRepository.listLocal()).map((item) => item.contentId).sort();
+  const mark = async (contentId) =>
+    watchedItemsRepository.replaceAll(
+      [...(await watchedItemsRepository.listLocal()), { contentId, contentType: "movie", watchedAt: Date.now() }],
+      profileId
+    );
+  await watchedItemsRepository.replaceAll([], profileId);
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  t.mock.timers.tick(1000);
+  await mark("tt-first");
+  let release;
+  holding = new Promise((resolve) => (release = resolve));
+  const overlapped = WatchedItemsSyncService.pull({ requireFresh: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(1000);
+  assert.equal(await WatchedItemsSyncService.push(), true);
+  t.mock.timers.tick(1000);
+  await mark("tt-second");
+  t.mock.timers.tick(1000);
+  release();
+  await overlapped;
+  holding = null;
+  t.mock.timers.tick(120_000);
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.ok((await ids()).includes("tt-second"));
+  // The one that was saved is agreed: un-marked elsewhere, it goes.
+  saved.delete("tt-first");
+  t.mock.timers.tick(120_000);
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.deepEqual((await ids()).filter((id) => id !== watchedRow.content_id), ["tt-second"]);
+});

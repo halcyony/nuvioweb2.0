@@ -67,6 +67,10 @@ function writeWatchedStateForProfile(profileId = resolveProfileId(), patch = {})
   LocalStore.set(SYNC_STATE_KEY, next);
 }
 
+// What the last successful save of each profile held, for a read that overlapped it.
+const lastSentKeys = new Map();
+const sentKey = (sessionGeneration, profileId) => `${sessionGeneration}:${profileId}`;
+
 // Exported for the tests that pin the pull-race rule; the service is the only
 // caller.
 export function mergeWatchedItems(localItems = [], remoteItems = [], reconciledAt = 0, unsentKeys = []) {
@@ -239,17 +243,18 @@ export const WatchedItemsSyncService = {
       // The two have just agreed. Recorded so the next pull can tell a row that
       // arrived from the cloud from one this device wrote afterwards.
       const remoteKeys = new Set(remoteItems.map(watchedItemKey));
-      // A save that went through during the round trip is not in these rows.
-      const savedMeanwhile =
-        watchedStateForProfile(profileId).lastSuccessfulPushAt !== stateBeforeFetch.lastSuccessfulPushAt;
+      // A save that went through during the round trip is not in these rows, and
+      // says nothing about a mark made after it was sent.
+      const sentMeanwhile =
+        watchedStateForProfile(profileId).lastSuccessfulPushAt !== stateBeforeFetch.lastSuccessfulPushAt
+          ? lastSentKeys.get(sentKey(sessionGeneration, profileId))
+          : null;
       writeWatchedStateForProfile(profileId, {
         lastSuccessfulPullAt: Date.now(),
-        unsentKeys: savedMeanwhile
-          ? []
-          : mergedItems
-              .filter((item) => isNuvioSyncOwnedProgress(item))
-              .map(watchedItemKey)
-              .filter((key) => !remoteKeys.has(key))
+        unsentKeys: mergedItems
+          .filter((item) => isNuvioSyncOwnedProgress(item))
+          .map(watchedItemKey)
+          .filter((key) => !remoteKeys.has(key) && !sentMeanwhile?.has(key))
       });
       return mergedItems;
     } catch (error) {
@@ -287,7 +292,15 @@ export const WatchedItemsSyncService = {
         { expectedSessionGeneration: sessionGeneration }
       );
       if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
-      writeWatchedStateForProfile(profileId, { lastSuccessfulPushAt: snapshotAt, unsentKeys: [] });
+      const sent = new Set(items.map(watchedItemKey));
+      lastSentKeys.set(sentKey(sessionGeneration, profileId), sent);
+      // Marked while the save was on its way: still waiting for its own.
+      const now = owned() ? (await watchedItemsRepository.listLocal()).filter(isNuvioSyncOwnedProgress) : [];
+      const waiting = [...(watchedStateForProfile(profileId).unsentKeys || []), ...now.map(watchedItemKey)];
+      writeWatchedStateForProfile(profileId, {
+        lastSuccessfulPushAt: snapshotAt,
+        unsentKeys: [...new Set(waiting)].filter((key) => !sent.has(key))
+      });
       return true;
     } catch (error) {
       console.warn("Watched items sync push failed", error);
