@@ -12428,6 +12428,14 @@ body.desktop-browser {
 }
 
 @media (max-width: 600px) {
+  /* Keep touch panning vertical on phone grids while allowing pinch zoom.
+     Nested horizontal tracks and tabs handle panning on their own scroll containers. */
+  .desktop-browser #catalogSeeAll .seeall-shell,
+  .desktop-browser #folderDetail .desktop-folder-detail-shell,
+  .desktop-browser #discover .discover-main {
+    touch-action: pan-y pinch-zoom;
+  }
+
   .desktop-browser #catalogSeeAll .seeall-shell {
     padding: var(--browser-mobile-nav-clearance) var(--browser-page-gutter)
       calc(40px + var(--browser-safe-area-bottom));
