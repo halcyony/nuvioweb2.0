@@ -10540,6 +10540,8 @@ export const PlayerScreen = {
     }
     if (this.paused) {
       this.dismissPauseOverlay();
+      // Play asked before the place is restored must not end in a pause again.
+      if (this.pendingPlaybackRestore) this.pendingPlaybackRestore.paused = false;
       PlayerController.resume();
       this.paused = false;
       this.updateMediaSessionPlaybackState();
@@ -10551,6 +10553,7 @@ export const PlayerScreen = {
       return;
     }
 
+    if (this.pendingPlaybackRestore) this.pendingPlaybackRestore.paused = true;
     PlayerController.pause();
     this.paused = true;
     this.updateMediaSessionPlaybackState();
@@ -10829,7 +10832,7 @@ export const PlayerScreen = {
           timeSeconds: Number.isFinite(restoreTimeSeconds) ? restoreTimeSeconds : 0,
           paused: preserveRecovery
             ? Boolean((hadPresentedFrame && this.paused) || this.pendingPlaybackRestore?.paused)
-            : Boolean(this.paused || video?.paused),
+            : !PlayerController.wasStoppedByRecoveryLimit() && Boolean(this.paused || video?.paused),
           attempts: 0,
           lastAttemptAt: 0
         };

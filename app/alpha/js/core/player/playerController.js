@@ -605,6 +605,7 @@ export const PlayerController = {
         });
       }
       this.isPlaying = true;
+      if (!this.progressSaveTimer) this.startProgressSaveTimer();
     } catch (error) {
       if (!this.isExpectedPlayInterruption(error)) {
         console.warn("Playback start after startup gate rejected", error);
@@ -694,6 +695,11 @@ export const PlayerController = {
     if (playbackWasPausedForGate || this.video?.paused) {
       this.resumePlaybackAfterStartupGate();
     }
+  },
+
+  /** The recovery limit stopped the film, not the viewer. */
+  wasStoppedByRecoveryLimit() {
+    return this.recoveryExpiryPosition != null;
   },
 
   getCurrentTimeSeconds() {
@@ -2287,6 +2293,8 @@ export const PlayerController = {
     if (!this.video) return;
 
     this.setPlaybackRecoveryPaused(true);
+    // Paused before the film was let go: the opening gate must not start it.
+    if (this.startupAudioGateActive) this.playbackStartPaused = true;
     this.video.pause();
     this.stopProgressSaveTimer();
     this.flushCurrentProgress({ forceCloudSync: true });
@@ -2297,6 +2305,7 @@ export const PlayerController = {
   resume() {
     if (!this.video) return;
 
+    const startWasHeld = this.playbackStartPaused;
     this.playbackStartPaused = false;
     this.setPlaybackRecoveryPaused(false);
 
@@ -2307,6 +2316,12 @@ export const PlayerController = {
     this.flushCurrentProgress({ forceCloudSync: false });
     if (this.startupAudioGateActive) {
       this.applyStartupAudioGateToVideo();
+      // A source chosen while paused was never started, and the gate opens only
+      // once film has loaded, which a phone may not do before play() is asked.
+      if (startWasHeld) {
+        this.isPlaying = true;
+        void this.attemptBrowserVideoPlay({ warningLabel: "Playback resume rejected", playToken: this.playRequestToken });
+      }
       return;
     }
 

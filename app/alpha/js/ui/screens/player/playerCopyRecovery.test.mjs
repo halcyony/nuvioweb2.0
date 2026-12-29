@@ -168,3 +168,99 @@ test("a paused film whose next copy waits for Play is not taken for a stall", (t
   assert.deepEqual(outcome(false), { searches: 1, loading: true });
   assert.deepEqual(outcome(true), { searches: 0, loading: false });
 });
+
+function gatedPlayer(t, overrides = {}) {
+  const calls = [];
+  const player = Object.assign(Object.create(PlayerController), {
+    video: { currentTime: 0, readyState: 0, paused: true, muted: false, play() { calls.push("play"); this.paused = false; return Promise.resolve(); }, pause() { calls.push("pause"); this.paused = true; } },
+    startupAudioGateActive: true,
+    startupAudioGatePausesPlayback: true,
+    playbackRecovery: null,
+    progressSaveTimer: null,
+    recoveryExpiryPosition: null,
+    emitVideoEvent() {},
+    flushProgress() {},
+    flushCurrentProgress() {},
+    releaseExternalPlaybackOwnership() {},
+    ...overrides
+  });
+  t.after(() => player.stopProgressSaveTimer());
+  return { player, calls };
+}
+
+test("Play starts a copy that was chosen while paused and has loaded nothing", async (t) => {
+  const held = gatedPlayer(t, { playbackStartPaused: true });
+  held.player.resume();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(held.calls[0], "play");
+  // The gate still decides when a source that did start is heard.
+  const started = gatedPlayer(t, { playbackStartPaused: false });
+  started.player.resume();
+  assert.deepEqual(started.calls, []);
+});
+
+test("Play before the place is restored is not undone by the restore", (t) => {
+  t.mock.method(PlayerController, "resume", () => {});
+  const pause = t.mock.method(PlayerController, "pause", () => {});
+  t.mock.method(PlayerController, "finishProgressRestore", () => {});
+  const restore = { timeSeconds: 620, paused: true };
+  const screen = createScreen({
+    paused: true,
+    pendingPlaybackRestore: restore,
+    getPlaybackCurrentSeconds: () => 620,
+    dismissPauseOverlay() {}, updateMediaSessionPlaybackState() {}, renderControlButtons() {}
+  });
+  screen.togglePause();
+  screen.finalizePendingPlaybackRestore(restore);
+  assert.equal(pause.mock.callCount(), 0);
+  assert.equal(screen.paused, false);
+});
+
+test("a source picked after the recovery limit plays and is saved regularly", async (t) => {
+  t.mock.method(PlayerController, "getCurrentTimeSeconds", () => 644);
+  const pickedPaused = async (stoppedAt) => {
+    PlayerController.recoveryExpiryPosition = stoppedAt;
+    let paused;
+    const screen = createScreen({ paused: true, startPlayerControllerPlayback() { paused = this.pendingPlaybackRestore.paused; } });
+    await screen.playStreamByUrl(copies[1].url, { preservePlaybackState: true, resetSilentAudioState: false });
+    return paused;
+  };
+  t.after(() => { PlayerController.recoveryExpiryPosition = null; });
+  assert.equal(await pickedPaused(644), false);
+  // Paused by the viewer: stays paused.
+  assert.equal(await pickedPaused(null), true);
+
+  const { player, calls } = gatedPlayer(t, { playbackStartPaused: false });
+  player.setStartupAudioGate(false);
+  assert.deepEqual(calls, ["play"]);
+  assert.ok(player.progressSaveTimer);
+});
+
+test("the last of Play and Pause counts while the next copy still loads", async (t) => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const run = async (presses) => {
+    const { player, calls } = gatedPlayer(t, { playbackStartPaused: true });
+    const mocks = ["resume", "pause"].map((name) => {
+      const original = PlayerController[name];
+      return t.mock.method(PlayerController, name, () => original.call(player));
+    });
+    mocks.push(t.mock.method(PlayerController, "finishProgressRestore", () => {}));
+    const restore = { timeSeconds: 620, paused: true };
+    const screen = createScreen({
+      paused: true,
+      pendingPlaybackRestore: restore,
+      getPlaybackCurrentSeconds: () => 620,
+      dismissPauseOverlay() {}, schedulePauseOverlay() {}, updateMediaSessionPlaybackState() {}, renderControlButtons() {}
+    });
+    for (let press = 0; press < presses; press += 1) screen.togglePause();
+    await settle();
+    screen.finalizePendingPlaybackRestore(restore);
+    player.setStartupAudioGate(false);
+    await settle();
+    mocks.forEach((mock) => mock.mock.restore());
+    return { shown: screen.paused, film: player.video.paused, last: calls.at(-1) };
+  };
+  assert.deepEqual(await run(1), { shown: false, film: false, last: "play" });
+  assert.deepEqual(await run(2), { shown: true, film: true, last: "pause" });
+  assert.deepEqual(await run(3), { shown: false, film: false, last: "play" });
+});
