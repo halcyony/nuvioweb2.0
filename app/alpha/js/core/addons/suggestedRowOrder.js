@@ -1,3 +1,5 @@
+import { I18n } from "../../i18n/index.js";
+
 // The order Home starts with when nobody has arranged it: what suits the viewer,
 // right below Continue Watching, then what is new, then ways to browse. Rows are known by name, because the
 // same row has another key in every account.
@@ -5,7 +7,7 @@ const SUGGESTED = [
   /^because you watched\b/,
   /^ai recommend/,
   /^new (?:&|and) hot$/,
-  /^made for you$/,
+  /^(?:made for you|favourite themes)$/,
   /^moods$/,
   /^genres$/,
   /^anime$/,
@@ -21,6 +23,16 @@ export function suggestedRank(name) {
   const text = String(name || "").trim().toLowerCase();
   const index = SUGGESTED.findIndex((pattern) => pattern.test(text));
   return index < 0 ? Infinity : index;
+}
+
+/**
+ * What a row of tiles is called on screen. This one is a fixed set, and nothing
+ * in it follows what somebody watched, so it does not say so.
+ */
+export function collectionRowTitle({ id, title } = {}) {
+  return id === "my-foryou" && title === "Made for You"
+    ? I18n.t("row_favourite_themes", {}, { fallback: "Favourite Themes" })
+    : title;
 }
 
 /** Rows of recommendations: their name says who they are for, not what is in them. */

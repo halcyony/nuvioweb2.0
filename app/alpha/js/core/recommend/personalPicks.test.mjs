@@ -41,7 +41,7 @@ test("a title in no list takes the lists of what TMDB finds alike", () => {
   assert.deepEqual(inferTags(alike.slice(0, 1), library), []);
 });
 
-test("history: finished counts, leaving early does not count against, saved is not suggested", () => {
+test("history: finished counts, leaving early does not count against, saved counts a little and is not suggested", () => {
   const now = Date.UTC(2026, 11, 27), old = now - 90 * 86400000;
   const { entries, seenNames } = seedsFromHistory({
     watched: [
@@ -55,6 +55,7 @@ test("history: finished counts, leaving early does not count against, saved is n
     saved: [{ contentId: "tt5", contentType: "series", title: "Later" }]
   }, now);
   const weight = Object.fromEntries(entries.map((entry) => [entry.id, entry.weight]));
-  assert.deepEqual(weight, { tt1: 1, tt2: 1, tt3: 0, tt4: 0, tt5: 0 });
+  assert.deepEqual(weight, { tt1: 1, tt2: 1, tt3: 0, tt4: 0, tt5: 0.4 });
   assert.ok(seenNames.has("series:later"));
+  assert.deepEqual(entries.filter((entry) => entry.saved).map((entry) => entry.id), ["tt5"]);
 });

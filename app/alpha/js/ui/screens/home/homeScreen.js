@@ -71,7 +71,7 @@ import {
   renderModernHomeLayout
 } from "./modernHomeLayout.js";
 import { PersonalPicks } from "../../../core/recommend/personalPicksService.js";
-import { isRecommendationRow } from "../../../core/addons/suggestedRowOrder.js";
+import { collectionRowTitle, isRecommendationRow } from "../../../core/addons/suggestedRowOrder.js";
 import { applySectionScopedUpdate } from "./homeSectionUpdate.js";
 import {
   captureReusableRenderState,
@@ -878,7 +878,7 @@ function buildCollectionHomeRow(collection = {}) {
   return {
     rowKind: "collection",
     collectionId: collection.id,
-    collectionTitle: collection.title,
+    collectionTitle: collectionRowTitle(collection),
     collection,
     type: "collection_folder",
     homeCatalogKey: rowKey,
@@ -896,7 +896,7 @@ function buildCollectionHomeRow(collection = {}) {
               {
                 ...folder,
                 collectionId: collection.id,
-                collectionTitle: collection.title
+                collectionTitle: collectionRowTitle(collection)
               },
               collection
             )
