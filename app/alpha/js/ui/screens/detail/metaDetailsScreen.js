@@ -5119,6 +5119,8 @@ export const MetaDetailsScreen = {
   openSeasonDialog() {
     this.showSeasonDownloadDialog({
       title: t("detail_season_picker_title", {}, "Season"),
+      actionsClassName: "season-download-source-picker-actions",
+      initialIndex: Math.max(0, this.getAvailableSeasons().indexOf(this.selectedSeason)),
       buttons: this.getSeasonOptions().map(({ value, label }) => ({
         label,
         selected: value === String(this.selectedSeason),
@@ -5441,7 +5443,8 @@ export const MetaDetailsScreen = {
     content = null,
     buttons = [],
     actionsClassName = "",
-    panelClassName = "season-download-dialog"
+    panelClassName = "season-download-dialog",
+    initialIndex = 0
   } = {}) {
     this.seasonDownloadDialog?.destroy?.();
     this.seasonDownloadDialog = new NuvioDialog({
@@ -5452,6 +5455,7 @@ export const MetaDetailsScreen = {
       actionsClassName,
       content,
       buttons,
+      initialIndex,
       onDismiss: () => {
         this.seasonDownloadDialog = null;
         if (this.seasonDownloadFlow?.preparing) this.seasonDownloadFlow.cancelled = true;

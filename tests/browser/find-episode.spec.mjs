@@ -4,9 +4,9 @@ import { installFakeAccount, openSignedInHome } from "./fakeAccount.mjs";
 const ADDON = "https://sources.example";
 const cors = { "access-control-allow-origin": "*" };
 
-async function openShow(context, page) {
+async function openShow(context, page, { seasons = 2, length = 40 } = {}) {
   await installFakeAccount(context, { addons: [ADDON] });
-  const videos = [1, 2].flatMap((season) => Array.from({ length: 40 }, (_, index) => ({
+  const videos = Array.from({ length: seasons }, (_, index) => index + 1).flatMap((season) => Array.from({ length }, (_, index) => ({
     id: `tt9000003:${season}:${index + 1}`, season, episode: index + 1,
     title: season === 2 && index === 29 ? "The Harbour" : `Chapter ${index + 1}`, released: "2020-01-01T00:00:00Z"
   })));
@@ -63,4 +63,24 @@ test("arrows and OK reach the season and choose another", async ({ context, page
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page.locator(".series-season-select-value")).toHaveText("Season 2");
+});
+
+test("the last of thirty seasons can be seen and chosen with arrows", async ({ context, page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openShow(context, page, { seasons: 30, length: 1 });
+  await page.locator(".series-detail-actions .focusable").first().focus();
+  await expect.poll(async () => {
+    if (await page.locator(".series-season-select-shell.focused").count()) return true;
+    await page.keyboard.press("ArrowDown");
+    return false;
+  }, { intervals: [300] }).toBe(true);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(400);
+  for (let step = 0; step < 29; step += 1) await page.keyboard.press("ArrowDown");
+  const last = page.locator(".nuvio-dialog-button.focused");
+  await expect(last).toHaveText(/Season 30/);
+  const [own, panel] = [await last.boundingBox(), await page.locator(".nuvio-dialog-panel").boundingBox()];
+  expect(own.y + own.height).toBeLessThanOrEqual(panel.y + panel.height);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".series-season-select-value")).toHaveText("Season 30");
 });

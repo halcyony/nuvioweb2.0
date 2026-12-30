@@ -55,8 +55,10 @@ export class NuvioDialog {
     actionsClassName = "",
     content = null,
     onVerticalNavigate = null,
-    suppressEnterUntilKeyUp = false
+    suppressEnterUntilKeyUp = false,
+    initialIndex = 0
   }) {
+    this.initialIndex = initialIndex;
     this.title = title;
     this.subtitle = subtitle;
     this.error = error;
@@ -202,7 +204,7 @@ export class NuvioDialog {
     window.addEventListener("keyup", this._keyUpHandler, { capture: true });
 
     // Focus first button after 2 frames (matches ATV LaunchedEffect repeat(2) { withFrameNanos })
-    this._scheduleFrame(() => this._scheduleFrame(() => this._focusIndex(0)));
+    this._scheduleFrame(() => this._scheduleFrame(() => this._focusIndex(this.initialIndex)));
 
     // Trigger enter animation
     this._scheduleFrame(() => {
@@ -273,7 +275,16 @@ export class NuvioDialog {
     this._buttonEls.forEach((el, idx) => {
       el.classList.toggle("focused", idx === clamped);
     });
-    this._buttonEls[clamped]?.focus({ preventScroll: true });
+    const el = this._buttonEls[clamped];
+    el?.focus({ preventScroll: true });
+    // A long list scrolls inside the dialog; the page behind it stays put.
+    const list = el?.parentElement;
+    if (list && list.scrollHeight > list.clientHeight) {
+      const box = list.getBoundingClientRect();
+      const own = el.getBoundingClientRect();
+      if (own.top < box.top) list.scrollTop -= box.top - own.top;
+      else if (own.bottom > box.bottom) list.scrollTop += own.bottom - box.bottom;
+    }
   }
 
   _onKey(e) {
