@@ -9,7 +9,7 @@ import { HomeCatalogStore } from "../../data/local/homeCatalogStore.js";
 import { CollectionsStore, buildCollectionHomeKey } from "../../data/local/collectionsStore.js";
 import { LayoutPreferences } from "../../data/local/layoutPreferences.js";
 import { ProfileManager } from "./profileManager.js";
-import { SyncHydrationState } from "./syncHydrationState.js";
+import { SyncHydrationState, SyncPullResult } from "./syncHydrationState.js";
 import {
   buildCatalogDisableKey,
   buildCatalogOrderKey,
@@ -23,7 +23,9 @@ const HOME_CATALOG_LEGACY_SYNC_PLATFORMS = ["tv", "mobile"];
 const PUSH_DEBOUNCE_MS = 500;
 const HIDE_UNRELEASED_CONTENT_KEY = "hide_unreleased_content";
 const HIDE_CATALOG_UNDERLINE_KEY = "hide_catalog_underline";
-const PENDING_PUSH_TOKENS_KEY = "homeCatalogSettingsPendingPushTokens";
+// Not the older "homeCatalogSettingsPendingPushTokens": earlier versions expect
+// a number there and would never clear one of these, after going back to them.
+const PENDING_PUSH_TOKENS_KEY = "homeCatalogSettingsPendingEdits";
 
 function resolveProfileId(profileId = null) {
   const raw = Number(profileId ?? ProfileManager.getActiveProfileId() ?? 1);
@@ -79,12 +81,16 @@ function readPendingPushTokens() {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
-function markPendingPush(token) {
+function markPendingPush(token, change) {
   if (!token) {
     return;
   }
   const pending = readPendingPushTokens();
-  pending[token] = Math.max(Date.now(), Number(pending[token] || 0) + 1);
+  const previous = pending[token];
+  pending[token] = {
+    version: Math.max(Date.now(), Number(previous?.version || 0) + 1),
+    edits: [...(previous?.edits || []), change]
+  };
   LocalStore.set(PENDING_PUSH_TOKENS_KEY, pending);
 }
 
@@ -96,7 +102,7 @@ function clearPendingPush(token, expectedVersion = null) {
   if (!Object.prototype.hasOwnProperty.call(pending, token)) {
     return;
   }
-  if (expectedVersion != null && pending[token] !== expectedVersion) {
+  if (expectedVersion != null && pending[token]?.version !== expectedVersion) {
     return;
   }
   delete pending[token];
@@ -107,8 +113,34 @@ function pendingPushVersion(token) {
   if (!token) {
     return null;
   }
-  const value = readPendingPushTokens()[token];
-  return value == null ? null : value;
+  return readPendingPushTokens()[token]?.version ?? null;
+}
+
+function rowEdit(before, after, move) {
+  const visibility = [...new Set([...before.disabled, ...after.disabled])]
+    .filter((key) => before.disabled.includes(key) !== after.disabled.includes(key))
+    .map((key) => [key, after.disabled.includes(key)]);
+  const titles = [...new Set([...Object.keys(before.customTitles), ...Object.keys(after.customTitles)])]
+    .filter((key) => before.customTitles[key] !== after.customTitles[key])
+    .map((key) => [key, after.customTitles[key] || ""]);
+  const order = stableStringify(before.order) === stableStringify(after.order) ? null : after.order;
+  return { order, move, visibility, titles };
+}
+
+function replayOrder(order, change) {
+  if (!change.order) return order;
+  const requested = change.order.filter((key) => order.includes(key));
+  const move = change.move;
+  if (!move) {
+    const selected = new Set(requested);
+    let index = 0;
+    return order.map((key) => selected.has(key) ? requested[index++] : key);
+  }
+  if (!order.includes(move.key) || !order.includes(move.anchorKey)) return order;
+  const remaining = order.filter((key) => key !== move.key);
+  const at = remaining.indexOf(move.anchorKey) + Number(move.after);
+  remaining.splice(at, 0, move.key);
+  return remaining;
 }
 
 function normalizeStringArray(value) {
@@ -175,8 +207,13 @@ function itemHasIdentity(item = {}) {
 
 function extractSettingsJson(response) {
   const payload = Array.isArray(response) ? response[0] || null : response || null;
-  const settingsJson = payload?.settings_json ?? payload?.settingsJson ?? payload;
-  return isPlainObject(settingsJson) ? settingsJson : null;
+  if (payload == null) return null;
+  const settingsJson = payload.settings_json ?? payload.settingsJson ?? payload;
+  if (!isPlainObject(settingsJson) ||
+      (Object.hasOwn(settingsJson, "items") && !Array.isArray(settingsJson.items))) {
+    throw new Error("Invalid home catalog settings response");
+  }
+  return settingsJson;
 }
 
 function extractUpdatedAt(response) {
@@ -220,7 +257,7 @@ function buildCollectionEntries(collections = []) {
   }));
 }
 
-function buildLocalPayload(profileId = null) {
+function buildLocalPayload(profileId = null, retainedItems = []) {
   return addonRepository.getInstalledAddons().then((addons) => {
     const resolvedProfileId = resolveProfileId(profileId);
     const collections = CollectionsStore.getForProfile(resolvedProfileId);
@@ -229,10 +266,14 @@ function buildLocalPayload(profileId = null) {
     const customTitles = prefs.customTitles || {};
     const catalogEntries = buildCatalogEntries(addons);
     const collectionEntries = buildCollectionEntries(collections);
+    const retainedByKey = new Map(retainedItems.map((item) => [syncItemKey(item), item]));
     const entryByKey = new Map([
       ...catalogEntries.map((entry) => [entry.key, { ...entry, isCollection: false }]),
       ...collectionEntries.map((entry) => [entry.key, { ...entry, isCollection: true }])
     ]);
+    for (const key of retainedByKey.keys()) {
+      if (!entryByKey.has(key)) entryByKey.set(key, null);
+    }
     const allKeys = [
       ...catalogEntries.map((entry) => entry.key),
       ...collectionEntries.map((entry) => entry.key)
@@ -248,7 +289,12 @@ function buildLocalPayload(profileId = null) {
       .map((key, index) => {
         const entry = entryByKey.get(key);
         if (!entry) {
-          return null;
+          return {
+            ...retainedByKey.get(key),
+            enabled: !disabledSet.has(key),
+            custom_title: normalizeString(customTitles[key]),
+            order: index
+          };
         }
         if (entry.isCollection) {
           return {
@@ -451,10 +497,14 @@ async function fetchBestRemotePayload(profileId, localPayload) {
     HOME_CATALOG_SHARED_SYNC_PLATFORM,
     localPayload
   );
+  const hasSharedRows = Boolean(shared?.payload.items.length);
   const legacyRows = (
     await Promise.all(
       HOME_CATALOG_LEGACY_SYNC_PLATFORMS.map((platform) =>
-        fetchRemotePayload(profileId, platform, localPayload).catch(() => null)
+        fetchRemotePayload(profileId, platform, localPayload).catch((error) => {
+          if (hasSharedRows) return null;
+          throw error;
+        })
       )
     )
   ).filter(Boolean);
@@ -479,16 +529,16 @@ async function fetchBestRemotePayload(profileId, localPayload) {
   return selected ? withNewestStandaloneSettings(selected, rows) : null;
 }
 
-function applyPayload(profileId, payload = {}, { rowsOnly = false } = {}) {
+function applyPayload(profileId, payload = {}, { rowsOnly = false, edits = [], available = [] } = {}) {
   const sortedItems = (payload.items || [])
     .map((item, index) => normalizeSyncItem(item, index))
     .filter(itemHasIdentity)
     .sort((left, right) => left.order - right.order);
-  const order = sortedItems.map((item) => syncItemKey(item)).filter(Boolean);
-  const disabled = sortedItems
+  let order = sortedItems.map((item) => syncItemKey(item)).filter(Boolean);
+  const disabled = new Set(sortedItems
     .filter((item) => item.enabled === false)
     .map((item) => syncItemKey(item))
-    .filter(Boolean);
+    .filter(Boolean));
   const customTitles = sortedItems.reduce((accumulator, item) => {
     const key = syncItemKey(item);
     const title = normalizeString(item.custom_title ?? item.customTitle);
@@ -498,13 +548,28 @@ function applyPayload(profileId, payload = {}, { rowsOnly = false } = {}) {
     return accumulator;
   }, {});
 
+  if (edits.some((change) => change.order)) {
+    order = [...new Set([...order, ...available])];
+  }
+  for (const change of edits) {
+    order = replayOrder(order, change);
+    for (const [key, hidden] of change.visibility) {
+      if (hidden) disabled.add(key);
+      else disabled.delete(key);
+    }
+    for (const [key, title] of change.titles) {
+      if (title) customTitles[key] = title;
+      else delete customTitles[key];
+    }
+  }
+
   HomeCatalogSettingsSyncService.syncingFromRemoteProfiles.add(resolveProfileId(profileId));
   try {
     HomeCatalogStore.setForProfile(
       profileId,
       {
         order,
-        disabled,
+        disabled: [...disabled],
         customTitles
       },
       { silentSync: true }
@@ -521,11 +586,7 @@ function applyPayload(profileId, payload = {}, { rowsOnly = false } = {}) {
   }
 }
 
-async function mergedSharedPayload(profileId, localPayload) {
-  const remoteBlob = await fetchRemoteBlob(profileId, HOME_CATALOG_SHARED_SYNC_PLATFORM).catch(
-    () => null
-  );
-  const remotePayload = decodePayload(remoteBlob?.settingsJson || {}, localPayload) || {};
+function mergedSharedPayload(remoteBlob, remotePayload, localPayload) {
   const remoteTitlesByKey = new Map(
     (remotePayload.items || [])
       .map((item) => [syncItemKey(item), normalizeString(item.custom_title)])
@@ -551,7 +612,6 @@ export const HomeCatalogSettingsSyncService = {
   pushTimers: new Map(),
   pushRequests: new Map(),
   pushInFlightByProfile: new Map(),
-  completedInitialPullTokens: new Set(),
 
   isSyncingFromRemote(profileId = null) {
     return this.syncingFromRemoteProfiles.has(resolveProfileId(profileId));
@@ -573,67 +633,40 @@ export const HomeCatalogSettingsSyncService = {
     }
   },
 
-  async pushPendingAfterInitialPull(profileId = null) {
-    const resolvedProfileId = resolveProfileId(profileId);
-    const didPush = await this.push(resolvedProfileId);
-    if (!didPush) {
-      this.settleScheduledPush(resolvedProfileId, false);
-      return false;
-    }
-    if (pendingPushVersion(currentPullToken(resolvedProfileId)) != null) {
-      return this.flushScheduledPush(resolvedProfileId);
-    }
-    this.settleScheduledPush(resolvedProfileId, true);
-    return true;
-  },
-
   async pull(profileId = null) {
     if (!AuthManager.isAuthenticated) {
       return false;
     }
     const resolvedProfileId = resolveProfileId(profileId);
     const pullToken = currentPullToken(resolvedProfileId);
+    const context = await SyncHydrationState.capture(resolvedProfileId);
+    if (!isActiveProfile(resolvedProfileId) ||
+        !(await SyncHydrationState.beginPull(context, "homeCatalog"))) return false;
     try {
-      if (pendingPushVersion(pullToken) != null) {
-        this.completedInitialPullTokens.add(pullToken);
-        await this.pushPendingAfterInitialPull(resolvedProfileId);
-        return false;
-      }
       const localPayload = await buildLocalPayload(resolvedProfileId);
       const remote = await retryRead(() => fetchBestRemotePayload(resolvedProfileId, localPayload));
-      // Do not let a profile A response arriving after a switch overwrite
-      // profile B's mounted Home configuration.
-      if (!isActiveProfile(resolvedProfileId)) {
-        return false;
+      if (!(await SyncHydrationState.isCurrent(context))) return false;
+
+      const edits = readPendingPushTokens()[pullToken]?.edits || [];
+      const changed = Boolean(remote?.payload &&
+        payloadSignature(remote.payload) !== payloadSignature(localPayload));
+      // Nothing saved in the account: this device's rows already hold the edits,
+      // so they are sent as they are.
+      if (remote?.payload.items.length && (edits.length || changed)) {
+        applyPayload(resolvedProfileId, remote.payload, {
+          edits,
+          available: localPayload.items.map(syncItemKey)
+        });
       }
-      if (!remote || !(remote.payload.items || []).length) {
-        if (pullToken) {
-          this.completedInitialPullTokens.add(pullToken);
-        }
-        if (pendingPushVersion(pullToken) != null) {
-          await this.pushPendingAfterInitialPull(resolvedProfileId);
-        }
-        return false;
+      const result = remote?.payload.items.length ? SyncPullResult.SUCCESS_WITH_DATA : SyncPullResult.SUCCESS_EMPTY;
+      if (!(await SyncHydrationState.completePull(context, "homeCatalog", result))) return false;
+      if (edits.length) {
+        this.schedulePush(resolvedProfileId, { deferUntilInitialPull: true });
+        await this.flushScheduledPush(resolvedProfileId);
       }
-      // A local reorder can happen while the remote request is in flight. Do
-      // not let that older response replace the user's newer local choice.
-      if (pendingPushVersion(pullToken) != null) {
-        this.completedInitialPullTokens.add(pullToken);
-        await this.pushPendingAfterInitialPull(resolvedProfileId);
-        return false;
-      }
-      if (payloadSignature(remote.payload) === payloadSignature(localPayload)) {
-        if (pullToken) {
-          this.completedInitialPullTokens.add(pullToken);
-        }
-        return false;
-      }
-      applyPayload(resolvedProfileId, remote.payload);
-      if (pullToken) {
-        this.completedInitialPullTokens.add(pullToken);
-      }
-      return true;
+      return changed;
     } catch (error) {
+      await SyncHydrationState.completePull(context, "homeCatalog", SyncPullResult.FAILED);
       console.warn("Home catalog settings sync pull failed", error);
       this.settleScheduledPush(resolvedProfileId, false);
       return false;
@@ -653,8 +686,15 @@ export const HomeCatalogSettingsSyncService = {
       return false;
     }
     try {
-      const localPayload = await buildLocalPayload(resolvedProfileId);
-      const payload = await mergedSharedPayload(resolvedProfileId, localPayload);
+      const context = await SyncHydrationState.capture(resolvedProfileId);
+      if (!context || context.profileId !== context.activeProfileId ||
+          !(await SyncHydrationState.allowsAutomaticPush(context, "homeCatalog"))) return false;
+      const remoteBlob = await fetchRemoteBlob(resolvedProfileId, HOME_CATALOG_SHARED_SYNC_PLATFORM);
+      const current = await buildLocalPayload(resolvedProfileId);
+      const remotePayload = decodePayload(remoteBlob?.settingsJson || {}, current);
+      const localPayload = await buildLocalPayload(resolvedProfileId, remotePayload.items);
+      const payload = mergedSharedPayload(remoteBlob, remotePayload, localPayload);
+      if (!(await SyncHydrationState.allowsAutomaticPush(context, "homeCatalog"))) return false;
       await SupabaseApi.rpc(
         PUSH_RPC,
         {
@@ -662,9 +702,10 @@ export const HomeCatalogSettingsSyncService = {
           p_platform: HOME_CATALOG_SHARED_SYNC_PLATFORM,
           p_settings_json: payload
         },
-        true
+        true,
+        { expectedSessionGeneration: context.sessionGeneration }
       );
-      clearPendingPush(pushToken, pendingVersion);
+      if (pendingVersion != null) clearPendingPush(pushToken, pendingVersion);
       return true;
     } catch (error) {
       console.warn("Home catalog settings sync push failed", error);
@@ -732,11 +773,6 @@ export const HomeCatalogSettingsSyncService = {
       return false;
     }
 
-    const activePush = this.pushInFlightByProfile.get(resolvedProfileId);
-    if (activePush) {
-      await activePush.catch(() => false);
-    }
-
     let didSync = false;
     while (true) {
       const pushToken = currentPullToken(resolvedProfileId);
@@ -744,7 +780,7 @@ export const HomeCatalogSettingsSyncService = {
         didSync = true;
         break;
       }
-      const pushPromise = this.push(resolvedProfileId);
+      const pushPromise = this.pushInFlightByProfile.get(resolvedProfileId) || this.push(resolvedProfileId);
       this.pushInFlightByProfile.set(resolvedProfileId, pushPromise);
       const didPush = await pushPromise;
       if (this.pushInFlightByProfile.get(resolvedProfileId) === pushPromise) {
@@ -769,20 +805,14 @@ export const HomeCatalogSettingsSyncService = {
     return didSync;
   },
 
-  triggerPush(profileId = null) {
+  triggerPush(profileId, before, after, move) {
     if (!AuthManager.isAuthenticated) {
       return Promise.resolve(false);
     }
     const resolvedProfileId = resolveProfileId(profileId);
     if (CollectionsStore.isHomeShared(resolvedProfileId)) return Promise.resolve(false);
     const pullToken = currentPullToken(resolvedProfileId);
-    markPendingPush(pullToken);
-    if (!pullToken || !this.completedInitialPullTokens.has(pullToken)) {
-      // Preserve the initial-pull safeguard: a local change made during
-      // bootstrap is pushed after the pull has established the profile state.
-      // The returned promise resolves once that real push completes.
-      return this.schedulePush(resolvedProfileId, { deferUntilInitialPull: true });
-    }
+    markPendingPush(pullToken, rowEdit(before, after, move));
     if (this.isSyncingFromRemote(resolvedProfileId)) {
       return Promise.resolve(null);
     }
