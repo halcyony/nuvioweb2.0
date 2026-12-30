@@ -349,3 +349,113 @@ test("an empty answer from the cloud never clears the marks on this device", asy
   await WatchedItemsSyncService.pull({ requireFresh: true });
   assert.equal((await watchedItemsRepository.listLocal()).length, 1);
 });
+
+test("a refused removal stays hidden after reopening and retries for its own profile", async (t) => {
+  switchAccount();
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  const other = { ...watchedRow, content_id: "tt-other" };
+  let rows = [watchedRow, other];
+  let refusing = true;
+  const calls = installCloud((procedure, body) => {
+    if (procedure === "sync_pull_watched_items") return rows;
+    if (procedure === "sync_delete_watched_items") {
+      if (refusing) throw new Error("offline");
+      assert.equal(body.p_profile_id, 1);
+      rows = rows.filter((row) => !body.p_keys.some((key) => key.content_id === row.content_id));
+    }
+    return [];
+  });
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  await watchedItemsRepository.unmark(watchedRow.content_id, { skipTrackingWrite: true });
+  await new Promise(setImmediate);
+  const { WatchedItemsSyncService: reopened } = await import("./watchedItemsSyncService.js?removal-reopened");
+
+  await ProfileManager.setActiveProfile("2");
+  assert.equal((await reopened.pull({ requireFresh: true })).length, 2);
+  await ProfileManager.setActiveProfile("1");
+  assert.deepEqual((await reopened.pull({ requireFresh: true })).map((row) => row.contentId), [other.content_id]);
+  assert.equal(await reopened.hasUnsyncedItems(), true);
+  await new Promise(setImmediate);
+
+  refusing = false;
+  await reopened.pull({ requireFresh: true });
+  await new Promise(setImmediate);
+  assert.deepEqual(rows.map((row) => row.content_id), [other.content_id]);
+  assert.equal(await reopened.hasUnsyncedItems(), false);
+  const deleteCount = calls.filter(({ procedure }) => procedure === "sync_delete_watched_items").length;
+  await reopened.pull({ requireFresh: true });
+  await new Promise(setImmediate);
+  assert.equal(calls.filter(({ procedure }) => procedure === "sync_delete_watched_items").length, deleteCount);
+});
+
+test("a mark made again cancels a refused removal", async (t) => {
+  switchAccount();
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  let rows = [watchedRow];
+  const calls = installCloud((procedure, body) => {
+    if (procedure === "sync_pull_watched_items") return rows;
+    if (procedure === "sync_delete_watched_items") throw new Error("offline");
+    if (procedure === "sync_push_watched_items") rows = body.p_items;
+    return [];
+  });
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  await watchedItemsRepository.unmark(watchedRow.content_id, { skipTrackingWrite: true });
+  await new Promise(setImmediate);
+  await watchedItemsRepository.mark({ contentId: watchedRow.content_id }, { skipTrackingWrite: true });
+  assert.equal(await WatchedItemsSyncService.push(), true);
+  assert.equal((await WatchedItemsSyncService.pull({ requireFresh: true }))[0].contentId, watchedRow.content_id);
+  await new Promise(setImmediate);
+  assert.equal(calls.filter(({ procedure }) => procedure === "sync_delete_watched_items").length, 1);
+  assert.equal(await WatchedItemsSyncService.hasUnsyncedItems(), false);
+});
+
+test("an unanswered watched read times out and aborts without clearing the local marks", async (t) => {
+  switchAccount();
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  await watchedItemsRepository.replaceAll([{ contentId: watchedRow.content_id }]);
+  let signal;
+  t.mock.method(globalThis, "fetch", (_url, init) => {
+    signal = init.signal;
+    return new Promise(() => {});
+  });
+  const pull = WatchedItemsSyncService.pull({ requireFresh: true });
+  await new Promise(setImmediate);
+  t.mock.timers.tick(10_000);
+  await new Promise(setImmediate);
+  assert.equal(signal?.aborted, true);
+  assert.equal(await pull, null);
+  assert.deepEqual((await watchedItemsRepository.listLocal()).map((row) => row.contentId), [watchedRow.content_id]);
+});
+
+test("an unanswered save and delete stay pending while a watched read can finish", async (t) => {
+  switchAccount();
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  const other = { ...watchedRow, content_id: "tt-other" };
+  const calls = installCloud((procedure) => {
+    if (procedure === "sync_pull_watched_items") return [watchedRow, other];
+    return new Promise(() => {});
+  });
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  await watchedItemsRepository.mark({ contentId: "tt-pending" }, { skipTrackingWrite: true });
+  const saving = WatchedItemsSyncService.push();
+  await new Promise(setImmediate);
+  await watchedItemsRepository.unmark(watchedRow.content_id, { skipTrackingWrite: true });
+  t.mock.timers.tick(10_000);
+  await new Promise(setImmediate);
+  assert.ok(calls.some(({ procedure }) => procedure === "sync_delete_watched_items"));
+  assert.equal(await saving, false);
+  const reading = WatchedItemsSyncService.pull({ requireFresh: true });
+  assert.deepEqual(await Promise.race([reading, new Promise((resolve) => setImmediate(() => resolve(null)))
+  ]).then((rows) => rows?.map((row) => row.contentId).sort()), ["tt-other", "tt-pending"]);
+  t.mock.timers.tick(10_000);
+  await new Promise(setImmediate);
+  assert.equal(await WatchedItemsSyncService.hasUnsyncedItems(), true);
+});
