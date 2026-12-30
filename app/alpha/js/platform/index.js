@@ -1,4 +1,7 @@
 import { browserAdapter } from "./adapters/browserAdapter.js";
+import { installPlatformCompatibility } from "./compatibility.js";
+
+installPlatformCompatibility();
 
 function getAdapter() {
   if (!Platform.current) {
