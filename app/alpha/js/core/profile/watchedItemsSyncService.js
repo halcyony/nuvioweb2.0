@@ -16,8 +16,11 @@ const SYNC_STATE_KEY = "watchedItemsSyncState";
 const WATCHED_ITEMS_PAGE_SIZE = 900;
 // Give a slow connection time to answer while bounding the wait for the next sync.
 const WATCHED_REQUEST_TIMEOUT_MS = 10_000;
+// A save sends the whole list: 10,000 marks are over 1 MB. Too short a limit
+// would stop a device on a slow connection from ever saving again.
+const WATCHED_SAVE_TIMEOUT_MS = 60_000;
 
-async function watchedRpc(name, args, expectedSessionGeneration) {
+async function watchedRpc(name, args, expectedSessionGeneration, limit = WATCHED_REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
   let timer;
   const deadline = new Promise((_, reject) => {
@@ -25,7 +28,7 @@ async function watchedRpc(name, args, expectedSessionGeneration) {
       const error = new DOMException("Watched items request timed out", "TimeoutError");
       reject(error);
       controller.abort(error);
-    }, WATCHED_REQUEST_TIMEOUT_MS);
+    }, limit);
   });
   try {
     // Bound the whole RPC, including session refresh and reading the response.
@@ -284,7 +287,8 @@ export const WatchedItemsSyncService = {
         await watchedRpc(
           PUSH_RPC,
           { p_profile_id: profileId, p_items: items.map(toRemoteItem) },
-          sessionGeneration
+          sessionGeneration,
+          WATCHED_SAVE_TIMEOUT_MS
         );
         if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
         operations.revision += 1;

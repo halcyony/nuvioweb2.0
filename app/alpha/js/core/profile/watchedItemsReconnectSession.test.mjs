@@ -448,7 +448,7 @@ test("an unanswered save and delete stay pending while a watched read can finish
   const saving = WatchedItemsSyncService.push();
   await new Promise(setImmediate);
   await watchedItemsRepository.unmark(watchedRow.content_id, { skipTrackingWrite: true });
-  t.mock.timers.tick(10_000);
+  t.mock.timers.tick(60_000);
   await new Promise(setImmediate);
   assert.ok(calls.some(({ procedure }) => procedure === "sync_delete_watched_items"));
   assert.equal(await saving, false);
@@ -458,4 +458,24 @@ test("an unanswered save and delete stay pending while a watched read can finish
   t.mock.timers.tick(10_000);
   await new Promise(setImmediate);
   assert.equal(await WatchedItemsSyncService.hasUnsyncedItems(), true);
+});
+
+test("a save on a slow connection still counts after 20 seconds", async (t) => {
+  switchAccount();
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { watchedItemsRepository } = await import("../../data/repository/watchedItemsRepository.js");
+  let answer;
+  installCloud((procedure) => procedure === "sync_push_watched_items"
+    ? new Promise((resolve) => { answer = resolve; })
+    : [watchedRow]);
+  await WatchedItemsSyncService.pull({ requireFresh: true });
+  await watchedItemsRepository.mark({ contentId: "tt-slow" }, { skipTrackingWrite: true });
+  const saving = WatchedItemsSyncService.push();
+  await new Promise(setImmediate);
+  t.mock.timers.tick(20_000);
+  await new Promise(setImmediate);
+  answer([]);
+  assert.equal(await saving, true);
+  assert.equal(await WatchedItemsSyncService.hasUnsyncedItems(), false);
 });
