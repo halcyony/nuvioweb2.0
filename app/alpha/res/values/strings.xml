@@ -415,6 +415,9 @@
     <string name="account_signin_signup_action">Sign up</string>
     <string name="account_signin_signup_hint">Opens nuvio.tv in a new tab. Come back here to sign in.</string>
     <string name="detail_season_picker_title">Season</string>
+    <string name="detail_find_episode">Find an episode</string>
+    <string name="detail_find_episode_hint">Number, S2E5 or a word</string>
+    <string name="detail_find_episode_none">No episode found</string>
     <string name="detail_finding_stream">Finding a stream…</string>
     <string name="library_offline_title">You’re offline</string>
     <string name="library_offline_subtitle">Saved and Cloud need a connection. Downloaded titles are still here.</string>

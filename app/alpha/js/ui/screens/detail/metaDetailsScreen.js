@@ -25,6 +25,7 @@ import { rememberHeroArtwork } from "../../../data/local/heroArtworkCache.js";
 import { detailArtworkKey, resolveDetailPortraitBackdrop } from "./detailPortraitPlate.js";
 import { LayoutPreferences } from "../../../data/local/layoutPreferences.js";
 import { imdbEpisodeRatingsRepository } from "../../../data/repository/imdbEpisodeRatingsRepository.js";
+import { FINDER_FROM, openEpisodeFinder } from "./episodeFinder.js";
 import { normalizeEpisodeImdbRating, parseEpisodeRuntimeMinutes } from "./episodeCardMetadata.js";
 import { mdbListRepository } from "../../../data/repository/mdbListRepository.js";
 import {
@@ -5096,9 +5097,61 @@ export const MetaDetailsScreen = {
     return `
       <div class="series-season-controls">
         ${this.renderSeasonPicker()}
+        ${this.renderEpisodeFinderAction()}
         ${this.renderSeasonDownloadAction()}
       </div>
     `;
+  },
+
+  renderEpisodeFinderAction() {
+    if (this.episodes.length < FINDER_FROM) return "";
+    const label = t("detail_find_episode", {}, "Find an episode");
+    return `
+      <button type="button" class="series-episode-find focusable" data-action="findEpisode"
+              aria-label="${escapeAttribute(label)}">
+        <span class="material-icons" aria-hidden="true">search</span>
+      </button>
+    `;
+  },
+
+  // The menu under the pill is for a pointer. Keys and remotes get a list that
+  // takes the focus.
+  openSeasonDialog() {
+    this.showSeasonDownloadDialog({
+      title: t("detail_season_picker_title", {}, "Season"),
+      buttons: this.getSeasonOptions().map(({ value, label }) => ({
+        label,
+        selected: value === String(this.selectedSeason),
+        onAction: () => {
+          this.closeSeasonDownloadDialog();
+          const season = Number(value);
+          if (season === this.selectedSeason) return;
+          this.hasManualSeasonSelection = true;
+          this.selectedSeason = season;
+          if (!this.refreshSeasonSelection()) this.render(this.meta);
+        }
+      }))
+    });
+  },
+
+  openEpisodeFinder() {
+    this.closeEpisodeFinder?.();
+    this.closeEpisodeFinder = openEpisodeFinder({
+      episodes: this.episodes,
+      season: this.selectedSeason,
+      onClose: () => {
+        this.closeEpisodeFinder = null;
+      },
+      onChoose: (episode) => {
+        const season = Number(episode.season);
+        if (season !== this.selectedSeason) {
+          this.hasManualSeasonSelection = true;
+          this.selectedSeason = season;
+          if (!this.refreshSeasonSelection()) this.render(this.meta);
+        }
+        this.focusEpisodeByVideoId(episode.id);
+      }
+    });
   },
 
   getSeasonLabel(season) {
@@ -9005,6 +9058,10 @@ export const MetaDetailsScreen = {
       if (seasonDownloadButton instanceof HTMLButtonElement) {
         seasonDownloadButton.onclick = () => void this.openSeasonDownloadDialog();
       }
+      const episodeFinderButton = this.container?.querySelector("[data-action='findEpisode']");
+      if (episodeFinderButton instanceof HTMLButtonElement) {
+        episodeFinderButton.onclick = () => this.openEpisodeFinder();
+      }
       if (!this.boundEpisodeSubtitleActionHandler) {
         this.boundEpisodeSubtitleActionHandler = (event) => {
           const target = event.target instanceof Element ? event.target : null;
@@ -11469,7 +11526,9 @@ export const MetaDetailsScreen = {
       this.container.querySelectorAll(".series-detail-actions .focusable")
     );
     const seasons = Array.from(
-      this.container.querySelectorAll(".series-season-row .series-season-btn.focusable")
+      this.container.querySelectorAll(
+        ".series-season-row .series-season-btn.focusable, .series-season-controls .series-season-select-shell, .series-season-controls button.focusable"
+      )
     );
     const episodes = Array.from(
       this.container.querySelectorAll(".series-episode-track .series-episode-card.focusable")
@@ -12393,6 +12452,16 @@ export const MetaDetailsScreen = {
       return;
     }
 
+    if (action === "toggleSeasonPicker") {
+      this.openSeasonDialog();
+      return;
+    }
+
+    if (action === "findEpisode") {
+      this.openEpisodeFinder();
+      return;
+    }
+
     if (action === "downloadSeason" && Platform.isBrowser()) {
       this.openSeasonDownloadDialog();
       return;
@@ -12704,6 +12773,7 @@ export const MetaDetailsScreen = {
   },
 
   cleanup() {
+    this.closeEpisodeFinder?.();
     this.autoOpenContinueWatchingStreamReady = false;
     this.routeHandoffPending = false;
     this.renderedRouteHandoffMarkup = null;
