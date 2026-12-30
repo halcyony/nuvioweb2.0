@@ -264,3 +264,30 @@ test("the last of Play and Pause counts while the next copy still loads", async 
   assert.deepEqual(await run(2), { shown: true, film: true, last: "pause" });
   assert.deepEqual(await run(3), { shown: false, film: false, last: "play" });
 });
+
+test("presses while nothing has loaded never end the restore of the place", (t) => {
+  // As a browser does: an empty element answers with the time it was given.
+  const video = { currentTime: 0, readyState: 0 };
+  const oldVideo = PlayerController.video;
+  PlayerController.video = video;
+  t.after(() => { PlayerController.video = oldVideo; });
+  t.mock.method(PlayerController, "getCurrentTimeSeconds", () => video.currentTime);
+  t.mock.method(PlayerController, "getDurationSeconds", () => 0);
+  t.mock.method(PlayerController, "finishProgressRestore", () => {});
+  const restore = { timeSeconds: 620, paused: false };
+  const screen = createScreen({
+    paused: false,
+    pendingPlaybackRestore: restore,
+    seekPlaybackSeconds(seconds) { video.currentTime = seconds; return true; },
+    updateMediaSessionPlaybackState() {}
+  });
+  for (let press = 0; press < 3; press += 1) screen.attemptPendingPlaybackRestore({ force: true });
+  assert.equal(screen.pendingPlaybackRestore, restore);
+  // The film arrives and starts at the front: the place is still asked for.
+  video.currentTime = 0;
+  video.readyState = 4;
+  screen.attemptPendingPlaybackRestore({ force: true });
+  assert.equal(video.currentTime, 620);
+  screen.attemptPendingPlaybackRestore({ force: true });
+  assert.equal(screen.pendingPlaybackRestore, null);
+});
