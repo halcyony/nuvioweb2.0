@@ -110,9 +110,12 @@ export function openEpisodeFinder({ episodes, season, onChoose, onClose = () => 
     } else if (event.key === "Enter" && typing) {
       event.preventDefault();
       if (!event.isComposing) list.querySelector("button")?.click();
-    } else if (event.key === "Tab" && !backdrop.contains(event.target)) {
+    } else if (event.key === "Tab") {
+      const stops = [input, cross, ...list.querySelectorAll("button")];
+      const at = stops.indexOf(document.activeElement);
+      const next = at < 0 ? 0 : at + (event.shiftKey ? -1 : 1);
       event.preventDefault();
-      input.focus();
+      stops[(next + stops.length) % stops.length].focus();
     }
   }
   input.addEventListener("input", draw);

@@ -38,6 +38,10 @@ for (const [device, viewport] of Object.entries({ phone: { width: 390, height: 8
     expect(size.x).toBeGreaterThanOrEqual(0);
     expect(size.x + size.width).toBeLessThanOrEqual(viewport.width);
     await expect(box.locator("input")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(box.locator(".episode-finder-row").last()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(box.locator("input")).toBeFocused();
     await box.locator("input").fill("harb");
     await expect(box.locator(".episode-finder-row")).toHaveText([/S2 E30\s*The Harbour/]);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/finder-${device}.png` });
