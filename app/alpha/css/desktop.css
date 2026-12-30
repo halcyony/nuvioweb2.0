@@ -18841,14 +18841,14 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
 
   .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel-dots {
     gap: 0;
-    max-width: min(220px, calc(100vw - 32px));
     padding-block: 0;
     margin-block: 0;
   }
 
   .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel-dot,
   .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel-dot.is-active {
-    width: 44px;
+    /* Tall enough for a thumb, but close together: swiping is the main way. */
+    width: 24px;
     height: 44px;
     background: transparent;
     box-shadow: none;
