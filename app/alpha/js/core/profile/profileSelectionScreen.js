@@ -1691,6 +1691,19 @@ export const ProfileSelectionScreen = {
             </span>
             <span class="profile-sharing-track" aria-hidden="true"></span>
           </button>` : ""}
+        ${checked && (ready || editor.sharing?.record) ? `
+          <button class="profile-sharing-switch profile-overlay-focusable" type="button" role="switch"
+                  aria-labelledby="profile-personal-label" aria-describedby="profile-personal-description"
+                  aria-checked="${Boolean(editor.sharePersonal)}" ${!ready || editor.saving ? "disabled" : ""}
+                  data-action="toggle-share-personal" data-focus-key="editor:share-personal" tabindex="0">
+            <span class="profile-sharing-copy">
+              <span id="profile-personal-label" class="profile-sharing-label">${escapeHtml(t("profile_share_personal", {}, "Watchlists and recommendations"))}</span>
+              <span id="profile-personal-description" class="profile-sharing-note">${escapeHtml(editor.sharePersonal
+                ? t("profile_share_personal_on", {}, "Rows about the main profile's own lists are shown here too")
+                : t("profile_share_personal_off", {}, "Rows about the main profile's own lists stay out"))}</span>
+            </span>
+            <span class="profile-sharing-track" aria-hidden="true"></span>
+          </button>` : ""}
         ${checked && count ? `<p class="profile-sharing-note">${escapeHtml(kept)}</p>` : ""}
         ${message ? `<p class="profile-sharing-note" role="status">${escapeHtml(t(message))}</p>` : ""}
         ${["unavailable", "stale", "vanished"].includes(status) && !editor.saving ? `
@@ -1727,6 +1740,7 @@ export const ProfileSelectionScreen = {
     const legacyOn = state.status === "missing" && profile?.usesPrimaryAddons && profile?.usesPrimaryPlugins && !count;
     editor.sharing = state;
     editor.shareSetup = state.record?.mode === "all" || Boolean(legacyOn);
+    editor.sharePersonal = state.record?.personal === true;
     editor.legacyAddons = !editor.shareSetup && (state.record?.previousFlags.addons ||
       (state.status === "missing" && profile?.usesPrimaryAddons));
     editor.ownCollections = count;
@@ -2284,7 +2298,9 @@ export const ProfileSelectionScreen = {
         if (!await ProfileSyncService.patchEditorProfile(focusProfileId, fields)) throw new Error("Profile sync failed");
       }
       if (explicitChoice && focusProfileId !== "1") {
-        const result = await ProfileSharing.save(focusProfileId, editorState.shareSetup ? "all" : "off", editorState.sharing);
+        const result = await ProfileSharing.save(focusProfileId, editorState.shareSetup ? "all" : "off", editorState.sharing, {
+          personal: Boolean(editorState.sharePersonal)
+        });
         this.applyEditorSharing(editorState, result.state);
         editorState.sharingNotice = {
           saved: "profile_sharing_saved", flagsPending: "profile_sharing_flags_pending",
@@ -2398,6 +2414,15 @@ export const ProfileSelectionScreen = {
       this.editorState.saved = false;
       this.editorState.sharingNotice = null;
       this.pendingFocusKey = "editor:share-setup";
+      this.render();
+      return;
+    }
+    if (action === "toggle-share-personal" && this.editorState && !node.disabled) {
+      this.editorState.sharePersonal = !this.editorState.sharePersonal;
+      this.editorState.shareSetupChanged = true;
+      this.editorState.saved = false;
+      this.editorState.sharingNotice = null;
+      this.pendingFocusKey = "editor:share-personal";
       this.render();
       return;
     }
@@ -2681,6 +2706,12 @@ export const ProfileSelectionScreen = {
       return true;
     }
     if (!this.isManagementMode) {
+      return true;
+    }
+    // Opened from the picker the app started on: there is nothing before it, and
+    // going on to Home would open the last profile without choosing it.
+    if (!Router.hasPreviousBrowserHistoryEntry() && !Router.stack.length) {
+      void Router.navigate("profileSelection", {}, { replaceHistory: true, skipStackPush: true });
       return true;
     }
     return false;

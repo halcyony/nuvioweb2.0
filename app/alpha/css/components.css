@@ -21039,7 +21039,8 @@ html[data-card-depth="true"][data-card-depth-trailers="true"] .detail-trailer-ca
   line-height: 1.25;
 }
 
-#profile-sharing-label {
+#profile-sharing-label,
+.profile-sharing-label {
   font-weight: 600;
 }
 
@@ -21050,7 +21051,7 @@ html[data-card-depth="true"][data-card-depth-trailers="true"] .detail-trailer-ca
   line-height: 1.35;
 }
 
-.profile-sharing-note {
+p.profile-sharing-note {
   margin: 0;
   padding-inline: 2px;
 }

@@ -191,7 +191,7 @@ export const ProfileManager = {
   getSetupSharing(profileId = this.getActiveProfileId()) {
     if (String(profileId) === "1") return { addons: false, plugins: false, setup: false };
     const choice = ProfileSharing.choice(profileId);
-    if (choice?.mode === "all") return { mode: "all", addons: true, plugins: true, setup: true };
+    if (choice?.mode === "all") return { mode: "all", addons: true, plugins: true, setup: true, personal: choice.personal === true };
     if (choice?.mode === "off") return { mode: "off", ...choice.previousFlags, setup: false };
     if (choice?.mode === "newer") return { mode: "newer", addons: false, plugins: false, setup: false };
     const profiles = LocalStore.get(PROFILES_KEY, []);

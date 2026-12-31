@@ -9483,7 +9483,8 @@ export const HomeScreen = {
       this.deferredRenderPending = true;
     }
     this.refreshPersonalPicks();
-    if (this.accountChangedWhileCovered && !this.isInitialHomeLoading) {
+    const sharingChanged = this.loadedSharing !== JSON.stringify(ProfileManager.getSetupSharing());
+    if ((this.accountChangedWhileCovered || sharingChanged) && !this.isInitialHomeLoading) {
       this.accountChangedWhileCovered = false;
       this.scheduleCatalogHydrationRefresh();
     }
@@ -9907,6 +9908,7 @@ export const HomeScreen = {
       this.heroItem = this.pickInitialHero();
     }
     this.loadedProfileId = String(ProfileManager.getActiveProfileId() || "");
+    this.loadedSharing = JSON.stringify(ProfileManager.getSetupSharing());
     this.loadedWatchProgressSourceKey = watchProgressRepository.getContinueWatchingSourceKey();
     this.isInitialHomeLoading = false;
     this.hasLoadedOnce = true;
