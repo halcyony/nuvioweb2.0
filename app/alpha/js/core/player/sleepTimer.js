@@ -2,6 +2,8 @@
 // player, and ends when the viewer leaves the player.
 const NOTICE_MS = 30000;
 const EXTRA_MINUTES = 15;
+// How long a finished timer waits for an episode that is still being opened.
+const MAX_WAIT_MS = 180000;
 const MINUTES = [15, 30, 45, 60, 90];
 
 export function createSleepTimer({ now = () => Date.now(), every = setInterval, stop = clearInterval } = {}) {
@@ -28,7 +30,7 @@ export function createSleepTimer({ now = () => Date.now(), every = setInterval, 
     const left = endsAt - now();
     if (left <= 0) {
       // False means "not now": the next episode is on its way. Ask again.
-      if (hooks.onEnd?.() !== false) clear();
+      if (hooks.onEnd?.() !== false || left < -MAX_WAIT_MS) clear();
       return;
     }
     hooks.onNotice?.(left <= NOTICE_MS ? Math.ceil(left / 1000) : null);

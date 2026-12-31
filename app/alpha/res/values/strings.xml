@@ -1778,6 +1778,15 @@
     <string name="genre_soap">Soap</string>
     <string name="genre_talk">Talk</string>
     <string name="genre_war_politics">War &amp; Politics</string>
+    <string name="subtitle_by_ear">Set by ear</string>
+    <string name="subtitle_by_ear_heard">Heard</string>
+    <string name="subtitle_by_ear_saw">Saw</string>
+    <string name="subtitle_by_ear_hint">Press each at the same line</string>
+    <string name="subtitle_by_ear_now_saw">Now press Saw when that line appears</string>
+    <string name="subtitle_by_ear_now_heard">Now press Heard when that line is spoken</string>
+    <string name="subtitle_style_background">Background</string>
+    <string name="player_playing_now">Playing: %1$s</string>
+    <string name="player_sound_converted">sound converted on this device</string>
     <string name="player_sleep_timer">Sleep timer</string>
     <string name="player_sleep_off">Sleep</string>
     <string name="player_sleep_minutes">Sleep %1$s min</string>

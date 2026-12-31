@@ -216,11 +216,13 @@ test.describe("TV browser that will not start by itself", () => {
 
   for (const late of [false, true]) test(late ? "an OK in the moment the film starts by itself does not pause it" : "says Press OK to play, and OK plays", async ({ page, context }) => {
     await context.addInitScript(() => {
+      // Like a real browser: nothing starts until somebody has pressed a key
+      // on the player, however often the page asks.
       const play = HTMLMediaElement.prototype.play;
-      let refused = false;
+      window.__mayPlay = false;
+      addEventListener("keydown", () => { if (document.querySelector(".player-tap-to-start")) window.__mayPlay = true; }, true);
       HTMLMediaElement.prototype.play = function () {
-        if (!refused && this.id === "videoPlayer") {
-          refused = true;
+        if (!window.__mayPlay && this.id === "videoPlayer") {
           return Promise.reject(new DOMException("needs a gesture", "NotAllowedError"));
         }
         return play.call(this);
@@ -233,7 +235,7 @@ test.describe("TV browser that will not start by itself", () => {
     const button = page.locator(".player-tap-to-start");
     await expect(button).toContainText("Press OK to play", { timeout: 20000 });
     if (late) {
-      await page.locator("#videoPlayer").evaluate((node) => node.play());
+      await page.locator("#videoPlayer").evaluate((node) => { window.__mayPlay = true; return node.play(); });
       await expect(button).toHaveCount(0);
     }
     await remote(page, "Enter");

@@ -1,4 +1,5 @@
 import { hostName, isQuietAddon } from "../home/missingAddons.js";
+import { noteSubtitleLine } from "../../../core/player/subtitleByEar.js";
 import { SleepTimer } from "../../../core/player/sleepTimer.js";
 import { diagnosePlaybackFailure, exportPlaybackDiagnostic } from "../../../core/player/failureDiagnostics.js";
 import { diagnosticExplanation, diagnosticNextAction } from "./failureDiagnosticText.js";
@@ -37,7 +38,7 @@ import { parentalGuideRepository } from "../../../data/repository/parentalGuideR
 import { skipIntroRepository } from "../../../data/repository/skipIntroRepository.js";
 import { PlayerSettingsStore } from "../../../data/local/playerSettingsStore.js";
 import { StreamBadgeSettingsStore } from "../../../data/local/streamBadgeSettingsStore.js";
-import { captureFailedPlaybackReport, copyPlaybackReport, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
+import { captureFailedPlaybackReport, copyPlaybackReport, describePlayback, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
 import { notePlaybackStep, registerPlaybackCopy } from "../../../core/streams/playbackHistory.js";
 import { playabilityProbeUrl } from "../../../core/streams/streamPlayability.js";
 import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
@@ -363,6 +364,7 @@ const SUBTITLE_LANGUAGE_OFF_KEY = "__off__";
 const SUBTITLE_LANGUAGE_UNKNOWN_KEY = "__unknown__";
 const SUBTITLE_TEXT_COLORS = ["#FFFFFF", "#D9D9D9", "#FFD700", "#00E5FF", "#FF5C5C", "#00FF88"];
 const SUBTITLE_OUTLINE_COLORS = ["#000000", "#FFFFFF", "#00E5FF", "#FF5C5C"];
+const SUBTITLE_BACKGROUNDS = ["#00000000", "#00000080", "#000000CC", "#000000"];
 const SUBTITLE_DELAY_MIN_MS = -60000;
 const SUBTITLE_DELAY_MAX_MS = 60000;
 const SUBTITLE_DELAY_STEP_MS = 100;
@@ -2092,7 +2094,8 @@ function swallowRestOfTap() {
 
 export const PlayerScreen = {
   async mount(params = {}) {
-    this.sleepHandoffUntil = 0;
+    this.sleepHandoff = false;
+    this.subtitleEar = {};
     this.container = document.getElementById("player");
     this.unbindDesktopPlayerPointerBridge();
     this.container.style.display = "block";
@@ -7905,7 +7908,7 @@ export const PlayerScreen = {
     await PlayerController.flushCurrentProgress({ allowCloudSync: false });
     void PlayerController.pushProgressIfDue?.(true);
     const from = this.params?.streamRouteParams || {};
-    this.sleepHandoffUntil = Date.now() + 90000;
+    this.sleepHandoff = true;
     await Router.navigate(
       "stream",
       {
@@ -9185,7 +9188,7 @@ export const PlayerScreen = {
       // leads there, and that is leaving.
       stillWatchingHere: () =>
         Router.getCurrent() === "player" ||
-        (Router.getCurrent() === "stream" && Date.now() < Number(this.sleepHandoffUntil || 0)),
+        (Router.getCurrent() === "stream" && Boolean(this.sleepHandoff)),
       onNotice: (seconds) => {
         this.showSleepNotice(seconds);
         this.syncSleepTimerLabel();
@@ -13489,6 +13492,18 @@ export const PlayerScreen = {
     return applied;
   },
 
+  getSubtitleEarHint() {
+    const { heard, saw } = this.subtitleEar || {};
+    if (Number.isFinite(heard)) return t("subtitle_by_ear_now_saw", {}, "Now press Saw when that line appears");
+    if (Number.isFinite(saw)) return t("subtitle_by_ear_now_heard", {}, "Now press Heard when that line is spoken");
+    return t("subtitle_by_ear_hint", {}, "Press each at the same line");
+  },
+
+  getSubtitleBackgroundLabel(color) {
+    const index = SUBTITLE_BACKGROUNDS.indexOf(String(color || "#00000000").toUpperCase());
+    return index > 0 ? ["", "50%", "80%", "100%"][index] : t("subtitle_style_off", {}, "Off");
+  },
+
   getSubtitleStyleControls() {
     const style = this.subtitleStyleSettings || {};
     return [
@@ -13496,6 +13511,13 @@ export const PlayerScreen = {
         id: "delay",
         label: t("subtitle_tab_delay", {}, "Delay"),
         value: formatSubtitleDelay(this.subtitleDelayMs)
+      },
+      {
+        id: "delayByEar",
+        label: t("subtitle_by_ear", {}, "Set by ear"),
+        value: this.getSubtitleEarHint(),
+        minus: t("subtitle_by_ear_heard", {}, "Heard"),
+        plus: t("subtitle_by_ear_saw", {}, "Saw")
       },
       {
         id: "resetDelay",
@@ -13528,6 +13550,11 @@ export const PlayerScreen = {
         id: "outlineColor",
         label: t("subtitle_style_outline_color", {}, "Outline Color"),
         value: styleChipLabel(style.outlineColor || "#000000")
+      },
+      {
+        id: "backgroundColor",
+        label: t("subtitle_style_background", {}, "Background"),
+        value: this.getSubtitleBackgroundLabel(style.backgroundColor)
       },
       {
         id: "verticalOffset",
@@ -13582,8 +13609,34 @@ export const PlayerScreen = {
         SUBTITLE_DELAY_MIN_MS,
         SUBTITLE_DELAY_MAX_MS
       );
+    } else if (controlId === "delayByEar") {
+      if (delta === 0) return false;
+      const { pending, shiftMs } = noteSubtitleLine(
+        this.subtitleEar,
+        delta < 0 ? "heard" : "saw",
+        this.getPlaybackCurrentSeconds()
+      );
+      this.subtitleEar = pending;
+      if (shiftMs === null) {
+        this.renderSubtitleStyleControlInPlace(controlId);
+        return true;
+      }
+      this.subtitleDelayMs = clamp(
+        Number(this.subtitleDelayMs || 0) + shiftMs,
+        SUBTITLE_DELAY_MIN_MS,
+        SUBTITLE_DELAY_MAX_MS
+      );
+      this.renderSubtitleStyleControlInPlace("delay");
+    } else if (controlId === "backgroundColor" && delta !== 0) {
+      const current = SUBTITLE_BACKGROUNDS.indexOf(
+        String(style.backgroundColor || "#00000000").toUpperCase()
+      );
+      style.backgroundColor =
+        SUBTITLE_BACKGROUNDS[clamp(Math.max(0, current) + delta, 0, SUBTITLE_BACKGROUNDS.length - 1)];
     } else if (controlId === "resetDelay") {
       this.subtitleDelayMs = 0;
+      this.subtitleEar = {};
+      this.renderSubtitleStyleControlInPlace("delay");
     } else if (controlId === "fontSize") {
       style.fontSize = normalizeSubtitleFontSize(
         Number(style.fontSize || 120) + delta * SUBTITLE_FONT_STEP
@@ -13621,6 +13674,7 @@ export const PlayerScreen = {
         bold: defaults.bold,
         outlineEnabled: defaults.outlineEnabled,
         outlineColor: defaults.outlineColor,
+        backgroundColor: defaults.backgroundColor,
         verticalOffset: defaults.verticalOffset,
         verticalOffsetContract: defaults.verticalOffsetContract
       };
@@ -14117,12 +14171,12 @@ export const PlayerScreen = {
                     <button class="${Environment.isBrowser() ? "player-dialog-reset-button" : "player-dialog-step player-dialog-step-plus player-dialog-reset"}${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "reset" ? " focused" : ""}" type="button" data-subtitle-style-action="reset" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(t("subtitle_style_reset_action", {}, "Reset Defaults"))}"${item.disabled ? " disabled" : ""}>${escapeHtml(t("subtitle_style_reset_action", {}, "Reset Defaults"))}</button>
                   `
                   : `
-                    <button class="player-dialog-step player-dialog-step-minus${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "minus" ? " focused" : ""}" type="button" data-subtitle-style-action="decrease" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(`${item.label} -`)}"${item.disabled ? " disabled" : ""}>&#8722;</button>
+                    <button class="player-dialog-step player-dialog-step-minus${item.minus ? " player-dialog-step-word" : ""}${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "minus" ? " focused" : ""}" type="button" data-subtitle-style-action="decrease" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(item.minus || `${item.label} -`)}"${item.disabled ? " disabled" : ""}>${item.minus ? escapeHtml(item.minus) : "&#8722;"}</button>
                     <div class="player-dialog-item-center">
                       <div class="player-dialog-item-main">${escapeHtml(item.label)}</div>
                       <div class="player-dialog-item-sub">${escapeHtml(item.value || "")}</div>
                     </div>
-                    <button class="player-dialog-step player-dialog-step-plus${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "plus" ? " focused" : ""}" type="button" data-subtitle-style-action="increase" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(`${item.label} +`)}"${item.disabled ? " disabled" : ""}>&#43;</button>
+                    <button class="player-dialog-step player-dialog-step-plus${item.plus ? " player-dialog-step-word" : ""}${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "plus" ? " focused" : ""}" type="button" data-subtitle-style-action="increase" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(item.plus || `${item.label} +`)}"${item.disabled ? " disabled" : ""}>${item.plus ? escapeHtml(item.plus) : "&#43;"}</button>
                   `
               }
             </div>
@@ -15118,6 +15172,7 @@ export const PlayerScreen = {
           <button class="player-sources-top-btn focusable${this.sourcesFocus.zone === "top" && this.sourcesFocus.index === 0 ? " focused" : ""}" data-top-action="reload" data-sources-zone="top" data-sources-index="0">${escapeHtml(t("sources_reload", {}, "Reload"))}</button>
           <button class="player-sources-top-btn focusable${this.sourcesFocus.zone === "top" && this.sourcesFocus.index === 1 ? " focused" : ""}" data-top-action="close" data-sources-zone="top" data-sources-index="1">${escapeHtml(t("sources_close", {}, "Close"))}</button>
         </div>
+        ${this.renderPlayingNow()}
       </div>
 
       <div class="player-source-current-meta">
@@ -15206,6 +15261,20 @@ export const PlayerScreen = {
     if (focusedCard) {
       focusedCard.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
+  },
+
+  renderPlayingNow() {
+    if (!Environment.isBrowser() || !this.activePlaybackUrl) return "";
+    const { parts, soundConverted } = describePlayback(this.activePlaybackUrl);
+    const height = Number(PlayerController.video?.videoHeight || 0);
+    const width = Number(PlayerController.video?.videoWidth || 0);
+    const facts = [
+      width && height ? `${width} × ${height}` : "",
+      ...parts,
+      soundConverted ? t("player_sound_converted", {}, "sound converted on this device") : ""
+    ].filter(Boolean);
+    if (!facts.length) return "";
+    return `<div class="player-sources-playing">${escapeHtml(t("player_playing_now", [facts.join(" · ")], "Playing: %1$s"))}</div>`;
   },
 
   async copyCurrentPlaybackReport(event) {
