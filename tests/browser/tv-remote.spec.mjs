@@ -214,7 +214,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 960, height: 540
 test.describe("TV browser that will not start by itself", () => {
   test.use({ userAgent: LG, viewport: { width: 1920, height: 1080 } });
 
-  test("says Press OK to play, and OK plays", async ({ page, context }) => {
+  for (const late of [false, true]) test(late ? "an OK in the moment the film starts by itself does not pause it" : "says Press OK to play, and OK plays", async ({ page, context }) => {
     await context.addInitScript(() => {
       const play = HTMLMediaElement.prototype.play;
       let refused = false;
@@ -232,8 +232,17 @@ test.describe("TV browser that will not start by itself", () => {
     await page.locator('button[data-action="playDefault"]').click();
     const button = page.locator(".player-tap-to-start");
     await expect(button).toContainText("Press OK to play", { timeout: 20000 });
+    if (late) {
+      await page.locator("#videoPlayer").evaluate((node) => node.play());
+      await expect(button).toHaveCount(0);
+    }
     await remote(page, "Enter");
     await expect(button).toBeHidden();
     await expect.poll(async () => (await video(page)).paused).toBe(false);
+    if (late) {
+      await page.waitForTimeout(1100);
+      await remote(page, "Enter");
+      await expect.poll(async () => (await video(page)).paused).toBe(true);
+    }
   });
 });

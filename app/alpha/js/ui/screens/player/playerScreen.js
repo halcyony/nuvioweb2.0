@@ -8592,7 +8592,9 @@ export const PlayerScreen = {
     };
 
     const onPlaying = () => {
-      this.container?.querySelector(".player-tap-to-start")?.remove();
+      const tapToStart = this.container?.querySelector(".player-tap-to-start");
+      if (tapToStart) this.startedByItselfAt = Date.now();
+      tapToStart?.remove();
       if (this.isStartupErrorVisible()) {
         return;
       }
@@ -17246,6 +17248,17 @@ export const PlayerScreen = {
     ) {
       event?.preventDefault?.();
       tapToStart.click();
+      return true;
+    }
+
+    // The film started by itself just as somebody pressed OK to start it. That
+    // press must not pause it.
+    if (
+      (isSelectKeyCode(keyCode) || keyCode === 32) &&
+      Date.now() - Number(this.startedByItselfAt || 0) < 1000
+    ) {
+      this.startedByItselfAt = 0;
+      event?.preventDefault?.();
       return true;
     }
 
