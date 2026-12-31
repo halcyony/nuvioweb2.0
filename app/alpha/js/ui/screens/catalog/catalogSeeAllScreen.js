@@ -36,6 +36,9 @@ const POSTER_HOLD_DELAY_MS = 650;
 
 // How many pages in a row may bring nothing new before the list has ended.
 const MAX_REPEATED_PAGES = 3;
+// And how many whose titles are all hidden, so a list of nothing but coming
+// titles is not fetched to its very end.
+const MAX_EMPTY_PAGES = 20;
 
 function isBackEvent(event) {
   return Environment.isBackEvent(event);
@@ -216,6 +219,8 @@ export const CatalogSeeAllScreen = {
     this.preserveViewportOnNextRender = false;
     this.savedScrollTop = 0;
     this.repeatedPages = 0;
+    this.emptyPages = 0;
+    this.receivedIds = new Set(initialItems.map((item) => item?.id));
     this.loadToken = (this.loadToken || 0) + 1;
     this.posterOptionsController = null;
     this.posterOptionsFocusKey = "";
@@ -309,10 +314,14 @@ export const CatalogSeeAllScreen = {
     this.pendingRestoreFocus = true;
     this.preserveViewportOnNextRender = Boolean(preserveViewport && addedCount > 0);
     if (!preserveViewport || !this.appendCards(shownBefore)) this.render();
-    // A page of titles that are all here already adds nothing to scroll to.
+    // A page can add nothing to scroll to: every title was here already, or is
+    // not out yet and hidden. Only the first kind means the list has ended.
+    const newlySeen = rawIncoming.filter((item) => item?.id && !this.receivedIds.has(item.id));
+    newlySeen.forEach((item) => this.receivedIds.add(item.id));
     if (rawIncoming.length && !addedCount) {
-      this.repeatedPages += 1;
-      if (this.repeatedPages > MAX_REPEATED_PAGES) {
+      this.emptyPages += 1;
+      this.repeatedPages = newlySeen.length ? 0 : this.repeatedPages + 1;
+      if (this.repeatedPages > MAX_REPEATED_PAGES || this.emptyPages > MAX_EMPTY_PAGES) {
         // An add-on that cannot page answers with the same titles for ever.
         this.hasMore = false;
         return;
@@ -321,6 +330,7 @@ export const CatalogSeeAllScreen = {
       return;
     }
     this.repeatedPages = 0;
+    this.emptyPages = 0;
     this.fillScreen();
   },
 
