@@ -1,4 +1,4 @@
-import { addMissingRows } from "./suggestedRowOrder.js";
+import { addMissingRows, collectionRowTitle } from "./suggestedRowOrder.js";
 export function catalogRequiresExtras(catalog) {
   // Catalogs that cannot be requested without extra params (required search,
   // genre, ...) belong to the search/discover screens, not the home screen.
@@ -93,8 +93,8 @@ export function buildOrderedHomeCatalogItems(
       addonId: "",
       addonName: folderCount === 1 ? "1 folder" : `${folderCount} folders`,
       catalogId: collection.id,
-      catalogName: customTitleForKey(customTitles, key) || collection.title,
-      originalCatalogName: collection.title,
+      catalogName: customTitleForKey(customTitles, key) || collectionRowTitle(collection),
+      originalCatalogName: collectionRowTitle(collection),
       type: "collection",
       isCollection: true,
       collectionId: collection.id,
