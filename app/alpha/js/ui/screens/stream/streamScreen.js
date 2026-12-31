@@ -64,6 +64,7 @@ import {
   normalizeStreamBadgeRules
 } from "../../../core/streams/streamBadgeRules.js";
 import {
+  getBrowserSourceQuality,
   normalizeSourceForDisplay,
   renderBrowserSourceCardContent
 } from "../../components/browserStreamSourceCard.js";
@@ -151,6 +152,9 @@ const EXTERNAL_HANDOFF_GRACE_MS = 4000;
 // Windowing by row index (instead of measuring every card) keeps a single
 // focus move O(1) in layout reads on TV browsers, where measuring every card
 // forced a full list reflow on each keypress in long source lists.
+const QUALITY_FILTER_MIN_SOURCES = 8;
+const QUALITY_ORDER = ["4k", "1080p", "720p", "480p"];
+
 function t(key, params = {}, fallback = key) {
   return I18n.t(key, params, { fallback });
 }
@@ -731,6 +735,7 @@ export const StreamScreen = {
     this.sourceChips = [];
     this.addonLogoLookup = {};
     this.addonFilter = "all";
+    this.qualityFilter = "all";
     this.hasRenderedStreamRouteShell = false;
     // Returning here from the player is a back navigation, not a fresh open, so
     // do not auto-resume or auto-play again. Otherwise exiting the player drops
@@ -1575,6 +1580,52 @@ export const StreamScreen = {
     return result;
   },
 
+  // The qualities on offer, best first. Fewer than two, or a short list, and
+  // there is nothing to choose.
+  getQualityOptions(streams = this.getFilteredStreams()) {
+    if (!Platform.isBrowser() || isTvBrowser() || streams.length < QUALITY_FILTER_MIN_SOURCES) return [];
+    const present = new Set(streams.map((stream) => getBrowserSourceQuality(stream)));
+    const known = QUALITY_ORDER.filter((quality) => present.has(quality));
+    return known.length > 1 ? known : [];
+  },
+
+  // What the list shows. Playing, starting by itself and looking for another
+  // copy go on using every source: this only narrows what is in view.
+  getVisibleStreams(streams = this.getFilteredStreams()) {
+    if (this.qualityFilter === "all" || !this.getQualityOptions(streams).includes(this.qualityFilter)) {
+      return streams;
+    }
+    return streams.filter((stream) => getBrowserSourceQuality(stream) === this.qualityFilter);
+  },
+
+  renderQualityFilter(streams) {
+    const options = this.getQualityOptions(streams);
+    if (!options.length) return "";
+    const selected = options.includes(this.qualityFilter) ? this.qualityFilter : "all";
+    const chip = (value, label) => `
+      <button type="button" class="folder-detail-list-chip${value === selected ? " is-selected" : ""}"
+              data-action="filterQuality" data-quality="${value}"
+              aria-pressed="${value === selected ? "true" : "false"}">${escapeHtml(label)}</button>`;
+    return `
+      <div class="folder-detail-list-controls stream-route-quality-filter" role="group" aria-label="${escapeHtml(t("stream_filter_quality", {}, "Quality"))}">
+        ${chip("all", t("stream_filter_all_qualities", {}, "All"))}
+        ${options.map((quality) => chip(quality, quality === "4k" ? "4K" : quality)).join("")}
+      </div>`;
+  },
+
+  // The source this title was last played from, if it is in the list.
+  findLastUsedStreamId(streams) {
+    const entry = StreamPreferencesStore.getEntry(
+      this.params?.itemId,
+      this.params?.videoId || this.params?.itemId
+    );
+    if (!entry) return "";
+    const match = entry.resumeIdentity
+      ? streams.find((stream) => buildStreamResumeIdentity(stream) === entry.resumeIdentity)
+      : streams.find((stream) => String(stream.id) === entry.streamId);
+    return match ? String(match.id) : "";
+  },
+
   hasPendingSourceLoads(filter = this.addonFilter) {
     if (!Array.isArray(this.sourceChips) || !this.sourceChips.length) {
       return Boolean(this.loading);
@@ -2298,6 +2349,7 @@ export const StreamScreen = {
 
   renderStreamCard(stream, index, streamBadgesEnabled = true, badgeSettings = null) {
     if (Platform.isBrowser()) {
+      const lastUsed = String(stream.id) === this.lastUsedStreamId;
       const sourceModel = normalizeSourceForDisplay(stream, {
         badgeSettings,
         streamBadgesEnabled,
@@ -2310,6 +2362,7 @@ export const StreamScreen = {
                    data-card-action="play"
                    data-stream-id="${escapeHtml(stream.id)}"
                    data-stream-row="${index}">
+            ${lastUsed ? `<span class="stream-route-last-used">${escapeHtml(t("stream_last_used", {}, "Last used"))}</span>` : ""}
             ${renderBrowserSourceCardContent(sourceModel)}
             ${this.renderOfflineDownloadActions(stream)}
             <button type="button" class="stream-route-offline-action stream-route-copy-report" data-copy-source-report="${escapeHtml(stream.id)}">${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button>
@@ -2461,7 +2514,9 @@ export const StreamScreen = {
         return this.renderChip(name, this.addonFilter === name, chip.status);
       })
     ].join("");
-    const filtered = this.getFilteredStreams();
+    const allFiltered = this.getFilteredStreams();
+    const filtered = this.getVisibleStreams(allFiltered);
+    this.lastUsedStreamId = Platform.isBrowser() ? this.findLastUsedStreamId(filtered) : "";
     // Keep incomplete providers inspectable until refresh/navigation. An empty
     // response and a failed request both mean no playable result here; neither
     // establishes a codec limitation or a provider-wide outage.
@@ -2538,6 +2593,7 @@ export const StreamScreen = {
                          ${this.renderAddonFilterPicker()}
                          ${this.renderStreamRefreshAction()}
                        </div>
+                       ${this.renderQualityFilter(allFiltered)}
                      </header>
                      ${this.sourceRecoveryMessage ? `<div class="stream-route-empty" role="status">${escapeHtml(this.sourceRecoveryMessage)}</div>` : ""}
                      ${sourceStatus}
@@ -2750,6 +2806,18 @@ export const StreamScreen = {
         // no refresh at all.
         this.loadToken = (this.loadToken || 0) + 1;
         void this.loadStreams();
+        return;
+      }
+      const quality = target.closest("[data-action='filterQuality']");
+      if (quality) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.addonPickerOpen = false;
+        this.qualityFilter = String(quality.dataset.quality || "all");
+        this.focusState = { zone: "filter", index: 0 };
+        this.listScrollTop = 0;
+        this.appliedFocusKey = null;
+        this.render();
         return;
       }
       const option = target.closest("[data-action='selectAddonOption']");
@@ -3515,6 +3583,13 @@ export const StreamScreen = {
   },
 
   onKeyDown(event) {
+    // A quality button reached with Tab is pressed by the browser itself.
+    if (
+      ["Enter", " "].includes(event?.key) &&
+      event.target?.closest?.("[data-action='filterQuality']")
+    ) {
+      return;
+    }
     // Any key during the auto-play countdown hands control back to the user.
     // Back just cancels and stays on the picker; other keys cancel and then do
     // their normal thing (OK on the highlighted stream plays it right away).
