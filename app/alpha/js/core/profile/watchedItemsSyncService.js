@@ -14,6 +14,32 @@ const PUSH_RPC = "sync_push_watched_items";
 const DELETE_RPC = "sync_delete_watched_items";
 const SYNC_STATE_KEY = "watchedItemsSyncState";
 const WATCHED_ITEMS_PAGE_SIZE = 900;
+// Give a slow connection time to answer while bounding the wait for the next sync.
+const WATCHED_REQUEST_TIMEOUT_MS = 10_000;
+// A save sends the whole list: 10,000 marks are over 1 MB. Too short a limit
+// would stop a device on a slow connection from ever saving again.
+const WATCHED_SAVE_TIMEOUT_MS = 60_000;
+
+async function watchedRpc(name, args, expectedSessionGeneration, limit = WATCHED_REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new DOMException("Watched items request timed out", "TimeoutError");
+      reject(error);
+      controller.abort(error);
+    }, limit);
+  });
+  try {
+    // Bound the whole RPC, including session refresh and reading the response.
+    return await Promise.race([
+      SupabaseApi.rpc(name, args, true, { expectedSessionGeneration, signal: controller.signal }),
+      deadline
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function resolveProfileId() {
   const raw = Number(ProfileManager.getActiveProfileId() || 1);
@@ -43,11 +69,24 @@ function mapRemoteItem(row = {}) {
   };
 }
 
+function pendingRemovals(profileId) {
+  return new Map(Object.entries(LocalStore.get(SYNC_STATE_KEY, {})?.[profileId]?.pendingRemovals || {}));
+}
+
+function saveRemovals(profileId, removals) {
+  const state = LocalStore.get(SYNC_STATE_KEY, {}) || {};
+  const profile = { ...state[profileId] };
+  if (removals.size) profile.pendingRemovals = Object.fromEntries(removals);
+  else delete profile.pendingRemovals;
+  LocalStore.set(SYNC_STATE_KEY, { ...state, [profileId]: profile });
+}
+
 function localItemsForSync(profileId) {
   const state = LocalStore.get(SYNC_STATE_KEY, {})?.[profileId] || {};
   const reconciledAt = Math.max(Number(state.lastSuccessfulPushAt || 0), Number(state.lastSuccessfulPullAt || 0));
   const legacyUnsent = new Set(state.unsentKeys);
-  return WatchedItemsStore.listForSync(profileId).map((item) => {
+  const removals = pendingRemovals(profileId);
+  return WatchedItemsStore.listForSync(profileId).filter((item) => !removals.has(watchedItemKey(item))).map((item) => {
     // Only rows from older versions need the timestamp heuristic. The next
     // successful sync persists their explicit status with the watched rows.
     if (item.syncVersion !== undefined) return item;
@@ -133,15 +172,14 @@ async function pullRemoteWatchedItems(profileId, sessionGeneration) {
   const allRows = [];
   let page = 1;
   while (true) {
-    const rows = await SupabaseApi.rpc(
+    const rows = await watchedRpc(
       PULL_RPC,
       {
         p_profile_id: profileId,
         p_page: page,
         p_page_size: WATCHED_ITEMS_PAGE_SIZE
       },
-      true,
-      { expectedSessionGeneration: sessionGeneration }
+      sessionGeneration
     );
     if (!Array.isArray(rows)) return null;
     const pageRows = rows;
@@ -153,19 +191,55 @@ async function pullRemoteWatchedItems(profileId, sessionGeneration) {
   }
 }
 
+function ownsScope(sessionGeneration, profileId) {
+  return AuthManager.isAuthenticated &&
+    AuthManager.isSessionCurrent(sessionGeneration) && resolveProfileId() === profileId;
+}
+
+function sendRemovals(operations, sessionGeneration, profileId, firstAttempt = null) {
+  const task = enqueueWrite(operations, async () => {
+    if (!ownsScope(sessionGeneration, profileId) || !shouldUseSupabaseWatchProgressSync()) return false;
+    const sent = firstAttempt ?? pendingRemovals(profileId);
+    if (!sent.size) return true;
+    await watchedRpc(DELETE_RPC, {
+      p_profile_id: profileId,
+      p_keys: Array.from(sent.values(), ({ key }) => key)
+    }, sessionGeneration);
+    if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
+    operations.revision += 1;
+
+    const pending = pendingRemovals(profileId);
+    for (const [key, removal] of sent) {
+      if (pending.get(key)?.version === removal.version) pending.delete(key);
+    }
+    saveRemovals(profileId, pending);
+    return true;
+  }).catch((error) => {
+    console.warn("Watched items sync delete failed", error);
+    return false;
+  }).finally(() => {
+    if (operations.deleting === task) operations.deleting = null;
+  });
+  operations.deleting = task;
+  return task;
+}
+
+function retryRemovals(operations, sessionGeneration, profileId) {
+  if (!operations.deleting && ownsScope(sessionGeneration, profileId) && pendingRemovals(profileId).size) {
+    void sendRemovals(operations, sessionGeneration, profileId);
+  }
+}
+
 export const WatchedItemsSyncService = {
   async pull({ requireFresh = false } = {}) {
     const sessionGeneration = AuthManager.getSessionGeneration();
     const profileId = resolveProfileId();
+    let operations;
     try {
       if (!AuthManager.isAuthenticated || !shouldUseSupabaseWatchProgressSync()) {
         return requireFresh ? null : [];
       }
-      const operations = operationsFor(sessionGeneration, profileId);
-      while (operations.deleting) await operations.deleting;
-      if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
-        return requireFresh ? null : [];
-      }
+      operations = operationsFor(sessionGeneration, profileId);
       const revision = operations.revision;
       const versionsAtPull = new Map(
         localItemsForSync(profileId).filter((item) => item.syncVersion)
@@ -175,22 +249,27 @@ export const WatchedItemsSyncService = {
       if (rows === null || !AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
         return requireFresh ? null : [];
       }
-      // A stale read could otherwise put an unmarked row back before the
-      // queued delete reaches the cloud.
-      if (operations.deleting || revision !== operations.revision) return this.pull({ requireFresh });
+      // A read that overlaps a confirmed write may have an older cloud snapshot.
+      if (revision !== operations.revision) return this.pull({ requireFresh });
 
-      const remoteItems = rows.map((row) => ({ ...mapRemoteItem(row), syncVersion: null }));
+      const removals = pendingRemovals(profileId);
+      const remoteItems = rows.map((row) => ({ ...mapRemoteItem(row), syncVersion: null }))
+        .filter((item) => !removals.has(watchedItemKey(item)));
       const localItems = localItemsForSync(profileId);
       // An empty cloud next to a filled device is more likely a fault than a
       // whole history removed elsewhere, and only one of the two can be undone.
-      if (!remoteItems.length && localItems.length) return WatchedItemsStore.listForProfile(profileId);
-      const mergedItems = mergeWatchedItems(localItems, remoteItems, 0, versionsAtPull);
+      if (!rows.length && localItems.length && !removals.size) return WatchedItemsStore.listForProfile(profileId);
+      const mergedItems = rows.length
+        ? mergeWatchedItems(localItems, remoteItems, 0, versionsAtPull)
+        : localItems;
       operations.revision += 1;
       WatchedItemsStore.replaceForProfile(profileId, mergedItems, { fromSync: true });
       return WatchedItemsStore.listForProfile(profileId);
     } catch (error) {
       console.warn("Watched items sync pull failed", error);
       return requireFresh ? null : [];
+    } finally {
+      if (operations) retryRemovals(operations, sessionGeneration, profileId);
     }
   },
 
@@ -198,20 +277,18 @@ export const WatchedItemsSyncService = {
     sessionGeneration = AuthManager.getSessionGeneration(),
     profileId = resolveProfileId()
   } = {}) {
-    const owned = () =>
-      AuthManager.isAuthenticated && AuthManager.isSessionCurrent(sessionGeneration) && resolveProfileId() === profileId;
-    if (!owned()) return false;
+    if (!ownsScope(sessionGeneration, profileId)) return false;
     const operations = operationsFor(sessionGeneration, profileId);
     try {
       return await enqueueWrite(operations, async () => {
-        if (!owned()) return false;
+        if (!ownsScope(sessionGeneration, profileId)) return false;
         const items = localItemsForSync(profileId).filter(isNuvioSyncOwnedProgress);
         const sent = new Map(items.filter((item) => item.syncVersion).map((item) => [watchedItemKey(item), item.syncVersion]));
-        await SupabaseApi.rpc(
+        await watchedRpc(
           PUSH_RPC,
           { p_profile_id: profileId, p_items: items.map(toRemoteItem) },
-          true,
-          { expectedSessionGeneration: sessionGeneration }
+          sessionGeneration,
+          WATCHED_SAVE_TIMEOUT_MS
         );
         if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
         operations.revision += 1;
@@ -228,50 +305,48 @@ export const WatchedItemsSyncService = {
     } catch (error) {
       console.warn("Watched items sync push failed", error);
       return false;
+    } finally {
+      retryRemovals(operations, sessionGeneration, profileId);
     }
   },
 
   async hasUnsyncedItems() {
     try {
-      return !AuthManager.isAuthenticated || localItemsForSync(resolveProfileId()).some((item) => Boolean(item.syncVersion));
+      const profileId = resolveProfileId();
+      return !AuthManager.isAuthenticated || pendingRemovals(profileId).size > 0 ||
+        localItemsForSync(profileId).some((item) => Boolean(item.syncVersion));
     } catch (_) {
       return true;
     }
+  },
+
+  cancelRemoval(item, profileId) {
+    const removals = pendingRemovals(profileId);
+    if (removals.delete(watchedItemKey(item))) saveRemovals(profileId, removals);
   },
 
   async deleteItems(items = [], {
     sessionGeneration = AuthManager.getSessionGeneration(),
     profileId = resolveProfileId()
   } = {}) {
-    const owned = () => AuthManager.isSessionCurrent(sessionGeneration) && resolveProfileId() === profileId;
-    if (!owned()) return false;
-    if (!shouldUseSupabaseWatchProgressSync()) return true;
-    const keys = (Array.isArray(items) ? items : []).filter((item) => item?.contentId).map(toDeleteKey);
-    if (!keys.length) return true;
-    const operations = operationsFor(sessionGeneration, profileId);
-    try {
-      // Order deletes against pushes for the same profile so an earlier push
-      // cannot put back a row that was just removed.
-      const deleting = enqueueWrite(operations, async () => {
-        if (!owned()) return false;
-        await SupabaseApi.rpc(
-          DELETE_RPC,
-          { p_profile_id: profileId, p_keys: keys },
-          true,
-          { expectedSessionGeneration: sessionGeneration }
-        );
-        if (!AuthManager.isSessionCurrent(sessionGeneration)) return false;
-        operations.revision += 1;
-        return true;
-      });
-      const barrier = operations.write.finally(() => {
-        if (operations.deleting === barrier) operations.deleting = null;
-      });
-      operations.deleting = barrier;
-      return await deleting;
-    } catch (error) {
-      console.warn("Watched items sync delete failed", error);
-      return false;
+    if (!ownsScope(sessionGeneration, profileId)) return false;
+    if (!shouldUseSupabaseWatchProgressSync() || !items.length) return true;
+
+    const pending = pendingRemovals(profileId);
+    const added = new Map();
+    const version = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    for (const item of items) {
+      if (!item?.contentId) continue;
+      const key = watchedItemKey(item);
+      const removal = { key: toDeleteKey(item), version };
+      pending.set(key, removal);
+      added.set(key, removal);
     }
+    if (!added.size) return true;
+
+    // Record the intent before the local change, even if an older save is still
+    // in flight. Use the same write queue so a later mark goes out after it.
+    saveRemovals(profileId, pending);
+    return sendRemovals(operationsFor(sessionGeneration, profileId), sessionGeneration, profileId, added);
   }
 };

@@ -49,12 +49,13 @@ function buildHeaders(extra = {}, useSession = true) {
 }
 
 export const SupabaseApi = {
-  rpc(functionName, body = {}, useSession = true, { expectedSessionGeneration } = {}) {
+  rpc(functionName, body = {}, useSession = true, { expectedSessionGeneration, signal } = {}) {
     return request(`${SUPABASE_URL}/rest/v1/rpc/${functionName}`, {
       method: "POST",
       headers: buildHeaders({ "Content-Type": "application/json" }, useSession),
       includeSessionAuth: useSession,
       expectedSessionGeneration,
+      signal,
       body: JSON.stringify(body)
     });
   },
