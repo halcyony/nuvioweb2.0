@@ -15328,7 +15328,10 @@ export const PlayerScreen = {
 
   renderPlayingNow() {
     if (!Environment.isBrowser() || !this.activePlaybackUrl) return "";
-    const { parts, soundConverted } = describePlayback(this.activePlaybackUrl);
+    const { parts, soundConverted } = describePlayback(
+      this.activePlaybackUrl,
+      PlayerController.getRemuxAudioTracks?.()?.find((track) => track.selected)
+    );
     const height = Number(PlayerController.video?.videoHeight || 0);
     const width = Number(PlayerController.video?.videoWidth || 0);
     const facts = [

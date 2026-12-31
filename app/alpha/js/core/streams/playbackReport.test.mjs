@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPlaybackReport, rememberPlaybackReport, rememberPlaybackReportFailure } from "./playbackReport.js";
+import { buildPlaybackReport, describePlayback, rememberPlaybackReport, rememberPlaybackReportFailure } from "./playbackReport.js";
 
 test("a report includes known formats, device capability and the failure category", () => {
   const url = "https://private.invalid/title?token=secret";
@@ -112,4 +112,21 @@ test("codecs are read from names that glue the channels on, and every failure cl
     assert.ok(text.includes(claimed + " |"), text);
     assert.match(text, /failure clip: downloading/);
   }
+});
+
+test("what is playing names the sound track in use, not the first one found", () => {
+  const url = "https://example.invalid/two-tracks.mkv";
+  rememberPlaybackReport(url, {
+    container: "matroska",
+    video: { codec: "hvc1.2.4.L153", playable: true },
+    audio: [{ codec: "ec-3", convertible: true }, { codec: "mp4a.40.2", playable: true }],
+    subtitles: []
+  }, "audio-converted");
+  assert.deepEqual(describePlayback(url, { codec: "ec-3", converted: true }), {
+    parts: ["Matroska", "HEVC", "E-AC-3"], soundConverted: true
+  });
+  assert.deepEqual(describePlayback(url, { codec: "mp4a.40.2", converted: false }), {
+    parts: ["Matroska", "HEVC", "AAC"], soundConverted: false
+  });
+  assert.deepEqual(describePlayback("https://example.invalid/unknown"), { parts: [], soundConverted: false });
 });
