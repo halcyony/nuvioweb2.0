@@ -21097,3 +21097,25 @@ p.profile-sharing-note {
     transform: none;
   }
 }
+
+/* A picture that did not load leaves its card empty rather than showing the
+   browser's broken-image sign; it is asked for again (imageFallback.js). */
+img.image-failed {
+  visibility: hidden;
+}
+
+/* The name of a tile is part of its picture, so the card says it meanwhile. */
+.home-poster-card:has(.content-poster.image-failed) .home-poster-frame::after {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  background: linear-gradient(180deg, #1d2129, #101319);
+  color: #d8dce6;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  content: attr(data-title);
+}
