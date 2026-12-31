@@ -1,4 +1,5 @@
 import { LocalStore } from "../storage/localStore.js";
+import { keepTasteOnly } from "../recommend/taste.js";
 
 const PROFILES_KEY = "profiles";
 const ACTIVE_PROFILE_ID_KEY = "activeProfileId";
@@ -64,7 +65,10 @@ export const ProfileManager = {
       normalizeProfile(profile, index)
     );
     LocalStore.set(PROFILES_KEY, normalized);
-    if (normalized.length) ProfileSharing.keepOnly(normalized.map((profile) => profile.id));
+    if (normalized.length) {
+      ProfileSharing.keepOnly(normalized.map((profile) => profile.id));
+      keepTasteOnly(normalized.map((profile) => profile.id));
+    }
   },
 
   getNextProfileIndex(profiles = []) {
@@ -169,6 +173,7 @@ export const ProfileManager = {
     }
     LocalStore.set(PROFILES_KEY, nextProfiles);
     ProfileSharing.keepOnly(nextProfiles.map((profile) => profile.id));
+    keepTasteOnly(nextProfiles.map((profile) => profile.id));
     if (this.getActiveProfileId() === normalizedId) {
       LocalStore.set(ACTIVE_PROFILE_ID_KEY, "1");
     }
