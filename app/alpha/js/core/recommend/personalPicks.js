@@ -13,6 +13,8 @@ const STORY_LISTS = new Set(["f-hunger", "f-knives", "f-matrix", "f-monsters", "
 const SAME_GROUP = 0.4;
 const TMDB_BONUS = 0.35;
 const MAX_FROM_FRANCHISE = 2;
+// Saving a title says less than finishing one.
+const SAVED_WEIGHT = 0.4;
 
 export const titleKey = (type, id) => `${type === "movie" ? "movie" : "series"}:${id}`;
 
@@ -120,7 +122,8 @@ export function inferTags(alike, { byKey }) {
 
 /**
  * What the history says: finished counts fully, a few episodes a little. Leaving
- * a title early never counts against it. Saved titles are not suggested again.
+ * a title early never counts against it. Saved titles count a little and are
+ * not suggested again.
  * Newest first.
  */
 export function seedsFromHistory({ watched = [], progress = [], saved = [] }, now = Date.now()) {
@@ -160,7 +163,10 @@ export function seedsFromHistory({ watched = [], progress = [], saved = [] }, no
   saved.forEach((item) => {
     const type = item.contentType === "movie" ? "movie" : "series";
     seenNames.add(`${type}:${plainTitle(item.title)}`);
-    if (!titles.has(`${type}:${item.contentId}`)) entries.push({ id: item.contentId, type, name: item.title, at: 0, weight: 0 });
+    if (!titles.has(`${type}:${item.contentId}`)) {
+      const age = Math.max(0, now - (Number(item.updatedAt) || now)) / 86400000;
+      entries.push({ id: item.contentId, type, name: item.title, at: 0, weight: SAVED_WEIGHT / (1 + age / 365), saved: true });
+    }
   });
   seenNames.delete("movie:");
   seenNames.delete("series:");
