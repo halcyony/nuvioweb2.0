@@ -96,6 +96,19 @@ export async function probeRemuxableAudio(url, { headers = {}, fetchImpl } = {})
   return describeRemuxSource(source);
 }
 
+// Sound this browser said it could play and then did not (until the page is
+// loaded anew): converted from now on.
+const soundThatStuck = new Set();
+
+/** True when a new start will convert this track instead of passing it on. */
+export async function convertStuckSound(track, canTranscode = canTranscodeInThisBrowser) {
+  if (track?.transcode || !isTranscodeCandidate(track) || !(await canTranscode())) return false;
+  soundThatStuck.add(track.codec);
+  return true;
+}
+
+const passesUntouched = (track) => isRemuxTrackPlayable(track) && !soundThatStuck.has(track.codec);
+
 function isCommentary(track) {
   return /comment/i.test(String(track?.name || ""));
 }
@@ -129,7 +142,7 @@ async function openForPlaybackInternal(url, { fetchImpl, signal, onRetry, openSo
   }
   const tracks = demuxer.tracks.filter((track) => track.kind === "audio");
   for (const track of tracks) {
-    track.transcode = !isRemuxTrackPlayable(track) && isTranscodeCandidate(track) && (await canTranscode());
+    track.transcode = !passesUntouched(track) && isTranscodeCandidate(track) && (await canTranscode());
   }
   const audioTracks = tracks.map((track, index) => ({
     index,

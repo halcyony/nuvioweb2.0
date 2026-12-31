@@ -81,7 +81,7 @@ export function notePlaybackStep(url, stage, outcome = "trying") {
   save(active);
 }
 
-const PROGRESS = ["seconds", "megabytes", "speed", "needs", "reads", "retries", "waiting", "video", "audio", "appended", "restarts", "position", "ready"];
+const PROGRESS = ["seconds", "megabytes", "speed", "needs", "reads", "retries", "waiting", "video", "audio", "videoFrom", "audioFrom", "appended", "restarts", "position", "ready"];
 
 /** Follows a film in the page player: `describe` gives numbers, asked again when a report is made. */
 export function followPagePlayer(url, describe) {
@@ -90,8 +90,8 @@ export function followPagePlayer(url, describe) {
   if (!number) return () => {};
   const look = () => {
     const now = describe();
-    history.progress = { copy: number, paused: now.paused === true, closed: now.closed === true };
-    for (const key of PROGRESS) history.progress[key] = Number.isFinite(now[key]) ? Math.round(now[key] * 10) / 10 : 0;
+    history.progress = { copy: number, paused: now.paused === true, closed: now.closed === true, converted: now.converted === true };
+    for (const key of PROGRESS) history.progress[key] = Number.isFinite(now[key]) ? Math.round(now[key] * 100) / 100 : 0;
     save(history);
   };
   history.look = look;
@@ -110,8 +110,9 @@ function progressLines(progress) {
     `Page player, copy ${progress.copy}, after ${value("seconds")} s: read ${value("megabytes")} MB in ${value("reads")} reads` +
       ` at ${value("speed")} MB/s (film needs ${value("needs")} MB/s), retries ${value("retries")}` +
       (value("waiting") ? `, now waiting ${value("waiting")} s for data` : ""),
-    `Ready to play: picture ${value("video")} s, sound ${value("audio")} s, position ${value("position")} s, state ${value("ready")}` +
+    `Ready to play: picture ${value("video")} s (from ${value("videoFrom")}), sound ${value("audio")} s (from ${value("audioFrom")}), position ${value("position")} s, state ${value("ready")}` +
       `, ${progress.paused === true ? "paused" : "not paused"}${progress.closed === true ? ", closed" : ""}` +
+      `, sound ${progress.converted === true ? "converted" : "passed on"}` +
       `, parts ${value("appended")}, jumps ${value("restarts")}`
   ];
 }

@@ -1137,6 +1137,17 @@ export const PlayerController = {
             if (next === 2) this.emitVideoEvent("copytrouble");
             if (next > 3) failed(error);
             else this.startRemuxPlayback(url, { mimeType, playToken, startTime: time, restarts: next });
+          },
+          onStuck: () => {
+            const { track } = probe.audioTracks[state.activeIndex] || {};
+            void state.module.convertStuckSound(track).then((converts) => {
+              if (!converts || !current() || state.session !== session || this.video.paused) return;
+              console.warn("[Nuvio playback] The sound did not start; converting it", track.codec);
+              const time = this.getCurrentTimeSeconds();
+              session.destroy();
+              state.session = null;
+              this.startRemuxPlayback(url, { mimeType, playToken, startTime: time, restarts });
+            });
           }
         });
         state.session = session;

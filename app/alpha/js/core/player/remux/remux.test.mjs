@@ -15,7 +15,8 @@ import {
 import { createInitSegment, createMediaSegment } from "./fmp4.js";
 import { openMatroska, parseBlock } from "./mkvDemuxer.js";
 import { openMp4 } from "./mp4Demuxer.js";
-import { describeRemuxSource, sniffContainer } from "./remuxAudio.js";
+import { convertStuckSound, describeRemuxSource, openForPlayback, sniffContainer } from "./remuxAudio.js";
+import { RemuxSession } from "./remuxSession.js";
 import { createTrackWriter } from "./trackWriter.js";
 
 // Original CC0 fixtures, see tests/fixtures/media/multi-audio/README.md.
@@ -334,4 +335,45 @@ test("while a film plays the next read is under way, reads grow, and nothing is 
   assert.ok(ahead.asked.length < plain.asked.length / 2);
   assert.equal(Math.max(...ahead.asked.map(([from, to]) => to - from)), 4 * 1024 * 1024);
   ahead.asked.slice(1).forEach(([from], index) => assert.equal(from, ahead.asked[index][1]));
+});
+
+test("sound that is accepted but never starts is reported once, and converted from then on", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const video = { currentTime: 0, paused: false, seeking: false };
+  let told = 0;
+  const session = new RemuxSession({ video, demuxer: {}, audioTrack: {}, onStuck: () => (told += 1) });
+  let ahead = 0;
+  Object.defineProperty(session, "bufferedAheadSeconds", { get: () => ahead });
+  const seconds = (count) => { for (let index = 0; index < count; index += 1) t.mock.timers.tick(1000); };
+  session.watchStart();
+  seconds(60);
+  assert.equal(told, 0, "still loading");
+  ahead = 10;
+  video.paused = true;
+  seconds(20);
+  assert.equal(told, 0, "paused by hand");
+  video.paused = false;
+  seconds(8);
+  assert.equal(told, 1);
+  seconds(30);
+  assert.equal(told, 1);
+
+  const playing = { currentTime: 0, paused: false };
+  const good = new RemuxSession({ video: playing, demuxer: {}, audioTrack: {}, onStuck: () => (told += 1) });
+  Object.defineProperty(good, "bufferedAheadSeconds", { get: () => 10 });
+  good.watchStart();
+  for (let index = 0; index < 4; index += 1) { playing.currentTime += 0.5; seconds(1); }
+  seconds(30);
+  assert.equal(told, 1);
+
+  globalThis.MediaSource = { isTypeSupported: () => true };
+  t.after(() => delete globalThis.MediaSource);
+  const open = () => openForPlayback("memory:", { openSource: async () => createMemorySource(fixture("ac3-only.mkv")), canTranscode: async () => true });
+  const { audioTracks: [before] } = await open();
+  assert.equal(before.converted, false);
+  assert.equal(await convertStuckSound(before.track, async () => false), false);
+  assert.equal(await convertStuckSound(before.track, async () => true), true);
+  const { audioTracks: [after] } = await open();
+  assert.equal(after.converted, true);
+  assert.equal(await convertStuckSound(after.track, async () => true), false);
 });
