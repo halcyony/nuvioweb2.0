@@ -152,8 +152,12 @@ export function playbackHistoryLines(runtime = globalThis) {
     if (!stage || !copy || !Number.isSafeInteger(copy.number) || copy.number < 1) return [];
     const codecs = CODECS.map(([, name]) => name).filter((name) => Array.isArray(copy.codecs) && copy.codecs.includes(name));
     const picture = [2160, 1080, 720, 576, 480].includes(copy.resolution) ? `${copy.resolution}p` : "unknown";
+    // Copied while the server is still busy with this copy: nothing is hidden,
+    // there is no answer yet.
+    const waiting = step.stage === "check" && !step.outcome && httpStatus(step.first) === null;
     const details = [
-      Object.hasOwn(step, "first") ? "first answer " + status(step.first) : "",
+      waiting ? "still waiting for the first answer"
+        : Object.hasOwn(step, "first") ? "first answer " + status(step.first) : "",
       typeof step.redirected === "boolean" ? "redirected " + (step.redirected ? "yes" : "no") : "",
       Object.hasOwn(step, "second") ? "second answer " + status(step.second) : "",
       typeof step.range === "boolean" ? "Range honoured " + (step.range ? "yes" : "no") : "",

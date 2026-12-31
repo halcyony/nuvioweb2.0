@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildPlaybackReport, rememberPlaybackReport, rememberPlaybackReportFailure } from "./playbackReport.js";
+import { playbackHistoryLines, startPlaybackHistory, tracePlaybackRead } from "./playbackHistory.js";
 
 test("a report includes known formats, device capability and the failure category", () => {
   const url = "https://private.invalid/title?token=secret";
@@ -112,4 +113,20 @@ test("codecs are read from names that glue the channels on, and every failure cl
     assert.ok(text.includes(claimed + " |"), text);
     assert.match(text, /failure clip: downloading/);
   }
+});
+
+test("TrueHD has its name, and a copy still being fetched is not called hidden", async () => {
+  const url = "https://files.example.invalid/film.mkv";
+  rememberPlaybackReport(url, { container: "matroska", video: { codec: "hvc1.2", playable: true }, audio: [{ codec: "mlpa", playable: false }] }, "no-sound");
+  assert.match(buildPlaybackReport(url), /Audio: TrueHD \(unsupported\)/);
+
+  const kept = new Map();
+  const sessionStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) };
+  startPlaybackHistory({ url }, sessionStorage);
+  let answer;
+  const read = tracePlaybackRead(url, "check", (wrap) => wrap(() => new Promise((resolve) => { answer = resolve; }))(url, { headers: { Range: "bytes=0-1" } }));
+  assert.match(playbackHistoryLines({ sessionStorage }).join("\n"), /Check, still waiting for the first answer/);
+  answer({ status: 0 });
+  await read;
+  assert.match(playbackHistoryLines({ sessionStorage }).join("\n"), /first answer hidden by the browser/);
 });
