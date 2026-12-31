@@ -1778,6 +1778,15 @@
     <string name="genre_soap">Soap</string>
     <string name="genre_talk">Talk</string>
     <string name="genre_war_politics">War &amp; Politics</string>
+    <string name="list_order_label">Order of titles</string>
+    <string name="list_order_suggested">Suggested</string>
+    <string name="list_order_rating">Top rated</string>
+    <string name="list_order_newest">Newest</string>
+    <string name="list_order_title">A–Z</string>
+    <string name="list_hide_watched">Hide watched</string>
+    <string name="list_empty">No items available.</string>
+    <string name="list_untitled">Untitled</string>
+    <string name="list_all_watched">You have watched everything here.</string>
     <string name="library_sort_trakt_order">Trakt Order</string>
     <string name="library_sort_added_desc">Added ↓</string>
     <string name="library_sort_added_asc">Added ↑</string>

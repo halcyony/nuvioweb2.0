@@ -650,7 +650,9 @@ export const DiscoverScreen = {
         this.items.push(item);
         addedCount += 1;
       });
-      this.nextSkip = Math.max(0, Number(this.nextSkip || 0)) + 100;
+      // After what the add-on sent: pages differ in size, and counting in
+      // hundreds skipped titles on add-ons that send 20.
+      this.nextSkip = Math.max(0, Number(this.nextSkip || 0)) + incoming.length;
     }
     this.hasMore = incoming.length > 0;
     this.loading = false;

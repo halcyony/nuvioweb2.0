@@ -72,6 +72,7 @@ export function isBackEvent(event) {
     key === "Esc" ||
     key === "Backspace" ||
     key === "GoBack" ||
+    key === "BrowserBack" ||
     key === "XF86Back" ||
     // The Back button on LG and Samsung TV remotes, in a TV browser only.
     ((rawCode === 461 || rawCode === 10009) && isTvBrowser()) ||
