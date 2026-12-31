@@ -205,6 +205,12 @@ test("a shared setup leaves out the main profile's own lists until they are aske
     await expect(page.locator("#home")).toContainText("Popular Films", { timeout: 15000 });
     await page.waitForTimeout(1200);
   };
+  const backToHome = async () => {
+    await tap(page.locator("[data-action='cancel-editor']"));
+    await tap(page.locator("[data-action='close-management']"));
+    await expect(page.locator("[data-action='close-management']")).toBeHidden();
+    await expect(page.locator("#home")).toBeVisible();
+  };
   const personal = page.getByRole("switch", { name: "Watchlists and recommendations", exact: true });
   await homeOf(1);
   await expect(page.locator("#home")).toContainText("My Watchlist");
@@ -227,19 +233,16 @@ test("a shared setup leaves out the main profile's own lists until they are aske
   await tap(save(page));
   await expect(page.getByText("Sharing saved", { exact: true })).toBeVisible();
   expect(account.store.get("web_profile_sharing:2")[0].settings_json.personal).toBe(true);
-  // Straight on, without loading the page again: Home may not keep the old rows.
-  await tap(page.locator("[data-action='cancel-editor']"));
-  await tap(page.locator("[data-action='close-management']"));
-  await tap(page.locator("#profileSelection .profile-card[data-profile-id='2']"));
-  await expect(page.locator("#home")).toContainText("My Watchlist", { timeout: 15000 });
+  await homeOf(2);
+  await expect(page.locator("#home")).toContainText("My Watchlist");
+
+  // Off again without loading the page: Home may not keep the old rows.
   await tap(page.getByRole("button", { name: "Profile", exact: true }));
   await openEditor(page, 2, tap);
   await tap(personal);
   await tap(save(page));
   await expect(page.getByText("Sharing saved", { exact: true })).toBeVisible();
-  await tap(page.locator("[data-action='cancel-editor']"));
-  await tap(page.locator("[data-action='close-management']"));
-  await tap(page.locator("#profileSelection .profile-card[data-profile-id='2']"));
+  await backToHome();
   await expect(page.locator("#home")).toContainText("Popular Films", { timeout: 15000 });
   await page.waitForTimeout(1200);
   await expect(page.locator("#home")).not.toContainText("My Watchlist");
