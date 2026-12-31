@@ -317,21 +317,29 @@ test("while a film plays the next read is under way, reads grow, and nothing is 
     demuxer.source = {
       async read(from, to) {
         asked.push([from, to]);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        arrived += 1;
         return long.subarray(from, to);
       }
     };
     let samples = 0;
     let firstBatch = 0;
+    let arrived = 0;
+    let arrivedAtFirst = 0;
     for await (const batch of demuxer.createReader({ trackIds: demuxer.tracks.map(({ id }) => id), readAhead })) {
       firstBatch ||= asked.length;
+      arrivedAtFirst ||= arrived;
       samples += batch.reduce((sum, { samples: list }) => sum + list.length, 0);
     }
-    return { asked, samples, firstBatch };
+    return { asked, samples, firstBatch, arrivedAtFirst };
   };
   const plain = await read(false);
   const ahead = await read(true);
   assert.equal(ahead.samples, plain.samples);
-  assert.ok(ahead.firstBatch > plain.firstBatch, "a read is already out when the first batch comes");
+  // The first part goes out while the second is still on its way.
+  assert.deepEqual([plain.firstBatch, ahead.firstBatch], [2, 2]);
+  assert.equal(ahead.arrivedAtFirst, 1);
+  assert.equal(plain.arrivedAtFirst, 2);
   assert.ok(ahead.asked.length < plain.asked.length / 2);
   assert.equal(Math.max(...ahead.asked.map(([from, to]) => to - from)), 4 * 1024 * 1024);
   ahead.asked.slice(1).forEach(([from], index) => assert.equal(from, ahead.asked[index][1]));

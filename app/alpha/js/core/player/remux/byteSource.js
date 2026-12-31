@@ -48,19 +48,27 @@ function stopIfAborted(signal) {
   if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
 }
 
-async function readRangeBody(response, limit) {
+async function readRangeBody(response, limit, onSpeed) {
   const reader = response.body?.getReader?.();
   if (!reader) return new Uint8Array(await response.arrayBuffer()).subarray(0, limit);
   const bytes = new Uint8Array(limit);
   let received = 0;
+  let firstAt = 0;
+  let firstLength = 0;
   try {
     while (received < limit) {
       const { done, value } = await reader.read();
+      if (!firstAt && value) {
+        firstAt = Date.now();
+        firstLength = value.length;
+      }
       if (done) return bytes.subarray(0, received);
       const remaining = limit - received;
       bytes.set(value.subarray(0, remaining), received);
       received += Math.min(value.length, remaining);
     }
+    const took = Date.now() - firstAt;
+    if (took > 20) onSpeed?.((received - firstLength) / took);
     // Even a 206 can contain more bytes than the requested range.
     void reader.cancel().catch(() => {});
     return bytes;
@@ -194,7 +202,7 @@ export async function openHttpSource(
   };
 
   // What reading has taken so far, for the playback report.
-  const stats = { reads: 0, bytes: 0, busyMs: 0, retries: 0, waitingSince: 0 };
+  const stats = { reads: 0, bytes: 0, busyMs: 0, retries: 0, waitingSince: 0, bytesPerMs: 0 };
 
   return {
     url,
@@ -229,7 +237,7 @@ export async function openHttpSource(
             readAddress = address;
             result = await request(from, to - 1, signal, "GET", readAddress);
             if (result.status >= 500 || result.status === 429) throw new Error(`Range read failed with HTTP ${result.status}`);
-            bytes = result.status === 206 ? await readRangeBody(result, to - from) : null;
+            bytes = result.status === 206 ? await readRangeBody(result, to - from, (bytesPerMs) => { stats.bytesPerMs = bytesPerMs; }) : null;
             if (bytes && bytes.length < to - from) throw new Error("Range read ended early");
             break;
           } catch (error) {

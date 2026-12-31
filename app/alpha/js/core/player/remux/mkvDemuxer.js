@@ -66,7 +66,9 @@ const CHUNK_BYTES = 1024 * 1024;
 // While a film plays, reads grow to this size and the next one is already under
 // way. Every read is a new request, which a Usenet server may take a second to
 // start answering: one megabyte at a time could not keep up with a heavy film.
+// A part is only used once all of it is there, so it may not take long either.
 const MAX_AHEAD_BYTES = 4 * 1024 * 1024;
+const AHEAD_READ_MS = 1500;
 
 /** Element ID (marker bits kept). Returns { value, length } or null if truncated. */
 export function readElementId(bytes, offset) {
@@ -498,11 +500,18 @@ async function* readClusters(demuxer, { trackIds, startTime, signal, readAhead }
   const readChunk = async (from, to) => {
     const ready = next?.from === from ? next.promise : null;
     next = null;
-    const chunk = await (ready || demuxer.source.read(from, to, { signal }));
+    const timed = async (start, end) => {
+      const bytes = await demuxer.source.read(start, end, { signal });
+      // Without the wait for the first byte: a slow start asks for larger parts,
+      // a slow line for smaller ones.
+      const affordable = (demuxer.source.stats?.bytesPerMs || Infinity) * AHEAD_READ_MS;
+      aheadBytes = Math.max(CHUNK_BYTES, Math.min(MAX_AHEAD_BYTES, aheadBytes * 2, affordable));
+      return bytes;
+    };
+    const chunk = await (ready || timed(from, to));
     const after = from + chunk.length;
     if (readAhead && chunk.length && after < demuxer.segmentEnd && !signal?.aborted) {
-      aheadBytes = Math.min(MAX_AHEAD_BYTES, aheadBytes * 2);
-      const promise = demuxer.source.read(after, Math.min(demuxer.segmentEnd, after + aheadBytes), { signal });
+      const promise = timed(after, Math.min(demuxer.segmentEnd, after + Math.floor(aheadBytes)));
       // Whoever awaits it gets the error; nobody may, after a jump.
       promise.catch(() => {});
       next = { from: after, promise };
@@ -532,7 +541,10 @@ async function* readClusters(demuxer, { trackIds, startTime, signal, readAhead }
   while (!ended && !signal?.aborted) {
     const batch = new Map();
     const batchStart = position;
+    // What is here goes out before waiting for more.
+    const wouldWait = (end) => readAhead && batch.size > 0 && end > bufferStart + buffer.length;
     while (position - batchStart < CHUNK_BYTES) {
+      if (wouldWait(position + 16)) break;
       if (position > bufferStart + buffer.length) {
         // Skipped past the buffer (Cues, Tags, attachments): don't download them.
         buffer = new Uint8Array(0);
@@ -560,6 +572,7 @@ async function* readClusters(demuxer, { trackIds, startTime, signal, readAhead }
       }
       const dataEnd = dataStart + header.size;
       if (header.id === ID.Timecode || header.id === ID.SimpleBlock || header.id === ID.BlockGroup) {
+        if (wouldWait(dataEnd)) break;
         if (!(await ensure(dataEnd))) {
           ended = true;
           break;
