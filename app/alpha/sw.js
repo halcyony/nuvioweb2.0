@@ -56,6 +56,26 @@ const APP_SHELL_PATHS = new Set(APP_SHELL.map(scopedPath));
 const LOCALE_PATHS = new Set(LOCALE_ASSETS.map(scopedPath));
 const ENV_PATH = scopedPath("./nuvio.env.js");
 
+// Pictures (posters, tiles, backdrops) are kept between visits and builds: with a
+// weak signal the page then draws what this device has already seen. Lists,
+// streams and account data are never kept here.
+const PICTURE_CACHE = "nuvio-pictures-v1";
+const PICTURE_SAVED_AT = "x-nuvio-saved-at";
+const PICTURE_LIMIT = 1500;
+const PICTURE_MAX_BYTES = 1.5 * 1024 * 1024;
+// Fetched ahead per visit: the tile covers of a large setup are 20 MB together.
+const PICTURES_AHEAD = 40;
+const PICTURE_RETRY_WAITS_MS = [1500, 5000];
+const DAY_MS = 24 * 60 * 60 * 1000;
+// These hosts give a new picture a new address, so a saved one stays right.
+const LASTING_PICTURE_HOSTS = new Set(["image.tmdb.org"]);
+// Hosts that do not let a page read their pictures: shown as before, not kept.
+const unreadablePictureHosts = new Set();
+const PICTURES_BETWEEN_TRIMS = 50;
+// The browser stops and starts this worker often: the first picture saved after
+// a start checks the limit, or short visits would never get to it.
+let picturesSavedSinceTrim = PICTURES_BETWEEN_TRIMS - 1;
+
 const GOOGLE_FONT_ORIGINS = new Set(["https://fonts.googleapis.com", "https://fonts.gstatic.com"]);
 
 // The cache name follows the build, so each build installs into an empty cache
@@ -87,6 +107,98 @@ async function cacheGoogleFont(request) {
   }
 }
 
+async function trimPictures(limit = PICTURE_LIMIT) {
+  const cache = await caches.open(PICTURE_CACHE);
+  const keys = await cache.keys();
+  // Oldest first: a refreshed picture moves to the end.
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - limit)).map((key) => cache.delete(key)));
+}
+
+async function savePicture(url, response) {
+  try {
+    const body = await response.blob();
+    if (!body.size || body.size > PICTURE_MAX_BYTES || !/^image\//.test(body.type)) return;
+    const cache = await caches.open(PICTURE_CACHE);
+    await cache.delete(url);
+    await cache.put(url, new Response(body, {
+      headers: { "content-type": body.type, [PICTURE_SAVED_AT]: String(Date.now()) }
+    }));
+    picturesSavedSinceTrim += 1;
+    if (picturesSavedSinceTrim >= PICTURES_BETWEEN_TRIMS) {
+      picturesSavedSinceTrim = 0;
+      await trimPictures();
+    }
+  } catch {
+    // Most likely the device is out of room: give a third back.
+    await trimPictures(Math.round(PICTURE_LIMIT * 0.66)).catch(() => {});
+  }
+}
+
+function fetchReadablePicture(url) {
+  return fetch(url, { mode: "cors", credentials: "omit" });
+}
+
+async function loadPicture(request, keep) {
+  const host = new URL(request.url).host;
+  for (let attempt = 0; ; attempt += 1) {
+    if (!unreadablePictureHosts.has(host)) {
+      try {
+        const response = await fetchReadablePicture(request.url);
+        if (response.ok) keep(savePicture(request.url, response.clone()));
+        return response;
+      } catch {
+        // No signal, or a host that refuses to be read. The next line tells.
+      }
+    }
+    try {
+      const response = await fetch(request);
+      unreadablePictureHosts.add(host);
+      return response;
+    } catch (error) {
+      if (attempt >= PICTURE_RETRY_WAITS_MS.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, PICTURE_RETRY_WAITS_MS[attempt]));
+    }
+  }
+}
+
+async function answerPicture(request, keep) {
+  const saved = await caches
+    .open(PICTURE_CACHE)
+    .then((cache) => cache.match(request.url))
+    .catch(() => null);
+  if (!saved) return loadPicture(request, keep);
+  const age = Date.now() - Number(saved.headers.get(PICTURE_SAVED_AT) || 0);
+  const keepsFor = LASTING_PICTURE_HOSTS.has(new URL(request.url).host) ? 60 * DAY_MS : DAY_MS;
+  if (age > keepsFor) {
+    keep(
+      fetchReadablePicture(request.url)
+        .then((response) => (response.ok ? savePicture(request.url, response) : null))
+        .catch(() => {})
+    );
+  }
+  return saved;
+}
+
+// Tile covers, fetched ahead a few at a time, so that a tile further down is
+// there when the signal is not.
+async function keepPictures(urls) {
+  const wanted = [...new Set(Array.isArray(urls) ? urls : [])]
+    .filter((url) => /^https:\/\//.test(url) && !unreadablePictureHosts.has(new URL(url).host));
+  let left = PICTURES_AHEAD;
+  const cache = await caches.open(PICTURE_CACHE);
+  const next = async () => {
+    while (wanted.length && left > 0) {
+      const url = wanted.shift();
+      if (await cache.match(url)) continue;
+      left -= 1;
+      const response = await fetchReadablePicture(url);
+      if (response.ok) await savePicture(url, response);
+    }
+  };
+  // The first failure ends it: the signal is weak, and what is on screen goes first.
+  await Promise.all([next(), next()].map((run) => run.catch(() => { wanted.length = 0; })));
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     // No skipWaiting here: an open page keeps the build it started with until
@@ -113,6 +225,8 @@ self.addEventListener("message", (event) => {
     self.skipWaiting();
   } else if (data.type === "CACHE_LOCALE") {
     event.waitUntil?.(cacheLocale(data.locale));
+  } else if (data.type === "KEEP_PICTURES") {
+    event.waitUntil?.(keepPictures(data.urls).catch(() => {}));
   }
 });
 
@@ -154,6 +268,10 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (GOOGLE_FONT_ORIGINS.has(url.origin)) {
     event.respondWith(cacheGoogleFont(request));
+    return;
+  }
+  if (request.destination === "image" && url.protocol === "https:" && url.origin !== self.location.origin) {
+    event.respondWith(answerPicture(request, (work) => event.waitUntil(work)));
     return;
   }
   if (url.origin !== self.location.origin) return;

@@ -63,3 +63,73 @@ test("preview host revalidates unversioned assets, protects config and supports 
   await page.reload();
   await expect(page.locator("#account .desktop-auth-card")).toBeVisible();
 });
+
+test("pictures already seen are there without a signal, lists are not kept", async ({ page, context }) => {
+  const host = "https://pictures.example.invalid";
+  const closed = "https://closed.example.invalid";
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  let signal = true;
+  const asked = [];
+  await context.route(/^https:\/\/(?:pictures|closed)\.example\.invalid\//, (route) => {
+    const url = route.request().url();
+    asked.push(url);
+    if (!signal) return route.abort("internetdisconnected");
+    const headers = { "access-control-allow-origin": url.startsWith(host) ? "*" : "https://someone-else.example.invalid" };
+    return url.endsWith(".json") ? route.fulfill({ headers, json: { metas: [] } }) : route.fulfill({ headers, contentType: "image/png", body: png });
+  });
+  await page.goto("/");
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const show = (url) => page.evaluate((src) => new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(true);
+    image.onerror = () => resolve(false);
+    image.src = src;
+  }), url);
+  const saved = () => page.evaluate(async () => (await (await caches.open("nuvio-pictures-v1")).keys()).map(({ url }) => url).sort());
+
+  expect(await show(`${host}/poster.png`)).toBe(true);
+  // A host that may not be read still shows, it is only not kept.
+  expect(await show(`${closed}/poster.png`)).toBe(true);
+  await page.evaluate((url) => fetch(url), `${host}/catalog.json`);
+  await expect.poll(saved).toEqual([`${host}/poster.png`]);
+
+  await page.evaluate((url) => navigator.serviceWorker.controller.postMessage({ type: "KEEP_PICTURES", urls: [url, "http://x/", 5] }), `${host}/tile.png`);
+  await expect.poll(saved).toEqual([`${host}/poster.png`, `${host}/tile.png`]);
+
+  signal = false;
+  await page.reload();
+  asked.length = 0;
+  expect(await show(`${host}/poster.png`)).toBe(true);
+  expect(await show(`${host}/tile.png`)).toBe(true);
+  expect(asked).toEqual([]);
+
+  // Not seen before: it keeps trying for a few seconds and gets it once the signal is back.
+  const late = show(`${host}/late.png`);
+  await page.waitForTimeout(700);
+  signal = true;
+  expect(await late).toBe(true);
+});
+
+test("a restarted worker brings the saved pictures back to the limit", async ({ page, context }) => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await context.route("https://pictures.example.invalid/**", (route) =>
+    route.fulfill({ headers: { "access-control-allow-origin": "*" }, contentType: "image/png", body: png }));
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const cache = await caches.open("nuvio-pictures-v1");
+    for (let index = 0; index < 1520; index += 1) await cache.put(`https://pictures.example.invalid/old-${index}.png`, new Response("x"));
+    await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.evaluate(() => { new Image().src = "https://pictures.example.invalid/new.png"; });
+  const names = () => page.evaluate(async () => (await (await caches.open("nuvio-pictures-v1")).keys()).map(({ url }) => url.split("/").pop()));
+  await expect.poll(async () => (await names()).length).toBe(1500);
+  const kept = await names();
+  expect(kept).toContain("new.png");
+  expect(kept).not.toContain("old-0.png");
+});

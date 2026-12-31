@@ -78,6 +78,37 @@ export function runImageFallback(image) {
   }
 }
 
+// A picture that failed is asked for again, instead of standing there as the
+// browser's "?" until the page is opened anew.
+const RETRY_WAITS_MS = [8000, 30000, 90000];
+const FAILED_CLASS = "image-failed";
+const failed = new Map();
+
+function askAgain(image) {
+  const entry = failed.get(image);
+  if (!entry) return;
+  if (!image.isConnected || image.getAttribute("src") !== entry.src) {
+    clearTimeout(entry.timer);
+    failed.delete(image);
+    image.classList.remove(FAILED_CLASS);
+    return;
+  }
+  clearTimeout(entry.timer);
+  image.src = entry.src;
+}
+
+function retryLater(image) {
+  const src = image.getAttribute("src");
+  if (!src || /^(?:data|blob):/.test(src)) return;
+  const known = failed.get(image);
+  const tries = known?.src === src ? known.tries + 1 : 0;
+  clearTimeout(known?.timer);
+  image.classList.add(FAILED_CLASS);
+  const wait = RETRY_WAITS_MS[tries];
+  // Past the last try it still waits for the signal to come back.
+  failed.set(image, { src, tries, timer: wait ? setTimeout(() => askAgain(image), wait) : 0 });
+}
+
 let installedOn = null;
 
 export function installImageFallbacks(root = globalThis.document) {
@@ -87,10 +118,26 @@ export function installImageFallbacks(root = globalThis.document) {
     "error",
     (event) => {
       const target = event.target;
-      if (target && target.tagName === "IMG") runImageFallback(target);
+      if (target && target.tagName === "IMG" && !runImageFallback(target)) retryLater(target);
     },
     true
   );
+  root.addEventListener(
+    "load",
+    (event) => {
+      const entry = failed.get(event.target);
+      if (!entry) return;
+      clearTimeout(entry.timer);
+      failed.delete(event.target);
+      event.target.classList.remove(FAILED_CLASS);
+    },
+    true
+  );
+  const retryAll = () => {
+    if (root.visibilityState !== "hidden") [...failed.keys()].forEach(askAgain);
+  };
+  globalThis.addEventListener?.("online", retryAll);
+  root.addEventListener("visibilitychange", retryAll);
   root.addEventListener("click", (event) => {
     const toggle = event.target?.closest?.(`[${TOGGLE_EXPANDED_ATTRIBUTE}]`);
     if (toggle) toggle.classList.toggle("is-expanded");
