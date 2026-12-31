@@ -312,6 +312,7 @@ test.describe("Sleep timer", () => {
       await sleep.tap();
       await ahead(page, 14.7);
       await expect(notice(page)).toBeVisible();
+      await expect(sleep).toHaveText("Sleep 1 min");
       await page.touchscreen.tap(190, 420);
       await expect(notice(page)).toHaveCount(0);
       await page.waitForTimeout(700);

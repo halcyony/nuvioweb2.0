@@ -9168,6 +9168,16 @@ export const PlayerScreen = {
       : t("player_sleep_off", {}, "Sleep");
   },
 
+  // The button counts down in place, so the focus on it is not disturbed.
+  syncSleepTimerLabel() {
+    const label = this.getSleepTimerLabel();
+    this.uiRefs?.aspectToast?.parentElement
+      ?.querySelectorAll('[data-action="sleepTimer"] span')
+      .forEach((node) => {
+        if (node.textContent !== label) node.textContent = label;
+      });
+  },
+
   stepSleepTimer() {
     const chosen = SleepTimer.next({
       episodes: normalizeItemType(this.params?.itemType || "movie") === "series",
@@ -9176,7 +9186,10 @@ export const PlayerScreen = {
       stillWatchingHere: () =>
         Router.getCurrent() === "player" ||
         (Router.getCurrent() === "stream" && Date.now() < Number(this.sleepHandoffUntil || 0)),
-      onNotice: (seconds) => this.showSleepNotice(seconds),
+      onNotice: (seconds) => {
+        this.showSleepNotice(seconds);
+        this.syncSleepTimerLabel();
+      },
       onEnd: () => this.fallAsleep()
     });
     // The next episode may already be on its way, near the end of this one.
