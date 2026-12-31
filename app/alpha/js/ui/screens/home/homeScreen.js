@@ -9335,7 +9335,7 @@ export const HomeScreen = {
     this.tileCoversKept = true;
     setTimeout(() => {
       const urls = (this.collections || []).flatMap((collection) =>
-        (collection.folders || []).map((folder) => folder.coverImageUrl).filter(Boolean)
+        (collection.folders || []).map((folder) => capTmdbImageSize(folder.coverImageUrl || "", "poster")).filter(Boolean)
       );
       if (urls.length) worker.postMessage({ type: "KEEP_PICTURES", urls });
     }, 10000);
