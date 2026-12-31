@@ -1467,6 +1467,53 @@ html.desktop-browser {
   box-shadow: 0 0 0 2px rgb(var(--secondary-color-rgb) / 0.24);
 }
 
+.folder-detail-list-controls {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  /* Room for the focus ring, which a scrolling row would otherwise cut. */
+  margin: -3px;
+  padding: 3px;
+}
+
+.folder-detail-list-controls::-webkit-scrollbar {
+  display: none;
+}
+
+.folder-detail-list-chip {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 22px;
+  background: rgba(26, 26, 29, 0.9);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.folder-detail-list-chip.is-selected {
+  border-color: transparent;
+  background: var(--text-color);
+  color: #111;
+}
+
+.folder-detail-list-chip.focused:focus-visible,
+.folder-detail-list-chip:focus-visible {
+  outline: none;
+  border-color: var(--secondary-color);
+  box-shadow: 0 0 0 2px rgb(var(--secondary-color-rgb) / 0.6);
+}
+
+.folder-detail-more[hidden] {
+  display: none;
+}
+
 /* Issue #24: the category rail becomes one full-width dropdown, wearing the
    Library picker's shell with a transparent native select over it. */
 .desktop-browser #folderDetail .folder-detail-tab-picker {
