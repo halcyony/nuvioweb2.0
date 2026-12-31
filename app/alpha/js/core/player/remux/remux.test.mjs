@@ -300,3 +300,38 @@ test("a heavy film is held by size, a light one by time", async () => {
   assert.ok(heavy.ahead >= 6);
   assert.deepEqual(bufferWindow(), { ahead: 30, behind: 20 });
 });
+
+test("while a film plays the next read is under way, reads grow, and nothing is lost or doubled", async () => {
+  const file = fixture("multi-audio.mkv");
+  const demuxer = await openMatroska(createMemorySource(file));
+  const start = demuxer.firstCluster;
+  const clusters = file.subarray(start, demuxer.segmentEnd);
+  const copies = Math.ceil(14e6 / clusters.length);
+  const long = new Uint8Array(start + clusters.length * copies);
+  long.set(file.subarray(0, start));
+  for (let index = 0; index < copies; index += 1) long.set(clusters, start + index * clusters.length);
+  demuxer.segmentEnd = long.length;
+  const read = async (readAhead) => {
+    const asked = [];
+    demuxer.source = {
+      async read(from, to) {
+        asked.push([from, to]);
+        return long.subarray(from, to);
+      }
+    };
+    let samples = 0;
+    let firstBatch = 0;
+    for await (const batch of demuxer.createReader({ trackIds: demuxer.tracks.map(({ id }) => id), readAhead })) {
+      firstBatch ||= asked.length;
+      samples += batch.reduce((sum, { samples: list }) => sum + list.length, 0);
+    }
+    return { asked, samples, firstBatch };
+  };
+  const plain = await read(false);
+  const ahead = await read(true);
+  assert.equal(ahead.samples, plain.samples);
+  assert.ok(ahead.firstBatch > plain.firstBatch, "a read is already out when the first batch comes");
+  assert.ok(ahead.asked.length < plain.asked.length / 2);
+  assert.equal(Math.max(...ahead.asked.map(([from, to]) => to - from)), 4 * 1024 * 1024);
+  ahead.asked.slice(1).forEach(([from], index) => assert.equal(from, ahead.asked[index][1]));
+});

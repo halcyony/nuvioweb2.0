@@ -193,9 +193,13 @@ export async function openHttpSource(
     cache.length = Math.min(cache.length, CACHE_ENTRIES);
   };
 
+  // What reading has taken so far, for the playback report.
+  const stats = { reads: 0, bytes: 0, busyMs: 0, retries: 0, waitingSince: 0 };
+
   return {
     url,
     size,
+    stats,
     /** Reads [start, end) and resolves with exactly those bytes (clamped to the file). */
     async read(start, end, { signal: readSignal } = {}) {
       for (const signal of [sourceSignal, readSignal]) {
@@ -214,6 +218,8 @@ export async function openHttpSource(
       const { signal, dispose } = combineAbortSignals(sourceSignal, readSignal);
       let finishRetry;
       let succeeded = false;
+      const startedAt = Date.now();
+      stats.waitingSince = startedAt;
       try {
         let result;
         let bytes;
@@ -228,6 +234,7 @@ export async function openHttpSource(
             break;
           } catch (error) {
             if (signal?.aborted || error?.name === "AbortError" || error instanceof RemuxUnavailableError || attempt >= retryDelaysMs.length) throw error;
+            stats.retries += 1;
             if (attempt === 0) finishRetry = onRetry?.();
             await pause(retryDelaysMs[attempt], signal);
           }
@@ -243,8 +250,12 @@ export async function openHttpSource(
         if (bytes.length < to - from) throw new Error("Range read ended early");
         if (to - from <= 256 * 1024) remember(from, bytes);
         succeeded = true;
+        stats.reads += 1;
+        stats.bytes += bytes.length;
+        stats.busyMs += Date.now() - startedAt;
         return bytes;
       } finally {
+        stats.waitingSince = 0;
         dispose();
         finishRetry?.(succeeded);
       }

@@ -63,6 +63,10 @@ const ID = {
 const TOP_LEVEL = new Set([ID.Cluster, ID.Cues, ID.SeekHead, ID.Info, ID.Tracks, 0x1043a770, 0x1254c367, 0x1941a469]);
 const MAX_HEADER_ELEMENT_BYTES = 16 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
+// While a film plays, reads grow to this size and the next one is already under
+// way. Every read is a new request, which a Usenet server may take a second to
+// start answering: one megabyte at a time could not keep up with a heavy film.
+const MAX_AHEAD_BYTES = 4 * 1024 * 1024;
 
 /** Element ID (marker bits kept). Returns { value, length } or null if truncated. */
 export function readElementId(bytes, offset) {
@@ -436,8 +440,8 @@ export async function openMatroska(source) {
     firstCluster,
     segmentEnd,
     seekable: Boolean(cues && cues.length),
-    createReader({ trackIds, startTime = 0, signal } = {}) {
-      return readClusters(this, { trackIds, startTime, signal });
+    createReader({ trackIds, startTime = 0, signal, readAhead = false } = {}) {
+      return readClusters(this, { trackIds, startTime, signal, readAhead });
     },
     /** Fills in sample entries that depend on the first frame (AC-3, E-AC-3). */
     async resolveFrameDependentTracks({ signal } = {}) {
@@ -481,7 +485,7 @@ function startOffsetFor(demuxer, startTime) {
  * Reads clusters from the cue at or before `startTime` and yields batches of
  * { track, samples } with samples { data, pts (track timescale), sync }.
  */
-async function* readClusters(demuxer, { trackIds, startTime, signal }) {
+async function* readClusters(demuxer, { trackIds, startTime, signal, readAhead }) {
   const wanted = new Map(demuxer.tracks.filter((track) => trackIds.includes(track.id)).map((track) => [track.number, track]));
   let position = startOffsetFor(demuxer, startTime);
   let buffer = new Uint8Array(0);
@@ -489,10 +493,27 @@ async function* readClusters(demuxer, { trackIds, startTime, signal }) {
   let clusterTimecode = 0;
   let ended = false;
 
+  let next = null;
+  let aheadBytes = CHUNK_BYTES;
+  const readChunk = async (from, to) => {
+    const ready = next?.from === from ? next.promise : null;
+    next = null;
+    const chunk = await (ready || demuxer.source.read(from, to, { signal }));
+    const after = from + chunk.length;
+    if (readAhead && chunk.length && after < demuxer.segmentEnd && !signal?.aborted) {
+      aheadBytes = Math.min(MAX_AHEAD_BYTES, aheadBytes * 2);
+      const promise = demuxer.source.read(after, Math.min(demuxer.segmentEnd, after + aheadBytes), { signal });
+      // Whoever awaits it gets the error; nobody may, after a jump.
+      promise.catch(() => {});
+      next = { from: after, promise };
+    }
+    return chunk;
+  };
+
   const ensure = async (absoluteEnd) => {
     while (bufferStart + buffer.length < absoluteEnd && bufferStart + buffer.length < demuxer.segmentEnd) {
       const from = bufferStart + buffer.length;
-      const chunk = await demuxer.source.read(from, Math.min(demuxer.segmentEnd, Math.max(absoluteEnd, from + CHUNK_BYTES)), { signal });
+      const chunk = await readChunk(from, Math.min(demuxer.segmentEnd, Math.max(absoluteEnd, from + CHUNK_BYTES)));
       if (!chunk.length) break;
       const merged = new Uint8Array(buffer.length + chunk.length);
       merged.set(buffer, 0);

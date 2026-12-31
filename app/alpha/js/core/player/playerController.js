@@ -1,3 +1,4 @@
+import { followPagePlayer } from "../streams/playbackHistory.js";
 import { PlayerSettingsStore } from "../../data/local/playerSettingsStore.js";
 import { watchProgressRepository } from "../../data/repository/watchProgressRepository.js";
 import { markPlaybackWatched } from "./markPlaybackWatched.js";
@@ -1139,6 +1140,12 @@ export const PlayerController = {
           }
         });
         state.session = session;
+        const stopFollowing = followPagePlayer(url, () => session.describe());
+        const destroy = session.destroy.bind(session);
+        session.destroy = () => {
+          stopFollowing();
+          destroy();
+        };
         this.emitVideoEvent("audiotrackschanged", { playbackEngine: "remux" });
         return session.start({ startTime }).then(() => {
           if (current()) this.attemptBrowserVideoPlay({ warningLabel: "Playback start rejected", playToken });
