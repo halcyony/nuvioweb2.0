@@ -1781,7 +1781,10 @@
     <string name="subtitle_by_ear">Set by ear</string>
     <string name="subtitle_by_ear_heard">Heard</string>
     <string name="subtitle_by_ear_saw">Saw</string>
-    <string name="subtitle_by_ear_hint">Press each at the same line</string>
+    <string name="subtitle_by_ear_start">Start</string>
+    <string name="subtitle_by_ear_done">Done</string>
+    <string name="subtitle_by_ear_result">Delay is now %1$s. Try another line or press Done.</string>
+    <string name="subtitle_by_ear_hint">Press Heard and Saw for the same line</string>
     <string name="subtitle_by_ear_now_saw">Now press Saw when that line appears</string>
     <string name="subtitle_by_ear_now_heard">Now press Heard when that line is spoken</string>
     <string name="subtitle_style_background">Background</string>

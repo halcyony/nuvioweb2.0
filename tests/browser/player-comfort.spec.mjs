@@ -44,22 +44,34 @@ test("subtitles can be set by ear and given a background, and the sources say wh
   await expect(row("Set by ear")).toHaveCount(1);
   const to = (seconds) => video.evaluate((node, at) => { node.pause(); node.currentTime = at; }, seconds);
 
+  await row("Background").locator(".player-dialog-step-plus").tap();
+  await expect(row("Background")).toContainText("50%");
+  expect(await video.evaluate((node) => node.style.getPropertyValue("--player-subtitle-background"))).toBe("#00000080");
+
+  // The menu would cover the film: it goes, and a small bar takes over.
   await to(1);
   await expect.poll(() => video.evaluate((node) => node.currentTime)).toBeCloseTo(1, 1);
-  await row("Set by ear").getByRole("button", { name: "Heard" }).tap();
-  await expect(row("Set by ear")).toContainText("Now press Saw");
+  await row("Set by ear").getByRole("button").tap();
+  await expect(dialog).toHaveClass(/(^| )hidden( |$)/);
+  const bar = page.locator(".player-ear-bar");
+  await expect.poll(() => video.evaluate((node) => node.paused)).toBe(false);
+  await to(1);
+  await expect.poll(() => video.evaluate((node) => node.currentTime)).toBeCloseTo(1, 1);
+  await bar.getByRole("button", { name: "Heard" }).tap();
+  await expect(bar).toContainText("Now press Saw");
+  await page.waitForTimeout(600);
   if (process.env.SHOT) await page.screenshot({ path: "/tmp/ear.png" });
   await to(3);
   await expect.poll(() => video.evaluate((node) => node.currentTime)).toBeCloseTo(3, 1);
-  await row("Set by ear").getByRole("button", { name: "Saw" }).tap();
-  await expect(row("Delay")).toContainText("-2");
+  await page.keyboard.press("ArrowRight"); // Saw, on a remote
+  await expect(bar).toContainText("-2");
+  expect(await video.evaluate((node) => node.currentTime)).toBeCloseTo(3, 1);
+  await bar.getByRole("button", { name: "Done" }).tap();
+  await expect(bar).toHaveCount(0);
+  await page.waitForTimeout(600);
 
-  await row("Background").locator(".player-dialog-step-plus").tap();
-  await expect(row("Background")).toContainText("50%");
-  expect(await page.locator("#videoPlayer").evaluate((node) => node.style.getPropertyValue("--player-subtitle-background"))).toBe("#00000080");
-
-  await page.keyboard.press("Escape");
   await open('#player [data-action="source"]');
   await expect(page.locator(".player-sources-playing")).toContainText(/Playing: \d+ × \d+/);
+  await page.waitForTimeout(700);
   if (process.env.SHOT) await page.screenshot({ path: "/tmp/playing.png" });
 });

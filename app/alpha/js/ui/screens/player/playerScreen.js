@@ -1648,6 +1648,10 @@ function isSubtitleLanguageOnlyDetail(value, languageLabel = "", languageKey = "
   return false;
 }
 
+function isPressOnlyStyleItem(item) {
+  return item?.id === "reset" || Boolean(item?.press);
+}
+
 function styleChipLabel(value = "") {
   return String(value || "")
     .replace(/^#/, "")
@@ -2082,6 +2086,13 @@ function sourceFileLine(stream = {}) {
 }
 
 const REST_OF_TAP = ["touchstart", "touchend", "pointerup", "mousedown", "mouseup", "click"];
+
+function isRemoteBackKey(event) {
+  return (
+    ["Escape", "Backspace", "GoBack", "BrowserBack", "XF86Back"].includes(event.key) ||
+    [461, 10009].includes(event.keyCode)
+  );
+}
 
 function swallowRestOfTap() {
   const swallow = (event) => {
@@ -9232,10 +9243,7 @@ export const PlayerScreen = {
     notice.textContent = t("player_sleep_notice", [seconds], "Pausing in %1$s s. Press or tap to go on for 15 minutes.");
     if (!this.sleepAwakeHandler) {
       this.sleepAwakeHandler = (event) => {
-        const isBack =
-          ["Escape", "Backspace", "GoBack", "BrowserBack", "XF86Back"].includes(event.key) ||
-          [461, 10009].includes(event.keyCode);
-        if (event.type === "keydown" && isBack) return;
+        if (event.type === "keydown" && isRemoteBackKey(event)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         // A tap goes on as touch, mouse and click events; the controls and the
@@ -13492,11 +13500,82 @@ export const PlayerScreen = {
     return applied;
   },
 
-  getSubtitleEarHint() {
+  // The menu lies over the picture on a phone, so matching a line needs a bar of
+  // its own: two buttons, or Left and Right on a remote.
+  openSubtitleEarBar() {
+    this.closeSubtitleDialog();
+    // There is nothing to hear while the film is paused.
+    if (this.paused) this.togglePause({ focusControls: false });
+    this.setControlsVisible(false);
+    this.closeSubtitleEarBar();
+    const root = this.uiRefs?.aspectToast?.parentElement;
+    if (!root) return;
+    this.subtitleEar = {};
+    const bar = document.createElement("div");
+    bar.className = "player-ear-bar";
+    bar.innerHTML = `
+      <div class="player-ear-hint" role="status"></div>
+      <div class="player-ear-buttons">
+        <button type="button" tabindex="-1" data-ear="heard">${escapeHtml(t("subtitle_by_ear_heard", {}, "Heard"))}</button>
+        <button type="button" tabindex="-1" data-ear="saw">${escapeHtml(t("subtitle_by_ear_saw", {}, "Saw"))}</button>
+        <button type="button" tabindex="-1" data-ear="done">${escapeHtml(t("subtitle_by_ear_done", {}, "Done"))}</button>
+      </div>`;
+    root.appendChild(bar);
+    const press = (kind) => {
+      if (kind === "done") this.closeSubtitleEarBar();
+      else this.noteSubtitleEar(kind);
+    };
+    this.subtitleEarHandler = (event) => {
+      if (event.type === "pointerdown") {
+        if (!bar.contains(event.target)) return;
+        // On the way down, not on release: the moment is what counts.
+        swallowRestOfTap();
+        press(event.target.closest?.("[data-ear]")?.dataset.ear);
+      } else {
+        const kind =
+          { ArrowLeft: "heard", ArrowRight: "saw", Enter: "done" }[event.key] ||
+          (isRemoteBackKey(event) ? "done" : "");
+        if (!kind) return;
+        press(kind);
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, this.subtitleEarHandler, true);
+    this.renderSubtitleEarHint();
+  },
+
+  closeSubtitleEarBar() {
+    if (this.subtitleEarHandler) {
+      for (const type of ["keydown", "pointerdown"]) window.removeEventListener(type, this.subtitleEarHandler, true);
+      this.subtitleEarHandler = null;
+    }
+    this.uiRefs?.aspectToast?.parentElement?.querySelector(".player-ear-bar")?.remove();
+  },
+
+  noteSubtitleEar(kind) {
+    if (kind !== "heard" && kind !== "saw") return;
+    const { pending, shiftMs } = noteSubtitleLine(this.subtitleEar, kind, this.getPlaybackCurrentSeconds());
+    this.subtitleEar = pending;
+    if (shiftMs !== null) {
+      this.subtitleDelayMs = clamp(
+        Number(this.subtitleDelayMs || 0) + shiftMs,
+        SUBTITLE_DELAY_MIN_MS,
+        SUBTITLE_DELAY_MAX_MS
+      );
+      this.applySubtitlePresentationSettings({ refreshTrackRendering: true });
+    }
+    this.renderSubtitleEarHint({ done: shiftMs !== null });
+  },
+
+  renderSubtitleEarHint({ done = false } = {}) {
+    const node = this.uiRefs?.aspectToast?.parentElement?.querySelector(".player-ear-hint");
+    if (!node) return;
     const { heard, saw } = this.subtitleEar || {};
-    if (Number.isFinite(heard)) return t("subtitle_by_ear_now_saw", {}, "Now press Saw when that line appears");
-    if (Number.isFinite(saw)) return t("subtitle_by_ear_now_heard", {}, "Now press Heard when that line is spoken");
-    return t("subtitle_by_ear_hint", {}, "Press each at the same line");
+    if (done) node.textContent = t("subtitle_by_ear_result", [formatSubtitleDelay(this.subtitleDelayMs)], "Delay is now %1$s. Try another line or press Done.");
+    else if (Number.isFinite(heard)) node.textContent = t("subtitle_by_ear_now_saw", {}, "Now press Saw when that line appears");
+    else if (Number.isFinite(saw)) node.textContent = t("subtitle_by_ear_now_heard", {}, "Now press Heard when that line is spoken");
+    else node.textContent = t("subtitle_by_ear_hint", {}, "Press Heard and Saw for the same line");
   },
 
   getSubtitleBackgroundLabel(color) {
@@ -13515,9 +13594,8 @@ export const PlayerScreen = {
       {
         id: "delayByEar",
         label: t("subtitle_by_ear", {}, "Set by ear"),
-        value: this.getSubtitleEarHint(),
-        minus: t("subtitle_by_ear_heard", {}, "Heard"),
-        plus: t("subtitle_by_ear_saw", {}, "Saw")
+        value: "",
+        press: t("subtitle_by_ear_start", {}, "Start")
       },
       {
         id: "resetDelay",
@@ -13602,6 +13680,10 @@ export const PlayerScreen = {
     if (!activeControl || activeControl.disabled) {
       return false;
     }
+    if (controlId === "delayByEar") {
+      this.openSubtitleEarBar();
+      return true;
+    }
     const style = { ...(this.subtitleStyleSettings || {}) };
     if (controlId === "delay") {
       this.subtitleDelayMs = clamp(
@@ -13609,24 +13691,6 @@ export const PlayerScreen = {
         SUBTITLE_DELAY_MIN_MS,
         SUBTITLE_DELAY_MAX_MS
       );
-    } else if (controlId === "delayByEar") {
-      if (delta === 0) return false;
-      const { pending, shiftMs } = noteSubtitleLine(
-        this.subtitleEar,
-        delta < 0 ? "heard" : "saw",
-        this.getPlaybackCurrentSeconds()
-      );
-      this.subtitleEar = pending;
-      if (shiftMs === null) {
-        this.renderSubtitleStyleControlInPlace(controlId);
-        return true;
-      }
-      this.subtitleDelayMs = clamp(
-        Number(this.subtitleDelayMs || 0) + shiftMs,
-        SUBTITLE_DELAY_MIN_MS,
-        SUBTITLE_DELAY_MAX_MS
-      );
-      this.renderSubtitleStyleControlInPlace("delay");
     } else if (controlId === "backgroundColor" && delta !== 0) {
       const current = SUBTITLE_BACKGROUNDS.indexOf(
         String(style.backgroundColor || "#00000000").toUpperCase()
@@ -13635,7 +13699,6 @@ export const PlayerScreen = {
         SUBTITLE_BACKGROUNDS[clamp(Math.max(0, current) + delta, 0, SUBTITLE_BACKGROUNDS.length - 1)];
     } else if (controlId === "resetDelay") {
       this.subtitleDelayMs = 0;
-      this.subtitleEar = {};
       this.renderSubtitleStyleControlInPlace("delay");
     } else if (controlId === "fontSize") {
       style.fontSize = normalizeSubtitleFontSize(
@@ -14161,22 +14224,22 @@ export const PlayerScreen = {
           ${styleItems
             .map(
               (item, index) => `
-            <div class="player-dialog-item player-dialog-style-item${item.id === "reset" ? " player-dialog-style-reset" : ""}${item.disabled ? " disabled" : ""}${this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex ? " focused" : ""}" data-subtitle-rail="style" data-subtitle-index="${index}" aria-disabled="${item.disabled ? "true" : "false"}">
+            <div class="player-dialog-item player-dialog-style-item${item.id === "reset" || item.press ? " player-dialog-style-reset" : ""}${item.disabled ? " disabled" : ""}${this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex ? " focused" : ""}" data-subtitle-rail="style" data-subtitle-index="${index}" aria-disabled="${item.disabled ? "true" : "false"}">
               ${
-                item.id === "reset"
+                item.id === "reset" || item.press
                   ? `
                     <div class="player-dialog-item-center">
                       <div class="player-dialog-item-main">${escapeHtml(item.label)}</div>
                     </div>
-                    <button class="${Environment.isBrowser() ? "player-dialog-reset-button" : "player-dialog-step player-dialog-step-plus player-dialog-reset"}${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "reset" ? " focused" : ""}" type="button" data-subtitle-style-action="reset" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(t("subtitle_style_reset_action", {}, "Reset Defaults"))}"${item.disabled ? " disabled" : ""}>${escapeHtml(t("subtitle_style_reset_action", {}, "Reset Defaults"))}</button>
+                    <button class="${Environment.isBrowser() ? "player-dialog-reset-button" : "player-dialog-step player-dialog-step-plus player-dialog-reset"}${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "reset" ? " focused" : ""}" type="button" data-subtitle-style-action="reset" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(item.press ? item.label : t("subtitle_style_reset_action", {}, "Reset Defaults"))}"${item.disabled ? " disabled" : ""}>${escapeHtml(item.press || t("subtitle_style_reset_action", {}, "Reset Defaults"))}</button>
                   `
                   : `
-                    <button class="player-dialog-step player-dialog-step-minus${item.minus ? " player-dialog-step-word" : ""}${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "minus" ? " focused" : ""}" type="button" data-subtitle-style-action="decrease" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(item.minus || `${item.label} -`)}"${item.disabled ? " disabled" : ""}>${item.minus ? escapeHtml(item.minus) : "&#8722;"}</button>
+                    <button class="player-dialog-step player-dialog-step-minus${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "minus" ? " focused" : ""}" type="button" data-subtitle-style-action="decrease" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(`${item.label} -`)}"${item.disabled ? " disabled" : ""}>&#8722;</button>
                     <div class="player-dialog-item-center">
                       <div class="player-dialog-item-main">${escapeHtml(item.label)}</div>
                       <div class="player-dialog-item-sub">${escapeHtml(item.value || "")}</div>
                     </div>
-                    <button class="player-dialog-step player-dialog-step-plus${item.plus ? " player-dialog-step-word" : ""}${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "plus" ? " focused" : ""}" type="button" data-subtitle-style-action="increase" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(item.plus || `${item.label} +`)}"${item.disabled ? " disabled" : ""}>${item.plus ? escapeHtml(item.plus) : "&#43;"}</button>
+                    <button class="player-dialog-step player-dialog-step-plus${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "plus" ? " focused" : ""}" type="button" data-subtitle-style-action="increase" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(`${item.label} +`)}"${item.disabled ? " disabled" : ""}>&#43;</button>
                   `
               }
             </div>
@@ -14232,7 +14295,7 @@ export const PlayerScreen = {
           Math.max(0, styleItems.length - 1)
         );
         this.subtitleStyleControlSide =
-          styleItems[this.subtitleStyleRailIndex]?.id === "reset" ? "reset" : "minus";
+          isPressOnlyStyleItem(styleItems[this.subtitleStyleRailIndex]) ? "reset" : "minus";
       }
       this.renderSubtitleDialog();
       return true;
@@ -14258,7 +14321,7 @@ export const PlayerScreen = {
           Math.max(0, styleItems.length - 1)
         );
         this.subtitleStyleControlSide =
-          styleItems[this.subtitleStyleRailIndex]?.id === "reset" ? "reset" : "minus";
+          isPressOnlyStyleItem(styleItems[this.subtitleStyleRailIndex]) ? "reset" : "minus";
       }
       this.renderSubtitleDialog();
       return true;
@@ -18200,6 +18263,7 @@ export const PlayerScreen = {
   cleanup() {
     clearPlaybackRestart();
     this.showSleepNotice(null);
+    this.closeSubtitleEarBar();
     this.noteRestartPlaybackPosition = null;
     try {
       this.playerRouteActive = false;
