@@ -19108,3 +19108,11 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
   font-weight: 600;
   line-height: 1.3;
 }
+
+/* The dots are 44px tall to touch, which lifted them into the button above.
+   Hung 8px lower, that height starts where the button ends. */
+@media (any-pointer: coarse) and (max-width: 600px) and (orientation: portrait) {
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel {
+    bottom: -8px;
+  }
+}
