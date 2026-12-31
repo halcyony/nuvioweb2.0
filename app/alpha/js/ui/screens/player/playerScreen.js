@@ -9169,7 +9169,7 @@ export const PlayerScreen = {
   },
 
   stepSleepTimer() {
-    SleepTimer.next({
+    const chosen = SleepTimer.next({
       episodes: normalizeItemType(this.params?.itemType || "movie") === "series",
       // Between two episodes the source screen is up for a moment. Back also
       // leads there, and that is leaving.
@@ -9179,6 +9179,8 @@ export const PlayerScreen = {
       onNotice: (seconds) => this.showSleepNotice(seconds),
       onEnd: () => this.fallAsleep()
     });
+    // The next episode may already be on its way, near the end of this one.
+    if (chosen === "episode" && this.nextEpisodeLaunching) this.cancelNextEpisodeLaunch();
     this.renderControlButtons();
     this.resetControlsAutoHide();
   },
