@@ -115,9 +115,11 @@ test("a heart follows the account to another device, and so does taking it away"
 
   // Also with the rows switched off.
   await phone.getByText("My picks", { exact: true }).click();
-  await phone.waitForTimeout(500);
+  await expect(phone.getByText("Titles you loved")).toHaveCount(0);
+  await phone.close();
   const again = await context.newPage();
-  await expect(await lovedOn(again)).toHaveValue("High Potential");
+  await openSignedInHome(again, { expect });
+  await expect.poll(() => again.evaluate(() => JSON.parse(localStorage.getItem("personalPicks"))["1"].loved.map(({ name }) => name))).toEqual(["High Potential"]);
   expect(account.unexpected).toEqual([]);
   await other.close();
 });
