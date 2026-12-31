@@ -19082,3 +19082,29 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
     max-height: 48dvh;
   }
 }
+
+/* Source list: qualities to choose from, and the copy played last time. */
+.desktop-browser #stream .stream-route-panel-header {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.desktop-browser #stream .stream-route-quality-filter {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.desktop-browser #stream .stream-route-last-used {
+  align-self: flex-start;
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: rgb(var(--secondary-color-rgb) / 0.22);
+  color: var(--text-color);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
