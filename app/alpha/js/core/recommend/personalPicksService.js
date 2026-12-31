@@ -326,7 +326,11 @@ export const PersonalPicks = {
 
   /** Works the rows out again when something changed. Resolves to true when they are new. */
   async refresh() {
-    if (!PersonalPicks.isOn()) return false;
+    if (!PersonalPicks.isOn()) {
+      // Settings lists the rated titles also without the rows.
+      await syncWithAccount(profileId());
+      return false;
+    }
     const owner = profileId();
     const session = AuthManager.getSessionGeneration();
     if (running?.owner === owner && running.session === session) return running.task;

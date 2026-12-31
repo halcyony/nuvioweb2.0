@@ -113,6 +113,9 @@ test("a heart follows the account to another device, and so does taking it away"
   await save(pc);
   await expect.poll(() => record().titles.filter(({ which }) => which).length).toBe(1);
 
+  // Also with the rows switched off.
+  await phone.getByText("My picks", { exact: true }).click();
+  await phone.waitForTimeout(500);
   const again = await context.newPage();
   await expect(await lovedOn(again)).toHaveValue("High Potential");
   expect(account.unexpected).toEqual([]);
