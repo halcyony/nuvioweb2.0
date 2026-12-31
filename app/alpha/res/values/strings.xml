@@ -1778,6 +1778,12 @@
     <string name="genre_soap">Soap</string>
     <string name="genre_talk">Talk</string>
     <string name="genre_war_politics">War &amp; Politics</string>
+    <string name="player_sleep_timer">Sleep timer</string>
+    <string name="player_sleep_off">Sleep</string>
+    <string name="player_sleep_minutes">Sleep %1$s min</string>
+    <string name="player_sleep_after_episode">Sleep after episode</string>
+    <string name="player_sleep_paused">Paused by the sleep timer</string>
+    <string name="player_sleep_notice">Pausing in %1$s s. Press or tap to go on for 15 minutes.</string>
     <string name="library_sort_trakt_order">Trakt Order</string>
     <string name="library_sort_added_desc">Added ↓</string>
     <string name="library_sort_added_asc">Added ↑</string>

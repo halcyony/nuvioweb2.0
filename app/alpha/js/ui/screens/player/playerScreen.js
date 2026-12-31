@@ -1,4 +1,5 @@
 import { hostName, isQuietAddon } from "../home/missingAddons.js";
+import { SleepTimer } from "../../../core/player/sleepTimer.js";
 import { diagnosePlaybackFailure, exportPlaybackDiagnostic } from "../../../core/player/failureDiagnostics.js";
 import { diagnosticExplanation, diagnosticNextAction } from "./failureDiagnosticText.js";
 import { PlayerController } from "../../../core/player/playerController.js";
@@ -7528,6 +7529,7 @@ export const PlayerScreen = {
   },
 
   maybeAutoplayNextEpisode() {
+    if (SleepTimer.endsWithEpisode) return false;
     const isVideoPaused = Boolean(PlayerController.video?.paused);
     if (
       this.nextEpisodeLaunching ||
@@ -9127,6 +9129,11 @@ export const PlayerScreen = {
           ]
         : []),
       {
+        action: "sleepTimer",
+        label: this.getSleepTimerLabel(),
+        title: t("player_sleep_timer", {}, "Sleep timer")
+      },
+      {
         action: "aspect",
         icon: "assets/icons/ic_player_aspect_ratio.svg",
         title: t("player_more_aspect_ratio", {}, "Aspect Ratio")
@@ -9137,6 +9144,66 @@ export const PlayerScreen = {
         title: t("player_go_back", {}, "Back")
       }
     ]);
+  },
+
+  getSleepTimerLabel() {
+    if (SleepTimer.endsWithEpisode) return t("player_sleep_after_episode", {}, "Sleep after episode");
+    return SleepTimer.minutesLeft
+      ? t("player_sleep_minutes", [SleepTimer.minutesLeft], "Sleep %1$s min")
+      : t("player_sleep_off", {}, "Sleep");
+  },
+
+  stepSleepTimer() {
+    SleepTimer.next({
+      episodes: normalizeItemType(this.params?.itemType || "movie") === "series",
+      // Between two episodes the source screen can be up for a moment.
+      stillWatchingHere: () => ["player", "stream"].includes(Router.getCurrent()),
+      onNotice: (seconds) => this.showSleepNotice(seconds),
+      onEnd: () => this.fallAsleep()
+    });
+    this.renderControlButtons();
+    this.resetControlsAutoHide();
+  },
+
+  fallAsleep() {
+    if (Router.getCurrent() !== "player") return;
+    if (!this.paused) this.togglePause({ focusControls: false });
+    this.showAspectToast(t("player_sleep_paused", {}, "Paused by the sleep timer"));
+  },
+
+  // Any key or touch in the last half minute says "still awake". The key does
+  // nothing else, or OK would pause what it was meant to keep going. Back does.
+  showSleepNotice(seconds) {
+    const root = this.uiRefs?.aspectToast?.parentElement;
+    let notice = root?.querySelector(".player-sleep-notice");
+    if (!seconds || !root) {
+      notice?.remove();
+      if (this.sleepAwakeHandler) {
+        window.removeEventListener("keydown", this.sleepAwakeHandler, true);
+        window.removeEventListener("pointerdown", this.sleepAwakeHandler, true);
+        this.sleepAwakeHandler = null;
+      }
+      return;
+    }
+    if (!notice) {
+      notice = document.createElement("div");
+      notice.className = "player-sleep-notice";
+      notice.setAttribute("role", "status");
+      root.appendChild(notice);
+    }
+    notice.textContent = t("player_sleep_notice", [seconds], "Pausing in %1$s s. Press or tap to go on for 15 minutes.");
+    if (!this.sleepAwakeHandler) {
+      this.sleepAwakeHandler = (event) => {
+        if (event.type === "keydown") {
+          if (["Escape", "Backspace", "GoBack", "XF86Back"].includes(event.key) || [461, 10009].includes(event.keyCode)) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        SleepTimer.extend();
+      };
+      window.addEventListener("keydown", this.sleepAwakeHandler, true);
+      window.addEventListener("pointerdown", this.sleepAwakeHandler, true);
+    }
   },
 
   renderCompactBrowserMorePanel() {
@@ -9184,6 +9251,9 @@ export const PlayerScreen = {
               </button>`
             : ""
         }
+        <button class="player-mobile-more-action player-control-btn" type="button" tabindex="-1" data-action="sleepTimer" title="${escapeHtml(t("player_sleep_timer", {}, "Sleep timer"))}" aria-label="${escapeHtml(`${t("player_sleep_timer", {}, "Sleep timer")}: ${this.getSleepTimerLabel()}`)}">
+          <span>${escapeHtml(this.getSleepTimerLabel())}</span>
+        </button>
         <button class="player-mobile-more-action player-mobile-more-icon-action player-control-btn" type="button" tabindex="-1" data-action="aspect" title="${escapeHtml(t("player_more_aspect_ratio", {}, "Aspect Ratio"))}" aria-label="${escapeHtml(t("player_more_aspect_ratio", {}, "Aspect Ratio"))}">
           <span class="player-control-icon player-control-icon-mask" style="-webkit-mask-image:url('assets/icons/ic_player_aspect_ratio.svg');mask-image:url('assets/icons/ic_player_aspect_ratio.svg');" aria-hidden="true"></span>
         </button>
@@ -16689,6 +16759,11 @@ export const PlayerScreen = {
       return;
     }
 
+    if (action === "sleepTimer") {
+      this.stepSleepTimer();
+      return;
+    }
+
     if (action === "aspect") {
       if (this.isCompactBrowserPlayerToolbar()) {
         this.moreActionsVisible = false;
@@ -17956,7 +18031,8 @@ export const PlayerScreen = {
     const startsByItself =
       !this.nextEpisodeCardDismissed && this.startsNextEpisodeByItself(settings);
     const autoplayEnabled = Boolean(settings.autoplayNextEpisode) || startsByItself;
-    const canAutoplayNext = autoplayEnabled && this.hasPlaybackReachedNaturalEnd();
+    const canAutoplayNext =
+      autoplayEnabled && !SleepTimer.endsWithEpisode && this.hasPlaybackReachedNaturalEnd();
     if (canAutoplayNext) {
       const nextEpisode = this.resolveNextEpisodeInfo();
       if (
@@ -18005,6 +18081,7 @@ export const PlayerScreen = {
 
   cleanup() {
     clearPlaybackRestart();
+    this.showSleepNotice(null);
     this.noteRestartPlaybackPosition = null;
     try {
       this.playerRouteActive = false;
