@@ -1223,7 +1223,10 @@ export const FolderDetailScreen = {
     if (!targets.length) return false;
     this.gridLoadingMore = true;
     this.container?.querySelector(".folder-detail-more")?.removeAttribute("hidden");
-    await Promise.all(targets.map((position) => this.loadTab(position, { append: true, quiet: true })));
+    this.gridLoad = Promise.all(
+      targets.map((position) => this.loadTab(position, { append: true, quiet: true }))
+    );
+    await this.gridLoad;
     if (this.folder !== folder) return false;
     this.gridLoadingMore = false;
     if (targets.some((position) => this.tabs[position]?.error)) {
@@ -1318,7 +1321,11 @@ export const FolderDetailScreen = {
     const index = this.selectedTabIndex;
     const before = this.getSelectedTab()?.items?.length;
     for (let page = 0; page < LIST_ORDER_EXTRA_PAGES; page += 1) {
-      if (!(await this.loadMoreIntoGrid())) break;
+      // Scrolling may already be fetching a page; wait for that one first.
+      if (this.gridLoadingMore) {
+        await this.gridLoad;
+        await Promise.resolve();
+      } else if (!(await this.loadMoreIntoGrid())) break;
       if (this.folder !== folder || this.selectedTabIndex !== index || this.listOrder !== value) return;
     }
     const scrolled = (this.container?.scrollTop || 0) + (this.container?.querySelector(".seeall-shell")?.scrollTop || 0);
