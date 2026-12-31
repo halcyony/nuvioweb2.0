@@ -415,6 +415,9 @@
     <string name="account_signin_signup_action">Sign up</string>
     <string name="account_signin_signup_hint">Opens nuvio.tv in a new tab. Come back here to sign in.</string>
     <string name="detail_season_picker_title">Season</string>
+    <string name="detail_find_episode">Find an episode</string>
+    <string name="detail_find_episode_hint">Number, S2E5 or a word</string>
+    <string name="detail_find_episode_none">No episode found</string>
     <string name="detail_finding_stream">Finding a stream…</string>
     <string name="library_offline_title">You’re offline</string>
     <string name="library_offline_subtitle">Saved and Cloud need a connection. Downloaded titles are still here.</string>
@@ -3174,12 +3177,13 @@
     <string name="picks_because">Because you watched {{title}}</string>
     <string name="picks_series">Series picked for you</string>
     <string name="picks_films">Films picked for you</string>
+    <string name="row_favourite_themes">Favourite Themes</string>
     <string name="detail_heart">Favourite</string>
     <string name="settings_picks_favourites">Your favourites</string>
     <string name="detail_thumb_up">Loved it</string>
     <string name="detail_thumb_down">Not for me</string>
     <string name="settings_picks_title">My picks</string>
-    <string name="settings_picks_subtitle">Rows picked from what you watched, instead of an add-on\'s recommendations. Only on this device.</string>
+    <string name="settings_picks_subtitle">Rows picked from what you watched, saved and rated, instead of an add-on\'s recommendations. Only on this device.</string>
     <string name="settings_picks_loved">Titles you loved</string>
     <string name="settings_picks_not">Not for you</string>
     <string name="settings_picks_example">One Piece, House (2004), Monk</string>

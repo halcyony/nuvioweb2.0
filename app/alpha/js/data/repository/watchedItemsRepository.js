@@ -1,5 +1,6 @@
 import { WatchedItemsStore } from "../local/watchedItemsStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
+import { WatchedItemsSyncService } from "../../core/profile/watchedItemsSyncService.js";
 import { AuthManager } from "../../core/auth/authManager.js";
 import { LocalStore } from "../../core/storage/localStore.js";
 import { WatchProgressSource } from "../local/traktSettingsStore.js";
@@ -271,21 +272,6 @@ function matchesWatchedTarget(item = {}, contentId, options = null) {
   return item.season === targetSeason && item.episode === targetEpisode;
 }
 
-async function deleteWatchedItemsFromCloud(items = []) {
-  if (!items.length) {
-    return false;
-  }
-  const scope = watchedItemsScope();
-  try {
-    const { WatchedItemsSyncService } =
-      await import("../../core/profile/watchedItemsSyncService.js");
-    return WatchedItemsSyncService.deleteItems(items, scope);
-  } catch (error) {
-    console.warn("Watched items cloud delete failed", error);
-    return false;
-  }
-}
-
 class WatchedItemsRepository {
   /**
    * Watched items this device recorded, without a provider's history merged in.
@@ -346,14 +332,16 @@ class WatchedItemsRepository {
     // Local watched state is the completion boundary for Player and Continue
     // Watching. A tracking provider can be offline or reject a history write;
     // it must not prevent the local completion from being recorded.
-    clearTombstones(activeProfileId(), [item]);
+    const profileId = activeProfileId();
+    clearTombstones(profileId, [item]);
+    WatchedItemsSyncService.cancelRemoval(item, profileId);
     const tracked = { ...item, watchedAt: item.watchedAt || Date.now() };
     WatchedItemsStore.upsert(
       {
         ...tracked,
         source: String(item?.source || "").trim() || selectedLocalWatchedSource()
       },
-      activeProfileId(),
+      profileId,
       // A completion is never one of playback's periodic writes: every caller
       // is a finish, a scrobble stop, a reconciliation sweep or the user
       // marking something watched. Announcing them like a tick left Home
@@ -402,6 +390,9 @@ class WatchedItemsRepository {
     const removedItems = WatchedItemsStore.listForProfile(pid).filter((item) =>
       matchesWatchedTarget(item, contentId, options)
     );
+    void WatchedItemsSyncService.deleteItems(removedItems, watchedItemsScope()).catch((error) => {
+      console.warn("Watched items cloud delete failed", error);
+    });
     WatchedItemsStore.remove(contentId, pid, options);
     // What the provider is about to be told, recorded now so the screen can act
     // on it before the provider answers.
@@ -421,9 +412,6 @@ class WatchedItemsRepository {
         dropTrackerWrite({ provider, kind: "history", key: trackerHistoryKey(item), profileId: pid })
       );
     }
-    void deleteWatchedItemsFromCloud(removedItems).catch((error) => {
-      console.warn("Watched items cloud delete failed", error);
-    });
 
     if (options?.skipTrackingWrite === true) return;
 
