@@ -3583,6 +3583,13 @@ export const StreamScreen = {
   },
 
   onKeyDown(event) {
+    // A quality button reached with Tab is pressed by the browser itself.
+    if (
+      ["Enter", " "].includes(event?.key) &&
+      event.target?.closest?.("[data-action='filterQuality']")
+    ) {
+      return;
+    }
     // Any key during the auto-play countdown hands control back to the user.
     // Back just cancels and stays on the picker; other keys cancel and then do
     // their normal thing (OK on the highlighted stream plays it right away).

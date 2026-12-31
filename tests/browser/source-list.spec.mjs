@@ -42,7 +42,10 @@ test("sources can be narrowed by quality, and the last one played is marked", as
   await expect(cards).toHaveCount(4);
   await expect(page.getByRole("button", { name: "1080p", exact: true })).toHaveAttribute("aria-pressed", "true");
   if (process.env.SHOT) await page.screenshot({ path: "/tmp/sources.png" });
-  await page.getByRole("button", { name: "All", exact: true }).tap();
+  // With a keyboard, Enter narrows the list and starts nothing.
+  await page.getByRole("button", { name: "All", exact: true }).focus();
+  await page.keyboard.press("Enter");
   await expect(cards).toHaveCount(12);
+  await expect(page.locator("#stream")).toBeVisible();
   expect(await page.locator("#stream").evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(393);
 });
