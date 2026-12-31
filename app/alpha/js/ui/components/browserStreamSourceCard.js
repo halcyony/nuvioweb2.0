@@ -165,6 +165,11 @@ function renderBadges(stream, settings, enabled) {
     : "";
 }
 
+/** "4k", "1080p", "720p", "480p" or "Auto", as written on the source's card. */
+export function getBrowserSourceQuality(stream = {}) {
+  return getSourceQuality(normalizeStreamInput(stream));
+}
+
 /**
  * Shared browser source-display model. Stream Selection and Season Download
  * intentionally use this exact normalization so raw internal values never

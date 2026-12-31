@@ -7,7 +7,9 @@ function yearOf(item = {}) {
 }
 
 function dateOf(item = {}) {
-  const full = Date.parse(String(item.released || item.releaseDate || ""));
+  // Add-on lists keep the full date, when there is one, in releaseInfo.
+  const written = /^\d{4}-\d{2}-\d{2}/.exec(String(item.releaseInfo || ""))?.[0];
+  const full = Date.parse(String(item.released || item.releaseDate || written || ""));
   return Number.isFinite(full) ? full : Date.UTC(yearOf(item), 0, 1);
 }
 

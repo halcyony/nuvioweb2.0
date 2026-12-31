@@ -26,3 +26,8 @@ test("the score is read from the line under the poster when it is only there", (
 test("hiding watched titles keeps the order", () => {
   assert.equal(ids({ hideWatched: true, isWatched: (item) => item.id === "2" }), "134");
 });
+
+test("newest reads a full date out of the line under the poster", () => {
+  const list = [{ id: "a", releaseInfo: "2024-01-01" }, { id: "b", releaseInfo: "2024-12-01" }];
+  assert.deepEqual(orderTitles(list, { order: "newest" }).map((item) => item.id), ["b", "a"]);
+});
