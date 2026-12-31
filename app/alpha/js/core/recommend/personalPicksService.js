@@ -11,9 +11,10 @@ import { inferTags, pickFor, plainTitle, readPickLists, seedsFromHistory, titleK
 
 const STORE_KEY = "personalPicks";
 const IDS_KEY = "personalPicksIds";
-const VERSION = 1;
+const VERSION = 2;
 const ROW_LENGTH = 18;
 const MAX_SEEDS = 40;
+const MAX_SAVED_SEEDS = 15;
 const ASKED_SEEDS = 14;
 const ENOUGH = 2.5;
 // What a title somebody rated counts for; a finished one is 1.
@@ -154,13 +155,16 @@ async function build(history, taste, ask) {
   const ids = LocalStore.get(IDS_KEY, {}) || {};
   const known = (title) => library.byKey.get(title.key) || title;
   const { entries, seenNames } = signals;
+  const seenEntries = entries.filter((entry) => !entry.saved);
+  const savedEntries = entries.filter((entry) => entry.saved);
   // Older titles past the limit are still recognised by their names below.
-  const resolved = (await inTurns(entries.slice(0, 150), async (entry) => ({ ...entry, title: await resolveTitle(entry, library, ids, ask) }))).filter((entry) => entry.title);
+  const resolved = (await inTurns([...seenEntries.slice(0, 150), ...savedEntries.slice(0, 50)], async (entry) => ({ ...entry, title: await resolveTitle(entry, library, ids, ask) }))).filter((entry) => entry.title);
   LocalStore.set(IDS_KEY, ids);
   const said = new Set(rated.map((entry) => entry.title.key));
   const seeds = [
     ...rated.map(({ title, weight: counts }) => ({ title: known(title), weight: counts, rated: true })),
-    ...resolved.filter((entry) => entry.weight && !said.has(entry.title.key)).slice(0, MAX_SEEDS)
+    ...resolved.filter((entry) => !entry.saved && entry.weight && !said.has(entry.title.key)).slice(0, MAX_SEEDS),
+    ...resolved.filter((entry) => entry.saved && !said.has(entry.title.key)).slice(0, MAX_SAVED_SEEDS)
   ];
   if (!seeds.some((seed) => seed.weight > 0)) return [];
   const extra = new Map();
@@ -180,7 +184,7 @@ async function build(history, taste, ask) {
   const wanted = (type, some = seeds, skip = seen) => pickFor({ seeds: some, type, library, extra: [...extra.values()], seen: skip, limit: ROW_LENGTH }).map((pick) => pick.title);
 
   // One title a day has its own row, taken from what was liked most lately.
-  const liked = seeds.filter((seed) => seed.weight > 0 && seed.title.name && seed.title.tags.length);
+  const liked = seeds.filter((seed) => !seed.saved && seed.weight > 0 && seed.title.name && seed.title.tags.length);
   const lately = liked.filter((seed) => !seed.rated).slice(0, 7);
   const turn = (lately.length ? lately : liked)[Math.floor((Date.now() + 8 * 3600000) / DAY) % (lately.length || liked.length || 1)];
   const because = turn ? wanted(turn.title.type, [turn, ...seeds.filter((seed) => seed.weight < 0)]).slice(0, 12) : [];
