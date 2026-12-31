@@ -38,7 +38,8 @@ function rowState(rows) {
   }
   return {
     status: "ready",
-    record: { version: 1, mode: record.mode, changeId, previousFlags: {
+    // Left out unless chosen: rows about the main profile's own account.
+    record: { version: 1, mode: record.mode, ...(record.personal === true ? { personal: true } : {}), changeId, previousFlags: {
       addons: previousFlags.addons, plugins: previousFlags.plugins
     } },
     stamp
@@ -150,7 +151,7 @@ export const ProfileSharing = {
     return state;
   },
 
-  async save(profileId, mode, before) {
+  async save(profileId, mode, before, { personal = false } = {}) {
     const id = Number(profileId);
     const generation = before?.generation;
     if (!canShare(id) || !["all", "off"].includes(mode) ||
@@ -165,6 +166,7 @@ export const ProfileSharing = {
       const record = {
         version: 1,
         mode,
+        ...(mode === "all" && personal ? { personal: true } : {}),
         changeId: Array.from(globalThis.crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16).padStart(8, "0")).join(""),
         previousFlags: before.record?.previousFlags ?? {
           addons: Boolean(profile.usesPrimaryAddons), plugins: Boolean(profile.usesPrimaryPlugins)

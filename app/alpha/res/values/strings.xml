@@ -1387,6 +1387,9 @@
     <string name="profile_cancel">Cancel</string>
     <string name="profile_share_setup">Same setup as the main profile</string>
     <string name="profile_sharing_on">Follows your main profile: add-ons, tiles and rows</string>
+    <string name="profile_share_personal">Watchlists and recommendations</string>
+    <string name="profile_share_personal_on">Rows about the main profile\'s own lists are shown here too</string>
+    <string name="profile_share_personal_off">Rows about the main profile\'s own lists stay out</string>
     <string name="profile_sharing_off">Uses its own setup</string>
     <string name="profile_sharing_addons_only">Shares add-ons only</string>
     <string name="profile_sharing_collection_kept">Your 1 own collection is kept and returns when you switch this off.</string>

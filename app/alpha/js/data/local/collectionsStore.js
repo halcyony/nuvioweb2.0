@@ -1,3 +1,4 @@
+import { withoutPersonalTiles } from "../../core/addons/personalRows.js";
 import { createProfileScopedStore } from "./profileScopedStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
 
@@ -293,7 +294,10 @@ export const CollectionsStore = {
   },
 
   get() {
-    return this.getForProfile(this.getHomeProfileId());
+    const collections = this.getForProfile(this.getHomeProfileId());
+    return this.isHomeShared() && !ProfileManager.getSetupSharing().personal
+      ? withoutPersonalTiles(collections)
+      : collections;
   },
 
   getForProfile(profileId) {

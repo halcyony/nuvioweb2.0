@@ -1,3 +1,4 @@
+import { withoutPersonalCatalogs } from "../../core/addons/personalRows.js";
 import { safeApiCall } from "../../core/network/safeApiCall.js";
 import { LocalStore } from "../../core/storage/localStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
@@ -441,7 +442,15 @@ export class AddonRepository {
     return this.applyDisplayNames(addons);
   }
 
+  // Add-ons of the main profile come without the rows about the main profile's
+  // own account, unless they were asked for.
   async getInstalledAddons(options = {}) {
+    const addons = await this.loadInstalledAddons(options);
+    const { addons: shared, personal } = ProfileManager.getSetupSharing();
+    return shared && !personal ? addons.map(withoutPersonalCatalogs) : addons;
+  }
+
+  async loadInstalledAddons(options = {}) {
     const includeDisabled = Boolean(options?.includeDisabled);
     const allUrls = this.getInstalledAddonUrls();
     const enabledStates = this.getAddonEnabledStates();

@@ -19160,3 +19160,14 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
   font-size: 16px;
   font-weight: 600;
 }
+
+/* The dots are 44px tall to touch. That height has to fit between the button
+   and the edge of the picture, which cuts off what hangs below it. */
+@media (any-pointer: coarse) and (max-width: 600px) and (orientation: portrait) {
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .home-modern-hero-copy {
+    padding-bottom: 46px;
+  }
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel {
+    bottom: 0;
+  }
+}
