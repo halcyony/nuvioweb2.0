@@ -27,9 +27,8 @@ export function createSleepTimer({ now = () => Date.now(), every = setInterval, 
     if (choice === "episode") return;
     const left = endsAt - now();
     if (left <= 0) {
-      const { onEnd } = hooks;
-      clear();
-      onEnd?.();
+      // False means "not now": the next episode is on its way. Ask again.
+      if (hooks.onEnd?.() !== false) clear();
       return;
     }
     hooks.onNotice?.(left <= NOTICE_MS ? Math.ceil(left / 1000) : null);

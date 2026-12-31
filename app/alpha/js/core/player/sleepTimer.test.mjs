@@ -6,7 +6,7 @@ function setup() {
   const seen = { notices: [], ended: 0, here: true, at: 0 };
   const timer = createSleepTimer({ now: () => seen.at, every: () => 1, stop: () => {} });
   const hooks = {
-    onEnd: () => { seen.ended += 1; },
+    onEnd: () => { seen.ended += 1; return seen.busy ? false : undefined; },
     onNotice: (seconds) => seen.notices.push(seconds),
     stillWatchingHere: () => seen.here
   };
@@ -57,4 +57,16 @@ test("leaving the player ends it without pausing anything", () => {
   timer.tick();
   assert.equal(timer.choice, "off");
   assert.equal(seen.ended, 0);
+});
+
+test("between two episodes it waits, then ends", () => {
+  const { seen, timer, hooks } = setup();
+  timer.next(hooks);
+  seen.busy = true;
+  seen.at = 16 * 60000;
+  timer.tick();
+  assert.equal(timer.choice, 15);
+  seen.busy = false;
+  timer.tick();
+  assert.equal(timer.choice, "off");
 });

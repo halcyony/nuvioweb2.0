@@ -2079,8 +2079,20 @@ function sourceFileLine(stream = {}) {
     : "";
 }
 
+const REST_OF_TAP = ["touchstart", "touchend", "pointerup", "mousedown", "mouseup", "click"];
+
+function swallowRestOfTap() {
+  const swallow = (event) => {
+    if (event.cancelable) event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  REST_OF_TAP.forEach((type) => window.addEventListener(type, swallow, { capture: true, passive: false }));
+  setTimeout(() => REST_OF_TAP.forEach((type) => window.removeEventListener(type, swallow, true)), 500);
+}
+
 export const PlayerScreen = {
   async mount(params = {}) {
+    this.sleepHandoffUntil = 0;
     this.container = document.getElementById("player");
     this.unbindDesktopPlayerPointerBridge();
     this.container.style.display = "block";
@@ -7893,6 +7905,7 @@ export const PlayerScreen = {
     await PlayerController.flushCurrentProgress({ allowCloudSync: false });
     void PlayerController.pushProgressIfDue?.(true);
     const from = this.params?.streamRouteParams || {};
+    this.sleepHandoffUntil = Date.now() + 90000;
     await Router.navigate(
       "stream",
       {
@@ -9158,8 +9171,11 @@ export const PlayerScreen = {
   stepSleepTimer() {
     SleepTimer.next({
       episodes: normalizeItemType(this.params?.itemType || "movie") === "series",
-      // Between two episodes the source screen can be up for a moment.
-      stillWatchingHere: () => ["player", "stream"].includes(Router.getCurrent()),
+      // Between two episodes the source screen is up for a moment. Back also
+      // leads there, and that is leaving.
+      stillWatchingHere: () =>
+        Router.getCurrent() === "player" ||
+        (Router.getCurrent() === "stream" && Date.now() < Number(this.sleepHandoffUntil || 0)),
       onNotice: (seconds) => this.showSleepNotice(seconds),
       onEnd: () => this.fallAsleep()
     });
@@ -9168,9 +9184,12 @@ export const PlayerScreen = {
   },
 
   fallAsleep() {
-    if (Router.getCurrent() !== "player") return;
+    if (Router.getCurrent() !== "player") return false;
+    // An episode that is about to start would start without a timer.
+    if (this.nextEpisodeLaunching) this.cancelNextEpisodeLaunch();
     if (!this.paused) this.togglePause({ focusControls: false });
     this.showAspectToast(t("player_sleep_paused", {}, "Paused by the sleep timer"));
+    return true;
   },
 
   // Any key or touch in the last half minute says "still awake". The key does
@@ -9181,8 +9200,7 @@ export const PlayerScreen = {
     if (!seconds || !root) {
       notice?.remove();
       if (this.sleepAwakeHandler) {
-        window.removeEventListener("keydown", this.sleepAwakeHandler, true);
-        window.removeEventListener("pointerdown", this.sleepAwakeHandler, true);
+        for (const type of ["keydown", "pointerdown"]) window.removeEventListener(type, this.sleepAwakeHandler, true);
         this.sleepAwakeHandler = null;
       }
       return;
@@ -9196,15 +9214,18 @@ export const PlayerScreen = {
     notice.textContent = t("player_sleep_notice", [seconds], "Pausing in %1$s s. Press or tap to go on for 15 minutes.");
     if (!this.sleepAwakeHandler) {
       this.sleepAwakeHandler = (event) => {
-        if (event.type === "keydown") {
-          if (["Escape", "Backspace", "GoBack", "XF86Back"].includes(event.key) || [461, 10009].includes(event.keyCode)) return;
-          event.preventDefault();
-          event.stopImmediatePropagation();
-        }
+        const isBack =
+          ["Escape", "Backspace", "GoBack", "BrowserBack", "XF86Back"].includes(event.key) ||
+          [461, 10009].includes(event.keyCode);
+        if (event.type === "keydown" && isBack) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        // A tap goes on as touch, mouse and click events; the controls and the
+        // picture must not hear those either.
+        if (event.type === "pointerdown") swallowRestOfTap();
         SleepTimer.extend();
       };
-      window.addEventListener("keydown", this.sleepAwakeHandler, true);
-      window.addEventListener("pointerdown", this.sleepAwakeHandler, true);
+      for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, this.sleepAwakeHandler, true);
     }
   },
 

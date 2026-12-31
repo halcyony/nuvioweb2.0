@@ -307,6 +307,16 @@ test.describe("Sleep timer", () => {
       if (process.env.SHOT) await page.screenshot({ path: "/tmp/sleep.png" });
       await sleep.tap();
       await expect(sleep).toHaveText("Sleep");
+
+      // A tap on the picture in the last half minute only says "still awake".
+      await sleep.tap();
+      await ahead(page, 14.7);
+      await expect(notice(page)).toBeVisible();
+      await page.touchscreen.tap(190, 420);
+      await expect(notice(page)).toHaveCount(0);
+      await page.waitForTimeout(700);
+      expect((await video(page)).paused).toBe(false);
+      await expect(sleep).toHaveText(/15 min/);
     });
   });
 });
