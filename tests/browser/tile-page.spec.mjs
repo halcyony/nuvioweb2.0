@@ -22,12 +22,14 @@ async function openTile(context, page, baseURL, pageSize = PAGE) {
   await context.route(`${ADDON}/**`, (route) => {
     const pathname = new URL(route.request().url()).pathname;
     let json;
-    if (pathname === "/manifest.json") json = { id: "example.tilepage", version: "1.0.0", name: "Fixture", types: ["movie"], resources: ["catalog", "meta"], catalogs: [{ type: "movie", id: "films", name: "Films", extra: [{ name: "skip" }] }] };
+    if (pathname === "/manifest.json") json = { id: "example.tilepage", version: "1.0.0", name: "Fixture", types: ["movie"], resources: ["catalog", "meta"], catalogs: [{ type: "movie", id: "films", name: "Films", extra: [{ name: "skip" }, { name: "search" }] }] };
     else if (pathname.startsWith("/meta/")) json = { meta: { ...films.find((film) => pathname.includes(film.id)), description: "A synthetic story." } };
     else {
+      const search = /search=([^&.]+)/.exec(decodeURIComponent(pathname))?.[1];
+      const matching = search ? films.filter((film) => film.name.startsWith(search)) : films;
       const skip = Number(/skip=(\d+)/.exec(decodeURIComponent(pathname))?.[1] || 0);
       asked.push(skip);
-      json = { metas: films.slice(skip, skip + pageSize) };
+      json = { metas: matching.slice(skip, skip + pageSize) };
     }
     return route.fulfill({ headers: { "access-control-allow-origin": "*" }, json });
   });
@@ -79,6 +81,42 @@ test.describe("on a phone", () => {
     await page.getByRole("button", { name: "Top rated" }).tap();
     await expect.poll(async () => (await names(page))[0]).toBe(films.at(-1).name);
     await expect(cards(page)).toHaveCount(TOTAL);
+  });
+
+  const scrollUntil = async (page, screen, grid, count) => expect(async () => {
+    await page.locator(screen).evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    await expect(page.locator(`${screen} ${grid}`)).toHaveCount(count, { timeout: 400 });
+  }).toPass({ timeout: 10000 });
+
+  test("See all of a search reaches the last match", async ({ context, page, baseURL }) => {
+    await openTile(context, page, baseURL);
+    await page.getByRole("button", { name: "Search", exact: true }).tap();
+    await page.locator(".search-input-field").fill("Film");
+    await page.locator(".search-seeall-card").first().evaluate((node) => node.click());
+    await expect(page.locator("#catalogSeeAll .seeall-card").first()).toBeVisible();
+    await scrollUntil(page, "#catalogSeeAll", ".seeall-card", TOTAL);
+  });
+
+  test("See all of a search asks for more of that search", async ({ context, page, baseURL }) => {
+    // Twelve a page, and "Film" matches everything while "Film Z" matches two.
+    await openTile(context, page, baseURL, 12);
+    await page.getByRole("button", { name: "Search", exact: true }).tap();
+    await page.locator(".search-input-field").fill("Film Z");
+    await page.locator(".search-seeall-card").first().evaluate((node) => node.click());
+    await expect(page.locator("#catalogSeeAll .seeall-card")).toHaveCount(2);
+    await page.locator("#catalogSeeAll").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    await page.waitForTimeout(600);
+    await expect(page.locator("#catalogSeeAll .seeall-card")).toHaveCount(2);
+  });
+
+  test("Discover reaches the last title", async ({ context, page, baseURL }) => {
+    await openTile(context, page, baseURL);
+    await page.getByRole("button", { name: "Search", exact: true }).tap();
+    await expect(async () => {
+      if (!(await page.locator("#discover .discover-main").isVisible())) await page.locator(".search-discover-btn").click({ timeout: 1000 });
+      await expect(page.locator("#discover .seeall-card").first()).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 8000 });
+    await scrollUntil(page, "#discover", ".seeall-card", TOTAL);
   });
 
   test("a list that starts short gains its order buttons", async ({ context, page, baseURL }) => {

@@ -34,6 +34,9 @@ import {
 
 const POSTER_HOLD_DELAY_MS = 650;
 
+// How many pages in a row may bring nothing new before the list has ended.
+const MAX_REPEATED_PAGES = 3;
+
 function isBackEvent(event) {
   return Environment.isBackEvent(event);
 }
@@ -203,13 +206,16 @@ export const CatalogSeeAllScreen = {
     this.items = this.layoutPrefs?.hideUnreleasedContent
       ? filterReleasedItems(initialItems)
       : [...initialItems];
-    this.nextSkip = this.items.length ? 100 : 0;
+    // The next page starts after what the add-on already sent. Pages differ in
+    // size, and counting in hundreds skipped titles on add-ons that send 20.
+    this.nextSkip = initialItems.length;
     this.loading = false;
     this.hasMore = true;
     this.lastFocusedKey = this.items[0]?.id ? `item:${this.items[0].id}` : null;
     this.pendingRestoreFocus = false;
     this.preserveViewportOnNextRender = false;
     this.savedScrollTop = 0;
+    this.repeatedPages = 0;
     this.loadToken = (this.loadToken || 0) + 1;
     this.posterOptionsController = null;
     this.posterOptionsFocusKey = "";
@@ -233,7 +239,9 @@ export const CatalogSeeAllScreen = {
     }
 
     this.render();
-    if (!this.items.length) {
+    if (this.items.length) {
+      this.fillScreen();
+    } else {
       await this.loadNextPage();
     }
   },
@@ -265,6 +273,7 @@ export const CatalogSeeAllScreen = {
       catalogName: descriptor.catalogName,
       type: descriptor.type,
       skip,
+      extraArgs: descriptor.extraArgs || {},
       supportsSkip: true
     });
     if (token !== this.loadToken) {
@@ -282,6 +291,7 @@ export const CatalogSeeAllScreen = {
       ? filterReleasedItems(rawIncoming)
       : rawIncoming;
     let addedCount = 0;
+    const shownBefore = this.items.length;
     if (rawIncoming.length) {
       const seen = new Set(this.items.map((item) => item.id));
       incoming.forEach((item) => {
@@ -292,13 +302,26 @@ export const CatalogSeeAllScreen = {
         this.items.push(item);
         addedCount += 1;
       });
-      this.nextSkip = skip + 100;
+      this.nextSkip = skip + rawIncoming.length;
     }
     this.hasMore = rawIncoming.length > 0;
     this.loading = false;
     this.pendingRestoreFocus = true;
     this.preserveViewportOnNextRender = Boolean(preserveViewport && addedCount > 0);
-    this.render();
+    if (!preserveViewport || !this.appendCards(shownBefore)) this.render();
+    // A page of titles that are all here already adds nothing to scroll to.
+    if (rawIncoming.length && !addedCount) {
+      this.repeatedPages += 1;
+      if (this.repeatedPages > MAX_REPEATED_PAGES) {
+        // An add-on that cannot page answers with the same titles for ever.
+        this.hasMore = false;
+        return;
+      }
+      await this.loadNextPage({ preserveViewport });
+      return;
+    }
+    this.repeatedPages = 0;
+    this.fillScreen();
   },
 
   captureViewState() {
@@ -324,8 +347,11 @@ export const CatalogSeeAllScreen = {
     if (!(shell instanceof HTMLElement) || this.loading || !this.hasMore) {
       return false;
     }
-    const remaining = shell.scrollHeight - (shell.scrollTop + shell.clientHeight);
-    return remaining <= 640;
+    // In a browser the screen scrolls, not the shell inside it. The end of the
+    // shell's content says how much is left whichever of them moves.
+    const inner = shell.scrollHeight - (shell.scrollTop + shell.clientHeight);
+    const below = shell.getBoundingClientRect().bottom - Number(globalThis.innerHeight || 0);
+    return Math.max(inner, 0) + Math.max(below, 0) <= 640;
   },
 
   buildNavigationModel() {
@@ -700,18 +726,14 @@ export const CatalogSeeAllScreen = {
     });
   },
 
-  render() {
+  renderCard(item, index) {
     const descriptor = this.params || {};
-    const title = descriptor.catalogName || "Catalog";
-    const cards = this.items.length
-      ? this.items
-          .map(
-            (item, index) => `
+    return `
           <article class="seeall-card focusable"
                    data-action="openDetail"
                    data-item-id="${item.id || ""}"
                     data-item-type="${item.type || item.catalogType || descriptor.type || "movie"}"
-                   data-item-title="${escapeHtml(item.name || "Untitled")}"
+                   data-item-title="${escapeHtml(item.name || t("list_untitled", {}, "Untitled"))}"
                     data-poster-src="${escapeHtml(item.poster || "")}"
                     data-backdrop-src="${escapeHtml(item.background || item.backdrop || "")}"
                     data-addon-base-url="${escapeHtml(descriptor.addonBaseUrl || item.addonBaseUrl || "")}"
@@ -731,15 +753,39 @@ export const CatalogSeeAllScreen = {
             ${
               this.layoutPrefs?.posterLabelsEnabled !== false
                 ? `
-              <div class="seeall-card-title">${escapeHtml(item.name || "Untitled")}</div>
+              <div class="seeall-card-title">${escapeHtml(item.name || t("list_untitled", {}, "Untitled"))}</div>
               <div class="seeall-card-year">${escapeHtml(extractReleaseYear(item))}</div>
             `
                 : ""
             }
           </article>
-        `
-          )
-          .join("")
+        `;
+  },
+
+  // Adds the new cards after the ones on screen, so a page that is being
+  // scrolled is not redrawn under the finger.
+  appendCards(start) {
+    const grid = this.container?.querySelector(".seeall-grid");
+    if (!grid || grid.querySelectorAll(".seeall-card").length !== start) return false;
+    if (!start) grid.innerHTML = "";
+    grid.insertAdjacentHTML(
+      "beforeend",
+      this.items.slice(start).map((item, position) => this.renderCard(item, start + position)).join("")
+    );
+    ScreenUtils.indexFocusables(this.container);
+    this.buildNavigationModel();
+    this.bindCardEvents();
+    this.bindBrowserCardInteractions();
+    this.pendingRestoreFocus = false;
+    this.preserveViewportOnNextRender = false;
+    return true;
+  },
+
+  render() {
+    const descriptor = this.params || {};
+    const title = descriptor.catalogName || "Catalog";
+    const cards = this.items.length
+      ? this.items.map((item, index) => this.renderCard(item, index)).join("")
       : `<div class="seeall-empty">${escapeHtml(t("catalog_see_all_empty_title", {}, "No items available"))}</div>`;
 
     this.container.innerHTML = `
@@ -800,7 +846,32 @@ export const CatalogSeeAllScreen = {
     });
   },
 
+  // The screen itself outlives every render, so it is listened to once.
+  bindScreenScroll() {
+    if (this.scrollScreen === this.container) return;
+    this.scrollScreen = this.container;
+    this.scrollScreenHandler = (event) => {
+      if (event.target === this.container) this.loadMoreNearEnd();
+    };
+    this.container.addEventListener("scroll", this.scrollScreenHandler, { passive: true });
+  },
+
+  // A page of 20 can end above the bottom of a large screen, where there is
+  // nothing to scroll and so nothing that would ask for more.
+  fillScreen() {
+    const token = this.loadToken;
+    setTimeout(() => {
+      if (token === this.loadToken) this.loadMoreNearEnd();
+    }, 120);
+  },
+
+  loadMoreNearEnd() {
+    const shell = this.container?.querySelector(".seeall-shell");
+    if (this.shouldAutoLoadMoreFromScroll(shell)) void this.loadNextPage({ preserveViewport: true });
+  },
+
   bindShellEvents() {
+    this.bindScreenScroll();
     const shell = this.container?.querySelector(".seeall-shell") || null;
     if (!shell || shell.__catalogSeeAllShellBound) {
       return;
@@ -869,6 +940,8 @@ export const CatalogSeeAllScreen = {
   },
 
   cleanup() {
+    this.scrollScreen?.removeEventListener("scroll", this.scrollScreenHandler);
+    this.scrollScreen = null;
     this.loadToken = (this.loadToken || 0) + 1;
     this.cancelPendingPosterHold();
     this.posterOptionsController?.destroy?.({ restoreFocus: false });

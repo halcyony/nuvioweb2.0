@@ -1235,6 +1235,8 @@ export const FolderDetailScreen = {
     if (Router.getCurrent() !== "folderDetail") return false;
     this.container?.querySelector(".folder-detail-more")?.setAttribute("hidden", "");
     if (this.selectedTabIndex === index) this.appendNewCards();
+    // The tab switched to meanwhile was turned away while this one was loading.
+    else this.checkGridEnd();
     return true;
   },
 

@@ -787,6 +787,8 @@ export const SearchScreen = {
             addonName: catalog.addonName,
             catalogId: catalog.catalogId,
             catalogName: catalog.catalogName,
+            // "See all" has to ask for more of this search, not of the whole list.
+            searchQuery: query,
             hasMore: Boolean(items.length > itemLimit || result?.data?.hasMore),
             items: items.slice(0, itemLimit)
           };
@@ -2156,6 +2158,7 @@ export const SearchScreen = {
       catalogId: node.dataset.catalogId || "",
       catalogName: node.dataset.catalogName || "",
       type: node.dataset.catalogType || "movie",
+      ...(sourceRow?.searchQuery ? { extraArgs: { search: sourceRow.searchQuery } } : {}),
       initialItems: Array.isArray(sourceRow?.items) ? sourceRow.items : []
     });
   },
