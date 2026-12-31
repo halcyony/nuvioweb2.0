@@ -10,7 +10,7 @@ const CODECS = [
   [/^av01(?:\.|$)/i, "AV1"], [/^(?:vp09|v_vp9|vp9)(?:\.|$)/i, "VP9"], [/^(?:vp8|v_vp8)$/i, "VP8"],
   [/^mp4a\.40\./i, "AAC"], [/^(?:mp4a\.(?:6b|69)|mp3)$/i, "MP3"],
   [/^opus$/i, "Opus"], [/^flac$/i, "FLAC"], [/^ac-3$/i, "AC-3"], [/^ec-3$/i, "E-AC-3"],
-  [/^(?:dts[cehl]?|a_dts)(?:\/|$)/i, "DTS"], [/^(?:a_truehd|truehd|mlp)$/i, "TrueHD"],
+  [/^(?:dts[cehl]?|a_dts)(?:\/|$)/i, "DTS"], [/^(?:a_truehd|truehd|mlpa?)$/i, "TrueHD"],
   [/^(?:a_)?vorbis$/i, "Vorbis"]
 ];
 const SUBTITLES = {
