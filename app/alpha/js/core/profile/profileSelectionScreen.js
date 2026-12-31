@@ -2708,6 +2708,12 @@ export const ProfileSelectionScreen = {
     if (!this.isManagementMode) {
       return true;
     }
+    // Opened from the picker the app started on: there is nothing before it, and
+    // going on to Home would open the last profile without choosing it.
+    if (!Router.hasPreviousBrowserHistoryEntry() && !Router.stack.length) {
+      void Router.navigate("profileSelection", {}, { replaceHistory: true, skipStackPush: true });
+      return true;
+    }
     return false;
   },
 
