@@ -181,3 +181,67 @@ test("a customised profile is never switched on because its tiles could not be r
   await expect(page.getByText("Shares add-ons only", { exact: true })).toBeVisible();
   await context.close();
 });
+
+test("a shared setup leaves out the main profile's own lists until they are asked for", async ({ browser }) => {
+  test.setTimeout(60000);
+  const context = await browser.newContext({ viewport: { width: 428, height: 900 }, hasTouch: true, isMobile: true, serviceWorkers: "block" });
+  const addon = "https://personal.example.invalid";
+  const account = await installFakeAccount(context, { addons: [addon] });
+  account.setProfiles([{ profile_index: 1, name: "Main", is_primary: true }, { profile_index: 2, name: "Alex" }]);
+  const film = { id: "tt9000001", type: "movie", name: "Fixture" };
+  await context.route(`${addon}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    return route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: pathname === "/manifest.json"
+      ? { id: "example.personal", version: "1.0.0", name: "Lists", types: ["movie"], idPrefixes: ["tt"], resources: ["catalog", "meta"], catalogs: [{ type: "movie", id: "top", name: "Popular Films" }, { type: "movie", id: "trakt.watchlist", name: "My Watchlist" }] }
+      : pathname.startsWith("/meta/") ? { meta: film } : { metas: [film] } });
+  });
+  const page = await context.newPage();
+  const tap = (locator) => locator.tap();
+  const homeOf = async (id) => {
+    await page.goto("/");
+    await expect(page.locator("#home, #profileSelection").filter({ visible: true }).first()).toBeVisible();
+    if (!await page.locator("#profileSelection").isVisible()) await tap(page.getByRole("button", { name: "Profile", exact: true }));
+    await tap(page.locator(`#profileSelection .profile-card[data-profile-id="${id}"]`));
+    await expect(page.locator("#home")).toContainText("Popular Films", { timeout: 15000 });
+    await page.waitForTimeout(1200);
+  };
+  const personal = page.getByRole("switch", { name: "Watchlists and recommendations", exact: true });
+  await homeOf(1);
+  await expect(page.locator("#home")).toContainText("My Watchlist");
+
+  await page.goto("/");
+  await openEditor(page, 2, tap);
+  await expect(personal).toHaveCount(0);
+  await tap(row(page));
+  await expect(personal).toHaveAttribute("aria-checked", "false");
+  if (process.env.SHOT) await page.locator(panel).screenshot({ path: "/tmp/sharing.png" });
+  await tap(save(page));
+  await expect(page.getByText("Sharing saved", { exact: true })).toBeVisible();
+  expect(account.store.get("web_profile_sharing:2")[0].settings_json).not.toHaveProperty("personal");
+  await homeOf(2);
+  await expect(page.locator("#home")).not.toContainText("My Watchlist");
+
+  await page.goto("/");
+  await openEditor(page, 2, tap);
+  await tap(personal);
+  await tap(save(page));
+  await expect(page.getByText("Sharing saved", { exact: true })).toBeVisible();
+  expect(account.store.get("web_profile_sharing:2")[0].settings_json.personal).toBe(true);
+  // Straight on, without loading the page again: Home may not keep the old rows.
+  await tap(page.locator("[data-action='cancel-editor']"));
+  await tap(page.locator("[data-action='close-management']"));
+  await tap(page.locator("#profileSelection .profile-card[data-profile-id='2']"));
+  await expect(page.locator("#home")).toContainText("My Watchlist", { timeout: 15000 });
+  await tap(page.getByRole("button", { name: "Profile", exact: true }));
+  await openEditor(page, 2, tap);
+  await tap(personal);
+  await tap(save(page));
+  await expect(page.getByText("Sharing saved", { exact: true })).toBeVisible();
+  await tap(page.locator("[data-action='cancel-editor']"));
+  await tap(page.locator("[data-action='close-management']"));
+  await tap(page.locator("#profileSelection .profile-card[data-profile-id='2']"));
+  await expect(page.locator("#home")).toContainText("Popular Films", { timeout: 15000 });
+  await page.waitForTimeout(1200);
+  await expect(page.locator("#home")).not.toContainText("My Watchlist");
+  await context.close();
+});
