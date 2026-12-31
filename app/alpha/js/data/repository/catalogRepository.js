@@ -147,6 +147,8 @@ class CatalogRepository {
       logo: meta.logo || null,
       description: meta.description || "",
       releaseInfo: meta.releaseInfo || "",
+      // Only when the add-on gives one, so a list can be ordered by it.
+      ...(Number(meta.imdbRating) > 0 ? { imdbRating: meta.imdbRating } : {}),
       genres: Array.isArray(meta.genres) ? meta.genres : [],
       // The shape an addon says its artwork is. It is part of the meta object
       // every catalog returns, and this mapper used to drop it along with

@@ -72,7 +72,12 @@ export const FocusEngine = {
     normalizedEvent.stopImmediatePropagation();
 
     const currentScreen = Router.getCurrentScreen();
-    const consumeResult = currentScreen?.consumeBackRequest?.();
+    const consumeResult = currentScreen?.consumeBackRequest?.({
+      // As Router.back() says it: with a page behind this one, the screen must
+      // not build a new parent that has forgotten where it came from.
+      source: "app",
+      hasPreviousBrowserHistoryEntry: Router.hasPreviousBrowserHistoryEntry()
+    });
     if (consumeResult) {
       if (consumeResult === "history") {
         return;

@@ -1438,33 +1438,97 @@ html.desktop-browser {
   line-height: 1.4;
 }
 
+/* Films and Series: one switch, half each. */
 .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs {
-  gap: 8px;
+  display: flex;
   flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  touch-action: pan-x pan-y;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-}
-
-.desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs::-webkit-scrollbar {
-  display: none;
+  gap: 4px;
+  width: 100%;
+  max-width: 420px;
+  margin-inline: auto;
+  padding: 4px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab {
-  flex: 0 0 auto;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
   white-space: nowrap;
-  min-height: 38px;
-  padding: 8px 14px;
-  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab.is-selected {
+  background: rgba(255, 255, 255, 0.17);
+  color: var(--text-color);
 }
 
 .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab:focus-visible {
   outline: none;
+  box-shadow: 0 0 0 2px rgb(var(--secondary-color-rgb) / 0.6);
+}
+
+.folder-detail-list-controls {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  /* Room for the focus ring, which a scrolling row would otherwise cut. */
+  margin: -3px;
+  padding: 3px;
+}
+
+.folder-detail-list-controls::-webkit-scrollbar {
+  display: none;
+}
+
+.folder-detail-list-chip {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 22px;
+  background: rgba(26, 26, 29, 0.9);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.folder-detail-list-chip.is-selected {
+  border-color: transparent;
+  background: var(--text-color);
+  color: #111;
+}
+
+.folder-detail-list-chip.focused:focus-visible,
+.folder-detail-list-chip:focus-visible {
+  outline: none;
   border-color: var(--secondary-color);
-  box-shadow: 0 0 0 2px rgb(var(--secondary-color-rgb) / 0.24);
+  box-shadow: 0 0 0 2px rgb(var(--secondary-color-rgb) / 0.6);
+}
+
+.folder-detail-list-slot {
+  min-width: 0;
+}
+
+.folder-detail-list-slot:empty,
+.folder-detail-more[hidden] {
+  display: none;
 }
 
 /* Issue #24: the category rail becomes one full-width dropdown, wearing the
@@ -11912,7 +11976,6 @@ body.desktop-browser {
   .desktop-browser .settings-shell .settings-sidebar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x pan-y; }
   .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs::-webkit-scrollbar,
   .desktop-browser .settings-shell .settings-sidebar::-webkit-scrollbar { display: none; }
-  .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab { flex: 0 0 auto; white-space: nowrap; }
 
   .desktop-browser .search-screen-shell.desktop-navigation-enabled > .search-content,
   .desktop-browser .library-shell.desktop-navigation-enabled > .library-main,
@@ -13122,31 +13185,8 @@ body.desktop-browser {
     object-position: center;
   }
 
-  .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs {
-    width: calc(100% + var(--browser-page-gutter) + var(--browser-page-gutter));
-    margin-inline: calc(-1 * var(--browser-page-gutter));
-    padding: 2px var(--browser-page-gutter) 10px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    touch-action: pan-x pan-y;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-  }
-
-  .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs::-webkit-scrollbar {
-    display: none;
-  }
-
-  .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab {
-    flex: 0 0 auto;
-    min-height: 42px;
-    white-space: nowrap;
-  }
-
   .desktop-browser #folderDetail .desktop-folder-detail-shell .seeall-grid {
-    grid-template-columns: repeat(auto-fit, minmax(var(--browser-card-min), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--browser-card-min), 1fr));
     gap: var(--browser-card-row-gap) var(--browser-card-gap);
     padding-bottom: 36px;
   }
@@ -13201,7 +13241,7 @@ body.desktop-browser {
   }
 
   .desktop-browser #folderDetail .desktop-folder-detail-shell .seeall-grid {
-    grid-template-columns: repeat(auto-fit, minmax(var(--browser-card-min, 172px), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--browser-card-min, 172px), 1fr));
     gap: var(--browser-card-row-gap, 28px) var(--browser-card-gap, 16px);
   }
 
@@ -18703,8 +18743,10 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
 .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .home-modern-catalogs .home-poster-card.is-landscape.is-drawn-as-tile:not(.home-collection-card) .home-poster-landscape-copy::before {
   content: "";
   display: block;
+  width: 17%;
   width: 17cqw;
   height: 1px;
+  margin-bottom: 6px;
   margin-bottom: 2.4cqw;
   background: linear-gradient(to right, #f3b66b, rgba(243, 182, 107, 0));
 }
@@ -18713,6 +18755,7 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
   display: -webkit-box;
   color: #f7f0e4;
   font-family: "Cinzel", "Inter", serif;
+  font-size: 16px;
   font-size: clamp(11px, 6.1cqw, 21px);
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -18797,6 +18840,127 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
   background: rgba(255, 59, 72, 0.16);
   color: #ff3b48;
 }
+
+/* Keep touch hit areas independent of the visual size of their icons. */
+@media (any-pointer: coarse) {
+  .desktop-browser .profile-signout-button,
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-details-button,
+  .desktop-browser #detail .series-insight-tab,
+  .desktop-browser .library-shell.desktop-navigation-enabled .library-view-mode-button,
+  html.desktop-browser[data-nav-placement] .desktop-navigation-item,
+  .desktop-browser #stream .stream-route-offline-action {
+    min-height: 44px;
+  }
+
+  .desktop-browser #stream .stream-route-filter-row .library-picker-anchor {
+    min-height: 44px;
+    height: 44px;
+  }
+
+  .desktop-browser #stream .stream-route-refresh,
+  .desktop-browser #stream .stream-route-card-action .stream-route-offline-action {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .desktop-browser #stream .stream-route-card-action .stream-route-copy-report {
+    width: auto;
+    padding: 0 12px;
+    border-radius: 12px;
+    white-space: nowrap;
+  }
+
+  .desktop-browser #detail .detail-description-toggle {
+    min-height: 44px;
+    align-items: flex-end;
+  }
+
+  .desktop-browser #detail .detail-description-toggle::after { content: none; }
+
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel-dots {
+    gap: 0;
+    padding-block: 0;
+    margin-block: 0;
+  }
+
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel-dot,
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel-dot.is-active {
+    /* Tall enough for a thumb, but close together: swiping is the main way. */
+    width: 24px;
+    height: 44px;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel-dot::before {
+    top: 50%;
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    width: 7px;
+    height: 7px;
+    transform: translate(-50%, -50%);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.55);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  }
+
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel-dot.is-active::before {
+    width: 20px;
+    background: #fff;
+  }
+
+  .desktop-browser #detail .detail-desktop-back-button,
+  .desktop-browser #detail .series-circle-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* A scaled, blurred backdrop is decorative; letting it extend past the
+   folder screen creates a horizontal scroll range on narrow phones. */
+@media (max-width: 640px) {
+  .desktop-browser #folderDetail .folder-detail-desktop-ambient { transform: none; }
+}
+
+@media (any-pointer: coarse) {
+  .desktop-browser .home-hero-description-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .desktop-browser .home-hero-description-toggle::before { content: none; }
+}
+
+/* The landscape phone is wide enough for tablet rules, but its notch uses
+   the horizontal edges. Keep controls inside the safe rectangle. */
+@media (orientation: landscape) and (max-height: 500px) and (any-pointer: coarse) {
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .home-modern-hero-copy,
+  .desktop-browser #folderDetail .desktop-folder-detail-shell,
+  .desktop-browser .search-screen-shell.desktop-navigation-enabled > .search-content,
+  .desktop-browser .library-shell.desktop-navigation-enabled > .library-main,
+  .desktop-browser .settings-shell .settings-workspace {
+    padding-left: max(clamp(28px, 4vw, 44px), calc(var(--browser-safe-area-left) + 8px));
+    padding-right: max(clamp(28px, 4vw, 44px), calc(var(--browser-safe-area-right) + 8px));
+  }
+  .desktop-browser #folderDetail .folder-detail-desktop-back,
+  .desktop-browser #detail .detail-desktop-back-button,
+  .desktop-browser #stream .stream-desktop-back-button {
+    left: calc(var(--browser-safe-area-left) + 8px);
+  }
+  html[data-nav-placement="bottom"].desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .home-modern-hero-copy {
+    padding-bottom: calc(var(--browser-safe-area-bottom) + 88px);
+  }
+  html[data-nav-placement="bottom"].desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel {
+    right: calc(var(--browser-safe-area-right) + 16px);
+    bottom: calc(var(--browser-safe-area-bottom) + 88px);
+  }
+}
+
 
 /* Own addition: find an episode in a long show. */
 .desktop-browser #detail .series-episode-find {

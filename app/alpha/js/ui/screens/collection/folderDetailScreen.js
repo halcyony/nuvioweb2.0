@@ -38,6 +38,8 @@ import {
   PosterOptionsDialogController
 } from "../../components/posterOptionsMenu.js";
 import { bindBrowserHorizontalTabScroll } from "../../components/browserHorizontalTabScroll.js";
+import { LIST_ORDERS, orderTitles } from "../../../core/collections/listOrder.js";
+import { I18n } from "../../../i18n/index.js";
 import { getSidebarProfileState } from "../../components/sidebarNavigation.js";
 
 const TMDB_POSTER_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w342";
@@ -45,6 +47,13 @@ const TMDB_BACKDROP_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w1280";
 const TRAKT_PAGE_SIZE = 50;
 const FOLDER_LOADING_ROW_ITEM_COUNT = 6;
 const FOLDER_SOURCE_RENDER_BATCH_MS = 180;
+// Fewer titles than this fit on one screen or two; ordering them is no help.
+const LIST_CONTROLS_MIN_TITLES = 12;
+// An endless list is ordered over what these many further pages bring.
+const LIST_ORDER_EXTRA_PAGES = 4;
+// Films and Series fit side by side; more than this goes into a menu.
+const MAX_TABS_IN_A_ROW = 3;
+const LIST_RETRY_AFTER_MS = 10000;
 const collectionAmbientColorCache = new Map();
 const STREAMING_NETWORK_PRESETS = new Map([
   ["netflix", { title: "Netflix", tmdbId: 213 }],
@@ -475,7 +484,7 @@ async function fetchJson(url, options = {}) {
   return { response, payload };
 }
 
-async function fetchAddonSourceItems(source = {}, page = 1) {
+async function fetchAddonSourceItems(source = {}, page = 1, loaded = 0) {
   const addons = await addonRepository.getInstalledAddons();
   const addon = findAddonForSource(source, addons);
   const addonBaseUrl = firstNonEmpty(addon?.baseUrl, source.addonBaseUrl);
@@ -490,7 +499,9 @@ async function fetchAddonSourceItems(source = {}, page = 1) {
     catalogId: source.catalogId,
     catalogName: buildAddonTabLabel(source, addons),
     type: source.type,
-    skip: Math.max(0, (page - 1) * 100),
+    // Pages differ in size between add-ons, so the next one starts after what
+    // has arrived. Counting in hundreds skipped titles on lists of 20 a page.
+    skip: page > 1 && loaded > 0 ? loaded : Math.max(0, (page - 1) * 100),
     extraArgs,
     supportsSkip: true
   });
@@ -502,6 +513,7 @@ async function fetchAddonSourceItems(source = {}, page = 1) {
       .map((item) => normalizeItem(item, source.type))
       .filter((item) => item.id),
     hasMore: Boolean(result.data?.hasMore),
+    received: (result.data?.items || []).length,
     page
   };
 }
@@ -811,7 +823,7 @@ async function fetchTraktSourceItems(source = {}, page = 1) {
   };
 }
 
-async function fetchSourceItems(source = {}, page = 1) {
+async function fetchSourceItems(source = {}, page = 1, loaded = 0) {
   const provider = String(source.provider || "addon").toLowerCase();
   if (provider === "tmdb") {
     return fetchTmdbSourceItems(source, page);
@@ -819,10 +831,14 @@ async function fetchSourceItems(source = {}, page = 1) {
   if (provider === "trakt") {
     return fetchTraktSourceItems(source, page);
   }
-  return fetchAddonSourceItems(source, page);
+  return fetchAddonSourceItems(source, page, loaded);
 }
 
 const COLLECTION_POSTER_HOLD_DELAY_MS = 650;
+
+function listText(key, fallback) {
+  return I18n.t(key, {}, { fallback });
+}
 
 export const FolderDetailScreen = {
   getRouteStateKey(params = {}) {
@@ -874,6 +890,8 @@ export const FolderDetailScreen = {
     return {
       params: this.params ? { ...this.params } : {},
       selectedTabIndex: Number(this.selectedTabIndex || 0),
+      listOrder: this.listOrder,
+      hideWatched: Boolean(this.hideWatched),
       lastFocusedKey: String(this.lastFocusedKey || ""),
       focusedItemId: String(focused?.dataset?.itemId || ""),
       focusedItemType: String(focused?.dataset?.itemType || ""),
@@ -908,6 +926,8 @@ export const FolderDetailScreen = {
     }
     this.selectedTabIndex = Math.max(0, Number(snapshot.selectedTabIndex || 0));
     this.lastFocusedKey = String(snapshot.lastFocusedKey || "tab:0");
+    this.listOrder = LIST_ORDERS.includes(snapshot.listOrder) ? snapshot.listOrder : "suggested";
+    this.hideWatched = Boolean(snapshot.hideWatched);
     this.restoredFocusedItem = snapshot.focusedItemId
       ? {
           itemId: String(snapshot.focusedItemId),
@@ -935,6 +955,7 @@ export const FolderDetailScreen = {
             items: Array.isArray(restored.items) ? [...restored.items] : [],
             hasMore: Boolean(restored.hasMore),
             page: Math.max(1, Number(restored.page || 1)),
+            received: Number(restored.received || 0),
             loading: false,
             error: String(restored.error || ""),
             restoreNeedsReload: Boolean(restored.restoreNeedsReload)
@@ -961,6 +982,11 @@ export const FolderDetailScreen = {
         (entry) => String(entry?.id || "") === String(this.params.folderId || "")
       ) || null;
     this.selectedTabIndex = 0;
+    this.listOrder = "suggested";
+    this.hideWatched = false;
+    this.gridItems = [];
+    this.gridLoadingMore = false;
+    this.gridRetryAt = 0;
     this.lastFocusedKey = "tab:0";
     this.savedScrollTop = 0;
     this.restoredTrackScrollStates = {};
@@ -1112,19 +1138,24 @@ export const FolderDetailScreen = {
     };
   },
 
-  async loadTab(tabIndex, { append = false, background = false } = {}) {
+  async loadTab(tabIndex, { append = false, background = false, quiet = false } = {}) {
     const tab = this.tabs[tabIndex];
+    const folder = this.folder;
     if (!tab || tab.isAllTab || (tab.loading && !background)) {
       return;
     }
-    if (!background) {
+    if (quiet) {
+      // Asked for by scrolling: the page stays as it is and only gains cards.
+      this.tabs[tabIndex] = { ...tab, loading: true, error: "" };
+    } else if (!background) {
       this.tabs[tabIndex] = { ...tab, loading: true, error: "" };
       this.rebuildAllTab();
       this.render();
     }
     try {
       const nextPage = append ? Math.max(1, Number(tab.page || 1) + 1) : 1;
-      const result = await fetchSourceItems(tab.source, nextPage);
+      const result = await fetchSourceItems(tab.source, nextPage, Number(tab.received || 0));
+      if (this.folder !== folder) return;
       const existing = append ? this.tabs[tabIndex].items || [] : [];
       const seen = new Set(existing.map((item) => `${item.type}:${item.id}`));
       const incoming = (result.items || []).filter((item) => {
@@ -1140,6 +1171,7 @@ export const FolderDetailScreen = {
         items: append ? [...existing, ...incoming] : incoming,
         hasMore: Boolean(result.hasMore && incoming.length),
         page: Number(result.page || nextPage),
+        received: (append ? Number(tab.received || 0) : 0) + Number(result.received || 0),
         loading: false,
         error: ""
       };
@@ -1147,6 +1179,7 @@ export const FolderDetailScreen = {
         this.heroItem = this.tabs[tabIndex].items[0] || null;
       }
     } catch (error) {
+      if (this.folder !== folder) return;
       this.tabs[tabIndex] = {
         ...this.tabs[tabIndex],
         loading: false,
@@ -1154,6 +1187,9 @@ export const FolderDetailScreen = {
       };
     }
     this.rebuildAllTab();
+    if (quiet) {
+      return;
+    }
     if (background) {
       this.scheduleRender();
     } else {
@@ -1161,8 +1197,172 @@ export const FolderDetailScreen = {
     }
   },
 
+  isTabbedGrid() {
+    return this.viewMode === "TABBED_GRID" && !this.useHomeFollowLayout;
+  },
+
+  arrange(items) {
+    return orderTitles(items, {
+      order: this.listOrder,
+      hideWatched: this.hideWatched,
+      isWatched: (item) => isTitleItemWatched(item, this.watchedTitleIds)
+    });
+  },
+
+  // One more page for the tab on screen. The new cards go after the ones that
+  // are there, so nothing under a moving finger is replaced.
+  async loadMoreIntoGrid() {
+    const index = this.selectedTabIndex;
+    const tab = this.tabs[index];
+    const folder = this.folder;
+    if (!this.isTabbedGrid() || !tab || this.gridLoadingMore || Date.now() < this.gridRetryAt) return false;
+    const targets = (tab.isAllTab ? this.tabs.map((_, position) => position) : [index]).filter(
+      (position) => {
+        const source = this.tabs[position];
+        return !source.isAllTab && source.hasMore && !source.loading;
+      }
+    );
+    if (!targets.length) return false;
+    this.gridLoadingMore = true;
+    this.container?.querySelector(".folder-detail-more")?.removeAttribute("hidden");
+    this.gridLoad = Promise.all(
+      targets.map((position) => this.loadTab(position, { append: true, quiet: true }))
+    );
+    await this.gridLoad;
+    if (this.folder !== folder) return false;
+    this.gridLoadingMore = false;
+    if (targets.some((position) => this.tabs[position]?.error)) {
+      this.gridRetryAt = Date.now() + LIST_RETRY_AFTER_MS;
+    }
+    if (Router.getCurrent() !== "folderDetail") return false;
+    this.container?.querySelector(".folder-detail-more")?.setAttribute("hidden", "");
+    if (this.selectedTabIndex === index) this.appendNewCards();
+    // The tab switched to meanwhile was turned away while this one was loading.
+    else this.checkGridEnd();
+    return true;
+  },
+
+  appendNewCards() {
+    const grid = this.container?.querySelector(".seeall-grid");
+    const tab = this.getSelectedTab();
+    if (!grid || !tab) return;
+    const key = (item) => `${item.type}:${item.id}`;
+    const shown = new Set(this.gridItems.map(key));
+    const fresh = this.arrange((tab.items || []).filter((item) => !shown.has(key(item))));
+    if (fresh.length) {
+      if (!this.gridItems.length) grid.innerHTML = "";
+      const start = this.gridItems.length;
+      grid.insertAdjacentHTML(
+        "beforeend",
+        fresh.map((item, position) => this.renderGridCard(item, start + position, tab)).join("")
+      );
+      this.gridItems = [...this.gridItems, ...fresh];
+      this.refreshListControls(tab);
+      ScreenUtils.indexFocusables(this.container);
+      this.buildNavigationModel();
+    }
+    this.checkGridEnd();
+  },
+
+  // Within two screens of the last poster, ask for more. Which element scrolls
+  // differs between a browser and a TV, so this looks at where the end is.
+  checkGridEnd() {
+    if (this.gridEndCheckPending || !this.isTabbedGrid()) return;
+    this.gridEndCheckPending = true;
+    setTimeout(() => {
+      this.gridEndCheckPending = false;
+      if (Router.getCurrent() !== "folderDetail") return;
+      const end = this.container?.querySelector(".folder-detail-grid-end");
+      const height = Number(globalThis.innerHeight || 0);
+      if (!end || !height || end.getBoundingClientRect().top > height * 2) return;
+      void this.loadMoreIntoGrid();
+    }, 120);
+  },
+
+  bindGridEnd() {
+    if (!this.isTabbedGrid() || this.gridScrollContainer === this.container) return;
+    this.gridScrollContainer = this.container;
+    this.gridScrollHandler = () => this.checkGridEnd();
+    this.container.addEventListener("scroll", this.gridScrollHandler, { capture: true, passive: true });
+  },
+
+  renderListControls(tab) {
+    const items = tab?.items || [];
+    const watched = items.some((item) => isTitleItemWatched(item, this.watchedTitleIds));
+    const orders = items.length >= LIST_CONTROLS_MIN_TITLES ? LIST_ORDERS : [];
+    if (!orders.length && !watched && !this.hideWatched) return "";
+    const labels = {
+      suggested: listText("list_order_suggested", "Suggested"),
+      rating: listText("list_order_rating", "Top rated"),
+      newest: listText("list_order_newest", "Newest"),
+      title: listText("list_order_title", "A–Z")
+    };
+    const chip = (action, value, label, on) => `
+      <button type="button"
+              class="folder-detail-list-chip focusable${on ? " is-selected" : ""}"
+              data-action="${action}"
+              data-value="${value}"
+              data-focus-key="list:${value}"
+              aria-pressed="${on ? "true" : "false"}">${escapeHtml(label)}</button>`;
+    return `
+      <div class="folder-detail-list-controls" role="group" aria-label="${escapeHtml(listText("list_order_label", "Order of titles"))}">
+        ${orders.map((order) => chip("orderList", order, labels[order], order === this.listOrder)).join("")}
+        ${watched || this.hideWatched ? chip("hideWatched", "watched", listText("list_hide_watched", "Hide watched"), this.hideWatched) : ""}
+      </div>`;
+  },
+
+  // A list that starts short, or whose first watched title is on a later page,
+  // gets its buttons once they have something to do.
+  refreshListControls(tab) {
+    const slot = this.container?.querySelector(".folder-detail-list-slot");
+    if (!slot) return;
+    const next = document.createElement("div");
+    next.innerHTML = this.renderListControls(tab);
+    const chips = (root) => root.querySelectorAll(".folder-detail-list-chip").length;
+    if (chips(next) === chips(slot)) return;
+    const focusedKey = slot.querySelector(".focused")?.dataset?.focusKey;
+    slot.innerHTML = next.innerHTML;
+    const again = focusedKey && slot.querySelector(`[data-focus-key="${focusedKey}"]`);
+    if (again) {
+      again.classList.add("focused");
+      again.focus({ preventScroll: true });
+    }
+  },
+
+  async applyListControl(node) {
+    const value = String(node?.dataset?.value || "");
+    if (node?.dataset?.action === "hideWatched") this.hideWatched = !this.hideWatched;
+    else if (LIST_ORDERS.includes(value)) this.listOrder = value;
+    else return;
+    this.lastFocusedKey = `list:${value}`;
+    this.restoredFocusedItem = null;
+    this.savedScrollTop = 0;
+    this.render();
+    if (value === "suggested" || value === "watched") return;
+    // Bring in more before ordering, or "Top rated" would only know page one.
+    const folder = this.folder;
+    const index = this.selectedTabIndex;
+    const before = this.getSelectedTab()?.items?.length;
+    for (let page = 0; page < LIST_ORDER_EXTRA_PAGES; page += 1) {
+      // Scrolling may already be fetching a page; wait for that one first.
+      if (this.gridLoadingMore) {
+        await this.gridLoad;
+        await Promise.resolve();
+      } else if (!(await this.loadMoreIntoGrid())) break;
+      if (this.folder !== folder || this.selectedTabIndex !== index || this.listOrder !== value) return;
+    }
+    const scrolled = (this.container?.scrollTop || 0) + (this.container?.querySelector(".seeall-shell")?.scrollTop || 0);
+    // Someone already reading down the list keeps what is in front of them.
+    if (this.folder === folder && scrolled < 80 && this.getSelectedTab()?.items?.length !== before) this.render();
+  },
+
   getSelectedTab() {
     return this.tabs[this.selectedTabIndex] || null;
+  },
+
+  // The page is named after the picture that was tapped.
+  getDesktopHeaderTitle() {
+    return this.folder?.title || this.collection?.title || listText("list_untitled", "Untitled");
   },
 
   getDesktopHeaderMetadata() {
@@ -1175,12 +1375,12 @@ export const FolderDetailScreen = {
           .filter(Boolean)
       )
     );
-    return [folderTitle, ...sourceTypes].filter((value, index, values) => {
+    return [collectionTitle, ...sourceTypes].filter((value, index, values) => {
       const normalized = String(value || "").trim();
       return (
         normalized &&
         !/^(none|null|undefined)$/i.test(normalized) &&
-        normalized.toLowerCase() !== collectionTitle.toLowerCase() &&
+        normalized.toLowerCase() !== folderTitle.toLowerCase() &&
         values.findIndex((entry) => String(entry || "").toLowerCase() === normalized.toLowerCase()) ===
           index
       );
@@ -1280,7 +1480,7 @@ export const FolderDetailScreen = {
     this.boundDesktopCollectionClickHandler = async (event) => {
       const target = event?.target?.closest?.(
         ".folder-detail-desktop-back, .folder-detail-tab, .seeall-card[data-action='openDetail']," +
-          " [data-action='toggleTabPicker'], [data-action='selectTabOption']"
+          " [data-action='toggleTabPicker'], [data-action='selectTabOption'], .folder-detail-list-chip"
       );
       // A press that lands on none of them still has to be able to shut an open
       // menu, which is why this falls through rather than returning outright.
@@ -1295,6 +1495,11 @@ export const FolderDetailScreen = {
       if (target.classList.contains("folder-detail-desktop-back")) {
         this.prepareHomeReturnAnimation();
         await Router.back();
+        return;
+      }
+      if (target.classList.contains("folder-detail-list-chip")) {
+        this.tabPickerOpen = false;
+        await this.applyListControl(target);
         return;
       }
       if (target.classList.contains("folder-detail-tab")) {
@@ -1362,6 +1567,12 @@ export const FolderDetailScreen = {
       );
       if (tabNodes.length) {
         rows.push(tabNodes);
+      }
+      const chipNodes = Array.from(
+        this.container?.querySelectorAll(".folder-detail-list-chip.focusable") || []
+      );
+      if (chipNodes.length) {
+        rows.push(chipNodes);
       }
       const cardNodes = Array.from(
         this.container?.querySelectorAll(".seeall-card.focusable") || []
@@ -1581,6 +1792,41 @@ export const FolderDetailScreen = {
     return candidates[0];
   },
 
+  renderGridCard(item, index, tab) {
+    return `
+          <article class="seeall-card focusable"
+                   data-action="openDetail"
+                   data-item-id="${escapeHtml(item.id || "")}" 
+                   data-item-type="${escapeHtml(item.type || item.catalogType || "movie")}"
+                   data-item-title="${escapeHtml(item.name || listText("list_untitled", "Untitled"))}" 
+                   data-poster-src="${escapeHtml(item.poster || "")}"
+                   data-backdrop-src="${escapeHtml(item.background || item.poster || "")}"
+                   data-addon-base-url="${escapeHtml(item.addonBaseUrl || tab?.source?.addonBaseUrl || "")}"
+                   data-addon-id="${escapeHtml(item.addonId || tab?.source?.addonId || "")}"
+                   data-addon-name="${escapeHtml(item.addonName || tab?.source?.addonName || "")}"
+                   data-catalog-type="${escapeHtml(item.catalogType || sourceType(tab?.source || {}) || "")}"
+                   data-focus-key="item:${escapeHtml(item.id || index)}"
+                   data-item-index="${index}">
+            <div class="seeall-card-poster-wrap">
+              ${
+                item.poster
+                  ? `<img class="seeall-card-poster-image" src="${escapeHtml(item.poster)}" alt="${escapeHtml(item.name || "content")}" loading="lazy" decoding="async" />`
+                  : `<div class="seeall-card-poster placeholder"></div>`
+              }
+              ${isTitleItemWatched(item, this.watchedTitleIds) ? renderTitleWatchedBadge() : ""}
+            </div>
+            ${
+              this.layoutPrefs?.posterLabelsEnabled !== false
+                ? `
+              <div class="seeall-card-title">${escapeHtml(item.name || listText("list_untitled", "Untitled"))}</div>
+              <div class="seeall-card-year">${escapeHtml(item.releaseInfo || "")}</div>
+            `
+                : ""
+            }
+          </article>
+        `;
+  },
+
   render() {
     this.cancelScheduledRender();
     if (this.useHomeFollowLayout) {
@@ -1596,45 +1842,16 @@ export const FolderDetailScreen = {
     const heroDisplay =
       buildHeroDisplay(this.heroItem) || buildHeroDisplay(buildFolderHeroSeed(this.folder));
     const selectedTab = this.getSelectedTab();
-    const items = selectedTab?.items || [];
+    const items = this.arrange(selectedTab?.items || []);
+    this.gridItems = items;
+    const emptyText =
+      selectedTab?.error ||
+      (selectedTab?.items?.length
+        ? listText("list_all_watched", "You have watched everything here.")
+        : listText("list_empty", "No items available."));
     const cards = items.length
-      ? items
-          .map(
-            (item, index) => `
-          <article class="seeall-card focusable"
-                   data-action="openDetail"
-                   data-item-id="${escapeHtml(item.id || "")}" 
-                   data-item-type="${escapeHtml(item.type || item.catalogType || "movie")}"
-                   data-item-title="${escapeHtml(item.name || "Untitled")}" 
-                   data-poster-src="${escapeHtml(item.poster || "")}"
-                   data-backdrop-src="${escapeHtml(item.background || item.poster || "")}"
-                   data-addon-base-url="${escapeHtml(item.addonBaseUrl || selectedTab?.source?.addonBaseUrl || "")}"
-                   data-addon-id="${escapeHtml(item.addonId || selectedTab?.source?.addonId || "")}"
-                   data-addon-name="${escapeHtml(item.addonName || selectedTab?.source?.addonName || "")}"
-                   data-catalog-type="${escapeHtml(item.catalogType || sourceType(selectedTab?.source || {}) || "")}"
-                   data-focus-key="item:${escapeHtml(item.id || index)}"
-                   data-item-index="${index}">
-            <div class="seeall-card-poster-wrap">
-              ${
-                item.poster
-                  ? `<img class="seeall-card-poster-image" src="${escapeHtml(item.poster)}" alt="${escapeHtml(item.name || "content")}" loading="lazy" decoding="async" />`
-                  : `<div class="seeall-card-poster placeholder"></div>`
-              }
-              ${isTitleItemWatched(item, this.watchedTitleIds) ? renderTitleWatchedBadge() : ""}
-            </div>
-            ${
-              this.layoutPrefs?.posterLabelsEnabled !== false
-                ? `
-              <div class="seeall-card-title">${escapeHtml(item.name || "Untitled")}</div>
-              <div class="seeall-card-year">${escapeHtml(item.releaseInfo || "")}</div>
-            `
-                : ""
-            }
-          </article>
-        `
-          )
-          .join("")
-      : `<div class="seeall-empty">${escapeFolderHtml(selectedTab?.error || "No items available.")}</div>`;
+      ? items.map((item, index) => this.renderGridCard(item, index, selectedTab)).join("")
+      : `<div class="seeall-empty">${escapeFolderHtml(emptyText)}</div>`;
 
     const rowsMarkup = sourceRows
       .map((tab, index) => {
@@ -1724,11 +1941,11 @@ export const FolderDetailScreen = {
               <button class="folder-detail-desktop-back focusable" type="button" data-action="back" data-focus-key="back" aria-label="Back">
                 <span class="material-icons" aria-hidden="true">chevron_left</span>
               </button>
-              <div class="folder-detail-desktop-heading" aria-label="${escapeHtml(this.collection?.title || "Collection")}">
+              <div class="folder-detail-desktop-heading" aria-label="${escapeHtml(this.getDesktopHeaderTitle())}">
                 ${
                   desktopHeaderLogo
-                    ? `<img class="folder-detail-desktop-logo" src="${escapeHtml(desktopHeaderLogo)}" alt="${escapeHtml(this.collection?.title || "Collection")}" />`
-                    : `<h1>${escapeHtml(this.collection?.title || "Collection")}</h1>`
+                    ? `<img class="folder-detail-desktop-logo" src="${escapeHtml(desktopHeaderLogo)}" alt="${escapeHtml(this.getDesktopHeaderTitle())}" />`
+                    : `<h1>${escapeHtml(this.getDesktopHeaderTitle())}</h1>`
                 }
                 ${desktopHeaderMeta.length ? `<p>${escapeHtml(desktopHeaderMeta.join(" • "))}</p>` : ""}
               </div>
@@ -1740,7 +1957,7 @@ export const FolderDetailScreen = {
             }
             ${
               (!this.isDesktopBrowser || this.viewMode === "TABBED_GRID") && this.tabs.length > 1
-                ? this.isDesktopBrowser
+                ? this.isDesktopBrowser && this.tabs.length > MAX_TABS_IN_A_ROW
                   ? this.renderTabPicker()
                   : `
               <div class="folder-detail-tabs">
@@ -1750,6 +1967,7 @@ export const FolderDetailScreen = {
                   <button type="button"
                           class="folder-detail-tab focusable${index === this.selectedTabIndex ? " is-selected" : ""}"
                           data-action="selectTab"
+                          aria-pressed="${index === this.selectedTabIndex ? "true" : "false"}"
                           data-tab-index="${index}"
                           data-focus-key="tab:${index}">${escapeHtml(tab.label || "Tab")}</button>
                 `
@@ -1759,10 +1977,13 @@ export const FolderDetailScreen = {
             `
                 : ""
             }
+            ${this.viewMode === "TABBED_GRID" ? `<div class="folder-detail-list-slot">${this.renderListControls(selectedTab)}</div>` : ""}
           </header>
           ${
             this.viewMode === "TABBED_GRID"
-              ? `<section class="seeall-grid">${cards}</section>`
+              ? `<section class="seeall-grid">${cards}</section>
+                 <div class="seeall-loading folder-detail-more"${this.gridLoadingMore ? "" : " hidden"}>${renderLoadingIndicator()}</div>
+                 <div class="folder-detail-grid-end" aria-hidden="true"></div>`
               : `<section class="folder-detail-rows desktop-folder-detail-rows">${rowsMarkup}</section>`
           }
           ${
@@ -1806,6 +2027,8 @@ export const FolderDetailScreen = {
     this.buildNavigationModel();
     this.restoreFocus();
     this.applyHeroToDom();
+    this.bindGridEnd();
+    this.checkGridEnd();
   },
 
   syncBrowserSelectedTabIntoView() {
@@ -1946,7 +2169,7 @@ export const FolderDetailScreen = {
     this.tabs[tabIndex] = { ...tab, loading: true, error: "" };
     try {
       const nextPage = Math.max(1, Number(tab.page || 1) + 1);
-      const result = await fetchSourceItems(tab.source, nextPage);
+      const result = await fetchSourceItems(tab.source, nextPage, Number(tab.received || 0));
       const existing = Array.isArray(tab.items) ? tab.items : [];
       const seen = new Set(existing.map((item) => `${item.type}:${item.id}`));
       const incoming = (result.items || []).filter((item) => {
@@ -1964,6 +2187,7 @@ export const FolderDetailScreen = {
         items: merged,
         hasMore,
         page: Number(result.page || nextPage),
+        received: Number(tab.received || 0) + Number(result.received || 0),
         loading: false,
         error: ""
       };
@@ -2282,6 +2506,10 @@ export const FolderDetailScreen = {
         Router.back();
         return;
       }
+      if (action === "orderList" || action === "hideWatched") {
+        await this.applyListControl(current);
+        return;
+      }
       if (action === "selectTab") {
         this.selectedTabIndex = Math.max(0, Number(current.dataset.tabIndex || 0));
         this.lastFocusedKey = `tab:${this.selectedTabIndex}`;
@@ -2333,19 +2561,7 @@ export const FolderDetailScreen = {
         this.getSelectedTab()?.hasMore &&
         current.closest(".seeall-grid")
       ) {
-        const selectedTabIndex = this.selectedTabIndex;
-        if (this.tabs[selectedTabIndex]?.isAllTab) {
-          await Promise.all(
-            this.tabs.slice(1).map((tab, index) => {
-              if (tab.hasMore && !tab.loading) {
-                return this.loadTab(index + 1, { append: true });
-              }
-              return Promise.resolve();
-            })
-          );
-        } else if (this.tabs[selectedTabIndex]?.hasMore && !this.tabs[selectedTabIndex]?.loading) {
-          await this.loadTab(selectedTabIndex, { append: true });
-        }
+        await this.loadMoreIntoGrid();
       } else if (this.viewMode !== "TABBED_GRID" && code === 40) {
         const currentTrack = current.closest(".folder-row-track");
         const currentRowIndex = Array.from(
@@ -2460,6 +2676,8 @@ export const FolderDetailScreen = {
     }
     this.boundDesktopCollectionClickContainer = null;
     this.boundDesktopCollectionClickHandler = null;
+    this.gridScrollContainer?.removeEventListener("scroll", this.gridScrollHandler, { capture: true });
+    this.gridScrollContainer = null;
     this.ambientArtworkUrl = "";
     this.container?.style?.removeProperty("--collection-ambient-rgb");
     ScreenUtils.hide(this.container);

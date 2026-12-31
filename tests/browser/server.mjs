@@ -75,5 +75,5 @@ const app = http.createServer(async (request,response) => {
     response.writeHead(200,{"Content-Type":types[extname(file)] || "text/html", ...headersFor(path)}).end(request.method === "HEAD" ? undefined : body);
   } catch { response.writeHead(404).end("Not found"); }
 });
-app.listen(4371,"127.0.0.1");
+app.listen(Number(process.env.NUVIO_BROWSER_TEST_PORT || 4371),"127.0.0.1");
 process.on("SIGTERM",()=>app.close());
