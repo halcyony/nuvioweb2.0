@@ -26,8 +26,11 @@ for (const [width, height] of [[375, 667], [393, 852], [430, 932]]) {
       await expect(dots.nth(3)).toBeVisible();
       await expect(async () => {
         const above = await button.boundingBox();
-        const below = await dots.first().boundingBox();
+        const below = await page.locator("#home .desktop-hero-carousel-dots").boundingBox();
         expect(below.height).toBeGreaterThanOrEqual(44);
+        // What hangs outside the picture is cut off and cannot be touched.
+        const picture = await page.locator("#home .home-modern-hero-card").boundingBox();
+        expect(below.y + below.height).toBeLessThanOrEqual(picture.y + picture.height + 1);
         expect(below.y).toBeGreaterThanOrEqual(above.y + above.height - 1);
       }).toPass({ timeout: 5000 });
       if (process.env.SHOT) await page.screenshot({ path: `/tmp/dots-${width}.png` });
