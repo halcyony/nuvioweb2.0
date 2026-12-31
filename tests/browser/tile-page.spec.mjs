@@ -13,7 +13,7 @@ const films = Array.from({ length: TOTAL }, (_, index) => ({
   releaseInfo: `${2020 - index} · ★ ${(4 + index / 10).toFixed(1)}`
 }));
 
-async function openTile(context, page, baseURL) {
+async function openTile(context, page, baseURL, pageSize = PAGE) {
   const asked = [];
   await context.route("**/*", (route) => route.request().url().startsWith(`${baseURL}/`) ? route.continue() : route.abort("blockedbyclient"));
   const account = await installFakeAccount(context, { addons: [ADDON] });
@@ -27,7 +27,7 @@ async function openTile(context, page, baseURL) {
     else {
       const skip = Number(/skip=(\d+)/.exec(decodeURIComponent(pathname))?.[1] || 0);
       asked.push(skip);
-      json = { metas: films.slice(skip, skip + PAGE) };
+      json = { metas: films.slice(skip, skip + pageSize) };
     }
     return route.fulfill({ headers: { "access-control-allow-origin": "*" }, json });
   });
@@ -79,6 +79,13 @@ test.describe("on a phone", () => {
     await page.getByRole("button", { name: "Top rated" }).tap();
     await expect.poll(async () => (await names(page))[0]).toBe(films.at(-1).name);
     await expect(cards(page)).toHaveCount(TOTAL);
+  });
+
+  test("a list that starts short gains its order buttons", async ({ context, page, baseURL }) => {
+    await openTile(context, page, baseURL, 8);
+    await page.locator('.home-collection-card').first().tap();
+    await expect(page.getByRole("button", { name: "Top rated" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Newest" })).toHaveCount(1);
   });
 });
 

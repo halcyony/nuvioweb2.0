@@ -1510,6 +1510,11 @@ html.desktop-browser {
   box-shadow: 0 0 0 2px rgb(var(--secondary-color-rgb) / 0.6);
 }
 
+.folder-detail-list-slot {
+  min-width: 0;
+}
+
+.folder-detail-list-slot:empty,
 .folder-detail-more[hidden] {
   display: none;
 }

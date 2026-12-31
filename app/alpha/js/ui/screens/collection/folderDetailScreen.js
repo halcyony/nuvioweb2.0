@@ -1253,6 +1253,7 @@ export const FolderDetailScreen = {
         fresh.map((item, position) => this.renderGridCard(item, start + position, tab)).join("")
       );
       this.gridItems = [...this.gridItems, ...fresh];
+      this.refreshListControls(tab);
       ScreenUtils.indexFocusables(this.container);
       this.buildNavigationModel();
     }
@@ -1304,6 +1305,24 @@ export const FolderDetailScreen = {
         ${orders.map((order) => chip("orderList", order, labels[order], order === this.listOrder)).join("")}
         ${watched || this.hideWatched ? chip("hideWatched", "watched", listText("list_hide_watched", "Hide watched"), this.hideWatched) : ""}
       </div>`;
+  },
+
+  // A list that starts short, or whose first watched title is on a later page,
+  // gets its buttons once they have something to do.
+  refreshListControls(tab) {
+    const slot = this.container?.querySelector(".folder-detail-list-slot");
+    if (!slot) return;
+    const next = document.createElement("div");
+    next.innerHTML = this.renderListControls(tab);
+    const chips = (root) => root.querySelectorAll(".folder-detail-list-chip").length;
+    if (chips(next) === chips(slot)) return;
+    const focusedKey = slot.querySelector(".focused")?.dataset?.focusKey;
+    slot.innerHTML = next.innerHTML;
+    const again = focusedKey && slot.querySelector(`[data-focus-key="${focusedKey}"]`);
+    if (again) {
+      again.classList.add("focused");
+      again.focus({ preventScroll: true });
+    }
   },
 
   async applyListControl(node) {
@@ -1948,7 +1967,7 @@ export const FolderDetailScreen = {
             `
                 : ""
             }
-            ${this.viewMode === "TABBED_GRID" ? this.renderListControls(selectedTab) : ""}
+            ${this.viewMode === "TABBED_GRID" ? `<div class="folder-detail-list-slot">${this.renderListControls(selectedTab)}</div>` : ""}
           </header>
           ${
             this.viewMode === "TABBED_GRID"
