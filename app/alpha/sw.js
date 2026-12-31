@@ -71,7 +71,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const LASTING_PICTURE_HOSTS = new Set(["image.tmdb.org"]);
 // Hosts that do not let a page read their pictures: shown as before, not kept.
 const unreadablePictureHosts = new Set();
-let picturesSavedSinceTrim = 0;
+const PICTURES_BETWEEN_TRIMS = 50;
+// The browser stops and starts this worker often: the first picture saved after
+// a start checks the limit, or short visits would never get to it.
+let picturesSavedSinceTrim = PICTURES_BETWEEN_TRIMS - 1;
 
 const GOOGLE_FONT_ORIGINS = new Set(["https://fonts.googleapis.com", "https://fonts.gstatic.com"]);
 
@@ -121,7 +124,7 @@ async function savePicture(url, response) {
       headers: { "content-type": body.type, [PICTURE_SAVED_AT]: String(Date.now()) }
     }));
     picturesSavedSinceTrim += 1;
-    if (picturesSavedSinceTrim >= 50) {
+    if (picturesSavedSinceTrim >= PICTURES_BETWEEN_TRIMS) {
       picturesSavedSinceTrim = 0;
       await trimPictures();
     }

@@ -113,3 +113,23 @@ test("pictures already seen are there without a signal, lists are not kept", asy
   signal = true;
   expect(await late).toBe(true);
 });
+
+test("a restarted worker brings the saved pictures back to the limit", async ({ page, context }) => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await context.route("https://pictures.example.invalid/**", (route) =>
+    route.fulfill({ headers: { "access-control-allow-origin": "*" }, contentType: "image/png", body: png }));
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const cache = await caches.open("nuvio-pictures-v1");
+    for (let index = 0; index < 1520; index += 1) await cache.put(`https://pictures.example.invalid/old-${index}.png`, new Response("x"));
+    await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.evaluate(() => { new Image().src = "https://pictures.example.invalid/new.png"; });
+  const names = () => page.evaluate(async () => (await (await caches.open("nuvio-pictures-v1")).keys()).map(({ url }) => url.split("/").pop()));
+  await expect.poll(async () => (await names()).length).toBe(1500);
+  const kept = await names();
+  expect(kept).toContain("new.png");
+  expect(kept).not.toContain("old-0.png");
+});
