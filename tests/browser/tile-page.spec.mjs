@@ -22,8 +22,9 @@ async function openTile(context, page, baseURL, pageSize = PAGE) {
   await context.route(`${ADDON}/**`, (route) => {
     const pathname = new URL(route.request().url()).pathname;
     let json;
-    if (pathname === "/manifest.json") json = { id: "example.tilepage", version: "1.0.0", name: "Fixture", types: ["movie"], resources: ["catalog", "meta"], catalogs: [{ type: "movie", id: "films", name: "Films", extra: [{ name: "skip" }, { name: "search" }] }] };
+    if (pathname === "/manifest.json") json = { id: "example.tilepage", version: "1.0.0", name: "Fixture", types: ["movie", "series"], resources: ["catalog", "meta"], catalogs: [{ type: "series", id: "shows", name: "Series" }, { type: "movie", id: "films", name: "Films", extra: [{ name: "skip" }, { name: "search" }] }] };
     else if (pathname.startsWith("/meta/")) json = { meta: { ...films.find((film) => pathname.includes(film.id)), description: "A synthetic story." } };
+    else if (pathname.includes("/series/")) json = { metas: [{ id: "tt8100000", type: "series", name: "A Series", poster: "/assets/fit-poster.svg" }] };
     else {
       const search = /search=([^&.]+)/.exec(decodeURIComponent(pathname))?.[1];
       const matching = search ? films.filter((film) => film.name.startsWith(search)) : films;
@@ -33,7 +34,7 @@ async function openTile(context, page, baseURL, pageSize = PAGE) {
     }
     return route.fulfill({ headers: { "access-control-allow-origin": "*" }, json });
   });
-  await context.route("**/rest/v1/rpc/sync_pull_collections", (route) => route.fulfill({ json: [{ collections_json: [{ id: "c", title: "Tiles", folders: [{ id: "films", title: "Tile", tileShape: "LANDSCAPE", sources: [{ provider: "addon", addonId: "example.tilepage", addonBaseUrl: ADDON, type: "movie", catalogId: "films" }] }] }] }] }));
+  await context.route("**/rest/v1/rpc/sync_pull_collections", (route) => route.fulfill({ json: [{ collections_json: [{ id: "c", title: "Tiles", showAllTab: false, folders: [{ id: "films", title: "Tile", tileShape: "LANDSCAPE", sources: [{ provider: "addon", addonId: "example.tilepage", addonBaseUrl: ADDON, type: "movie", catalogId: "films", title: "Films" }, { provider: "addon", addonId: "example.tilepage", addonBaseUrl: ADDON, type: "series", catalogId: "shows", title: "Series" }] }] }] }] }));
   await page.goto("/");
   await enterPastStartup(page, { expect });
   return asked;
@@ -81,6 +82,17 @@ test.describe("on a phone", () => {
     await page.getByRole("button", { name: "Top rated" }).tap();
     await expect.poll(async () => (await names(page))[0]).toBe(films.at(-1).name);
     await expect(cards(page)).toHaveCount(TOTAL);
+  });
+
+  test("the page is named after the picture, and Series is one tap away", async ({ context, page, baseURL }) => {
+    await openTile(context, page, baseURL);
+    await page.locator(".home-collection-card").first().tap();
+    await expect(page.locator("#folderDetail h1")).toHaveText("Tile");
+    if (process.env.SHOT) { await page.waitForTimeout(500); await page.screenshot({ path: "/tmp/tile-phone.png" }); }
+    await page.locator("#folderDetail .folder-detail-tab", { hasText: "Series" }).tap();
+    await expect(cards(page)).toHaveCount(1);
+    await expect(cards(page)).toContainText("A Series");
+    if (process.env.SHOT) { await page.setViewportSize({ width: 1366, height: 768 }); await page.locator("#folderDetail .folder-detail-tab").first().click(); await page.waitForTimeout(500); await page.screenshot({ path: "/tmp/tile-pc.png" }); }
   });
 
   const scrollUntil = async (page, screen, grid, count) => expect(async () => {

@@ -51,6 +51,8 @@ const FOLDER_SOURCE_RENDER_BATCH_MS = 180;
 const LIST_CONTROLS_MIN_TITLES = 12;
 // An endless list is ordered over what these many further pages bring.
 const LIST_ORDER_EXTRA_PAGES = 4;
+// Films and Series fit side by side; more than this goes into a menu.
+const MAX_TABS_IN_A_ROW = 3;
 const LIST_RETRY_AFTER_MS = 10000;
 const collectionAmbientColorCache = new Map();
 const STREAMING_NETWORK_PRESETS = new Map([
@@ -1358,6 +1360,11 @@ export const FolderDetailScreen = {
     return this.tabs[this.selectedTabIndex] || null;
   },
 
+  // The page is named after the picture that was tapped.
+  getDesktopHeaderTitle() {
+    return this.folder?.title || this.collection?.title || listText("list_untitled", "Untitled");
+  },
+
   getDesktopHeaderMetadata() {
     const collectionTitle = String(this.collection?.title || "").trim();
     const folderTitle = String(this.folder?.title || "").trim();
@@ -1368,12 +1375,12 @@ export const FolderDetailScreen = {
           .filter(Boolean)
       )
     );
-    return [folderTitle, ...sourceTypes].filter((value, index, values) => {
+    return [collectionTitle, ...sourceTypes].filter((value, index, values) => {
       const normalized = String(value || "").trim();
       return (
         normalized &&
         !/^(none|null|undefined)$/i.test(normalized) &&
-        normalized.toLowerCase() !== collectionTitle.toLowerCase() &&
+        normalized.toLowerCase() !== folderTitle.toLowerCase() &&
         values.findIndex((entry) => String(entry || "").toLowerCase() === normalized.toLowerCase()) ===
           index
       );
@@ -1934,11 +1941,11 @@ export const FolderDetailScreen = {
               <button class="folder-detail-desktop-back focusable" type="button" data-action="back" data-focus-key="back" aria-label="Back">
                 <span class="material-icons" aria-hidden="true">chevron_left</span>
               </button>
-              <div class="folder-detail-desktop-heading" aria-label="${escapeHtml(this.collection?.title || "Collection")}">
+              <div class="folder-detail-desktop-heading" aria-label="${escapeHtml(this.getDesktopHeaderTitle())}">
                 ${
                   desktopHeaderLogo
-                    ? `<img class="folder-detail-desktop-logo" src="${escapeHtml(desktopHeaderLogo)}" alt="${escapeHtml(this.collection?.title || "Collection")}" />`
-                    : `<h1>${escapeHtml(this.collection?.title || "Collection")}</h1>`
+                    ? `<img class="folder-detail-desktop-logo" src="${escapeHtml(desktopHeaderLogo)}" alt="${escapeHtml(this.getDesktopHeaderTitle())}" />`
+                    : `<h1>${escapeHtml(this.getDesktopHeaderTitle())}</h1>`
                 }
                 ${desktopHeaderMeta.length ? `<p>${escapeHtml(desktopHeaderMeta.join(" • "))}</p>` : ""}
               </div>
@@ -1950,7 +1957,7 @@ export const FolderDetailScreen = {
             }
             ${
               (!this.isDesktopBrowser || this.viewMode === "TABBED_GRID") && this.tabs.length > 1
-                ? this.isDesktopBrowser
+                ? this.isDesktopBrowser && this.tabs.length > MAX_TABS_IN_A_ROW
                   ? this.renderTabPicker()
                   : `
               <div class="folder-detail-tabs">
@@ -1960,6 +1967,7 @@ export const FolderDetailScreen = {
                   <button type="button"
                           class="folder-detail-tab focusable${index === this.selectedTabIndex ? " is-selected" : ""}"
                           data-action="selectTab"
+                          aria-pressed="${index === this.selectedTabIndex ? "true" : "false"}"
                           data-tab-index="${index}"
                           data-focus-key="tab:${index}">${escapeHtml(tab.label || "Tab")}</button>
                 `

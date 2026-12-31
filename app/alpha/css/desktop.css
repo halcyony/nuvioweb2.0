@@ -1438,33 +1438,45 @@ html.desktop-browser {
   line-height: 1.4;
 }
 
+/* Films and Series: one switch, half each. */
 .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs {
-  gap: 8px;
+  display: flex;
   flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  touch-action: pan-x pan-y;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-}
-
-.desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs::-webkit-scrollbar {
-  display: none;
+  gap: 4px;
+  width: 100%;
+  max-width: 420px;
+  margin-inline: auto;
+  padding: 4px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab {
-  flex: 0 0 auto;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
   white-space: nowrap;
-  min-height: 38px;
-  padding: 8px 14px;
-  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab.is-selected {
+  background: rgba(255, 255, 255, 0.17);
+  color: var(--text-color);
 }
 
 .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab:focus-visible {
   outline: none;
-  border-color: var(--secondary-color);
-  box-shadow: 0 0 0 2px rgb(var(--secondary-color-rgb) / 0.24);
+  box-shadow: 0 0 0 2px rgb(var(--secondary-color-rgb) / 0.6);
 }
 
 .folder-detail-list-controls {
@@ -11964,7 +11976,6 @@ body.desktop-browser {
   .desktop-browser .settings-shell .settings-sidebar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x pan-y; }
   .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs::-webkit-scrollbar,
   .desktop-browser .settings-shell .settings-sidebar::-webkit-scrollbar { display: none; }
-  .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab { flex: 0 0 auto; white-space: nowrap; }
 
   .desktop-browser .search-screen-shell.desktop-navigation-enabled > .search-content,
   .desktop-browser .library-shell.desktop-navigation-enabled > .library-main,
@@ -13174,31 +13185,8 @@ body.desktop-browser {
     object-position: center;
   }
 
-  .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs {
-    width: calc(100% + var(--browser-page-gutter) + var(--browser-page-gutter));
-    margin-inline: calc(-1 * var(--browser-page-gutter));
-    padding: 2px var(--browser-page-gutter) 10px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    touch-action: pan-x pan-y;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-  }
-
-  .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tabs::-webkit-scrollbar {
-    display: none;
-  }
-
-  .desktop-browser #folderDetail .desktop-folder-detail-shell .folder-detail-tab {
-    flex: 0 0 auto;
-    min-height: 42px;
-    white-space: nowrap;
-  }
-
   .desktop-browser #folderDetail .desktop-folder-detail-shell .seeall-grid {
-    grid-template-columns: repeat(auto-fit, minmax(var(--browser-card-min), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--browser-card-min), 1fr));
     gap: var(--browser-card-row-gap) var(--browser-card-gap);
     padding-bottom: 36px;
   }
@@ -13253,7 +13241,7 @@ body.desktop-browser {
   }
 
   .desktop-browser #folderDetail .desktop-folder-detail-shell .seeall-grid {
-    grid-template-columns: repeat(auto-fit, minmax(var(--browser-card-min, 172px), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--browser-card-min, 172px), 1fr));
     gap: var(--browser-card-row-gap, 28px) var(--browser-card-gap, 16px);
   }
 
