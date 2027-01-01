@@ -2529,12 +2529,15 @@ export const MetaDetailsScreen = {
       new Promise((resolve) => setTimeout(resolve, KNOWN_META_DELAY_MS, false))
     ]);
     if (answered || !own || token !== this.detailLoadToken) return null;
-    const [, progress, watchedItem, allProgressItems, allWatchedItems, offlineDownloads] = own;
+    const [, savedProgress, watchedItem, allProgressItems, allWatchedItems, offlineDownloads] = own;
     if (offlineDownloads.length) return null;
     const meta = { ...known, id: itemId, type: known.type || itemType };
+    const otherIds = buildResumeContentIds(meta, this.params);
+    const progress = savedProgress || (otherIds.length > 1 ? await watchProgressRepository.getResumeByContentIds(otherIds).catch(() => null) : null);
+    if (token !== this.detailLoadToken) return null;
     this.awaitingDetailMeta = true;
     this.meta = meta;
-    this.resumeContentIds = buildResumeContentIds(meta, this.params);
+    this.resumeContentIds = otherIds;
     this.resumeProgress = progress && isWatchProgressInProgress(progress) ? progress : null;
     this.isMarkedWatched = Boolean(watchedItem);
     this.castItems = extractCast(meta);
