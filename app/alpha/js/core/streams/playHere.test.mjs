@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findNextCopy, bestStartingSource, chooseSourceToPlayHere, wasNotDelivered, otherSourcesToTry } from "./playHere.js";
+import { isAnotherTitle, findNextCopy, bestStartingSource, chooseSourceToPlayHere, wasNotDelivered, otherSourcesToTry } from "./playHere.js";
 
 const source = (id, title) => ({ id, url: `https://files.example/${id}`, title });
 const good = { container: "matroska", switchable: true, video: { codec: "avc1", playable: true }, audio: [{ codec: "ec-3", playable: true }] };
@@ -147,4 +147,17 @@ test("an expired recovery cancels its pending probe and skips the next copy", as
   controller.abort();
   assert.equal(pending.aborted, true);
   assert.deepEqual(await found, { stream: null, tried: 1 });
+});
+
+test("a file name is read for its episodes, not for other numbers in it", () => {
+  const other = (name, season, episode) => isAnotherTitle({ name: "nzb", title: name }, { itemType: "series", season, episode });
+  assert.equal(other("Show.S05E04.51.GB.1080p", 5, 5), true);
+  assert.equal(other("Show.S05E04.51.GB.1080p", 5, 4), false);
+  assert.equal(other("Show.S05E04-1080p", 5, 5), true);
+  assert.equal(other("Show.S05E04-05.1080p", 5, 5), false);
+  assert.equal(other("Show.S05E04E05.1080p", 5, 5), false);
+  assert.equal(other("Show S05E04 - S05E05 720p", 5, 5), false);
+  assert.equal(other("Show S05E04 - S05E05 720p", 5, 6), true);
+  assert.equal(other("One.Piece.S21E1086.1080p", 1, 1086), false);
+  assert.equal(other("One.Piece.S21E1085.1080p", 21, 1086), true);
 });
