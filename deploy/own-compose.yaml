@@ -1,6 +1,6 @@
 # Nuvio Web 2.0: own copy (github.com/halcyony/nuvioweb2.0, branch custom/setup)
 # nuvio-web serves the page; nuvio-return notes where a player stopped (in memory,
-# 10 minutes). No video or sign-in passes through either.
+# 24 hours). No video or sign-in passes through either.
 # Images come from .github/workflows/own-release.yml, built and tested there. A push to
 # custom/setup moves `web-stable` and `return-stable`; Dockhand takes them by itself.
 # Back to an older version: the workflow "Set the live version".
