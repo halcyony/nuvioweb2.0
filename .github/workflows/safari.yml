@@ -82,3 +82,42 @@ jobs:
           NUVIO_LOCAL_PROPERTIES: ${{ github.workspace }}/tests/fixtures/build.properties
       - run: npx playwright install webkit
       - run: npx playwright test -c playwright.safari.config.mjs
+
+  phone:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/alpha/package-lock.json
+      - run: npm ci
+        env:
+          HUSKY: "0"
+      - run: npm ci && npm run build
+        working-directory: app/alpha
+        env:
+          NUVIO_LOCAL_PROPERTIES: ${{ github.workspace }}/tests/fixtures/build.properties
+      - name: Start a simulated iPhone
+        run: |
+          id=$(xcrun simctl list devices available -j | node -e '
+            const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const phones = Object.entries(devices).filter(([os]) => /iOS/.test(os)).flatMap(([os, list]) => list.filter(({ name }) => /^iPhone/.test(name)).map((phone) => ({ os, ...phone })));
+            const phone = phones.findLast(({ name }) => /Pro Max/.test(name)) || phones.at(-1);
+            console.error(phone.os, phone.name);
+            console.log(phone.udid);')
+          echo "PHONE=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b | tail -1
+      - name: Tap through the app
+        run: |
+          sudo safaridriver --enable
+          safaridriver -p 5555 > /tmp/driver.log 2>&1 &
+          sleep 3
+          node tests/safari/phone.mjs http://localhost:5555
