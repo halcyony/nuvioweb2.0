@@ -1,6 +1,7 @@
 import { AuthManager } from "../auth/authManager.js";
 import { registerAccountRuntimeResetHandler } from "../auth/accountLocalDataReset.js";
 import { addonRepository } from "../../data/repository/addonRepository.js";
+import { LocalStore } from "../storage/localStore.js";
 import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
 import { ProfileManager } from "./profileManager.js";
 import { SyncHydrationState, SyncPullResult } from "./syncHydrationState.js";
@@ -13,6 +14,13 @@ const TABLE = "tv_addons";
 let lastPullStatus = { state: "idle", count: 0, error: null, at: 0 };
 const pendingLocalSnapshots = new Map();
 
+const pullStatusListeners = new Set();
+
+// Accounts whose add-ons this device has read before: for those the standard
+// ones are no stand-in but the real list.
+const READ_KEY = "accountAddonsRead";
+const accountKey = () => `${AuthManager.cachedEffectiveUserId || ""}:${ProfileManager.getActiveProfileId() || "1"}`;
+
 function recordPullStatus(state, { count = 0, error = null } = {}) {
   lastPullStatus = {
     state,
@@ -20,6 +28,8 @@ function recordPullStatus(state, { count = 0, error = null } = {}) {
     error: error ? String(error.message || error) : null,
     at: Date.now()
   };
+  if (state === "ok") LocalStore.set(READ_KEY, { ...LocalStore.get(READ_KEY, {}), [accountKey()]: true });
+  pullStatusListeners.forEach((listener) => listener(lastPullStatus));
 }
 
 function isMissingResourceError(error) {
@@ -185,6 +195,24 @@ async function restorePendingAddonAdditions(profileId, remoteUrls, context) {
 export const LibrarySyncService = {
   getLastPullStatus() {
     return lastPullStatus;
+  },
+
+  onPullStatus(listener) {
+    pullStatusListeners.add(listener);
+    return () => pullStatusListeners.delete(listener);
+  },
+
+  /**
+   * The account's add-ons were not read yet and this device has none of its
+   * own, so the standard ones stand in for them.
+   */
+  isStandingIn() {
+    return (
+      AuthManager.isAuthenticated &&
+      lastPullStatus.state !== "ok" &&
+      LocalStore.get(READ_KEY, null)?.[accountKey()] !== true &&
+      addonRepository.hasOnlyStandardAddons()
+    );
   },
 
   markLocalMutation(profileId = null, mutation = null) {
