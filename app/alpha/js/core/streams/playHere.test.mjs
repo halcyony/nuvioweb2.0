@@ -155,6 +155,7 @@ test("a file name is read for its episodes, not for other numbers in it", () => 
   assert.equal(other("Show.S05E04.51.GB.1080p", 5, 4), false);
   assert.equal(other("Show.S05E04-1080p", 5, 5), true);
   assert.equal(other("Show.S05E04-05.1080p", 5, 5), false);
+  assert.equal(other("Show.S01E01-2.1080p.mkv", 1, 2), false);
   assert.equal(other("Show.S05E04E05.1080p", 5, 5), false);
   assert.equal(other("Show S05E04 - S05E05 720p", 5, 5), false);
   assert.equal(other("Show S05E04 - S05E05 720p", 5, 6), true);

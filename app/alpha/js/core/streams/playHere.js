@@ -99,7 +99,7 @@ export function sourceResolution(stream) {
  * for. Indexers answer with loose matches, and those must not start by themselves.
  */
 export function isAnotherTitle(stream, { itemType = "", season = null, episode = null } = {}) {
-  const named = /\bS(\d{1,2})[ ._-]?E(\d{1,4})((?:[ ._+-]*(?:S\d{1,2}[ ._-]?)?E\d{1,4}|-\d{2,3})*)\b/i.exec(sourceText(stream));
+  const named = /\bS(\d{1,2})[ ._-]?E(\d{1,4})((?:[ ._+-]*(?:S\d{1,2}[ ._-]?)?E\d{1,4}|-\d{1,3}(?!\d*p\b))*)\b/i.exec(sourceText(stream));
   if (!named) return false;
   if (String(itemType).toLowerCase() === "movie") return true;
   if (season == null || episode == null) return false;
