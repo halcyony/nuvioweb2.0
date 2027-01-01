@@ -151,6 +151,10 @@ export async function playAll(driver) {
     for (let i = 0; pressed && i < 30 && !(seen.time > goal); i += 1) {
       await wait(1000);
       seen = await driver.run(look);
+      if (seen.tap) {
+        console.log(`  ${entry.name}: asked for a tap`);
+        await driver.tap(".player-tap-to-start");
+      }
     }
     const ok = seen.time > goal;
     failed ||= !ok;
@@ -173,16 +177,29 @@ async function phoneDriver(base) {
   // A phone that has just started can keep the driver waiting.
   const { sessionId } = await open().catch(() => wait(20000).then(open)).catch(() => wait(20000).then(open));
   const at = `/session/${sessionId}`;
+  const clicks = () => call("POST", `${at}/execute/sync`, { script: "return (window.__events || []).filter((text) => / click on /.test(text)).length", args: [] });
   return {
     open: (url) => call("POST", `${at}/url`, { url }),
     run: (script) => call("POST", `${at}/execute/sync`, { script, args: [] }),
     tap: async (selector) => {
       try {
         const found = await call("POST", `${at}/element`, { using: "css selector", value: selector });
-        await call("POST", `${at}/element/${Object.values(found)[0]}/click`, {});
+        const before = await clicks();
+        const finger = (pause) => call("POST", `${at}/actions`, { actions: [{ type: "pointer", id: "finger", parameters: { pointerType: "touch" }, actions: [
+          { type: "pointerMove", duration: 0, origin: found, x: 0, y: 0 },
+          { type: "pointerDown", button: 0 },
+          { type: "pause", duration: pause },
+          { type: "pointerUp", button: 0 }
+        ] }] });
+        await finger(60);
+        await wait(700);
+        if ((await clicks()) > before) return true;
+        // The simulator now and then leaves out the click that follows a touch.
+        console.log(`  clicked by script: ${selector}`);
+        await call("POST", `${at}/execute/sync`, { script: "arguments[0].click()", args: [found] });
         return true;
       } catch (error) {
-        if (!["no such element", "element not interactable", "stale element reference", "element click intercepted"].includes(error.kind)) throw error;
+        if (!["no such element", "element not interactable", "stale element reference", "element click intercepted", "move target out of bounds"].includes(error.kind)) throw error;
         return false;
       }
     },

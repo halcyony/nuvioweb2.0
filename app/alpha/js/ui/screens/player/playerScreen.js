@@ -5296,6 +5296,7 @@ export const PlayerScreen = {
       return false;
     }
     const blockedSelector = [
+      ".player-tap-to-start",
       "[data-player-desktop-back]",
       ".player-controls-top",
       ".player-controls-bottom",

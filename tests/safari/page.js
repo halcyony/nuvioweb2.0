@@ -31,7 +31,10 @@ async function watch(name, video, describe, { seconds = 8, required = false, fro
   }
   await wait(seconds * 1000);
   const moved = video.currentTime - from;
-  await post({ name, ok: moved > 1, required, at: video.currentTime, state: video.readyState, paused: video.paused, play, size: `${video.videoWidth}x${video.videoHeight}`, error: video.error?.message || video.error?.code || "", events: events.join(" "), ...describe() });
+  const state = describe();
+  // Read from the saved place, not from the start of the film.
+  const wasted = from > 5 && /^0\./.test(state.video || "");
+  await post({ name, ok: moved > 1 && !wasted, required, at: video.currentTime, state: video.readyState, paused: video.paused, play, size: `${video.videoWidth}x${video.videoHeight}`, error: video.error?.message || video.error?.code || "", events: events.join(" "), ...state });
 }
 
 async function main() {
