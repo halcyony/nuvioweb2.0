@@ -94,12 +94,15 @@ let shared = null;
 
 async function run() {
   // One element for everything, allowed by this tap, as in the app.
+  // The second one, for after clip 9, needs its permission during the tap too.
+  const second = newVideo();
+  second.load();
   shared = newVideo();
   shared.load();
   const Source = globalThis.ManagedMediaSource || globalThis.MediaSource;
   const plays = ["mp4a.40.2", "opus", "ac-3", "ec-3", "flac"].map((codec) => `${codec} ${Source?.isTypeSupported(`audio/mp4; codecs="${codec}"`) ? "yes" : "no"}`);
   const encodes = await Promise.all(["mp4a.40.2", "opus"].map(async (codec) => `${codec} ${await globalThis.AudioEncoder?.isConfigSupported({ codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 }).then(({ supported }) => (supported ? "yes" : "no"), () => "error") ?? "none"}`));
-  lines.push("Nuvio player check 2", navigator.userAgent, `home screen app: ${navigator.standalone === true}`, `plays: ${plays.join(", ")}`, `makes: ${encodes.join(", ")}`, `converts: ${await canTranscodeInThisBrowser()}`);
+  lines.push("Nuvio player check 3", navigator.userAgent, `home screen app: ${navigator.standalone === true}`, `plays: ${plays.join(", ")}`, `makes: ${encodes.join(", ")}`, `converts: ${await canTranscodeInThisBrowser()}`);
   await one("1 plain file", "/check/plain.mp4");
   await one("2 AAC", "/check/aac.mkv", { nudge: true });
   await one("3 AAC as the app", "/check/aac.mkv", { gate: true, nudge: true });
@@ -110,12 +113,14 @@ async function run() {
   await one("8 DD+ sound only", "/check/eac3.mkv", { sound: "only" });
   await one("9 DD+ and louder", "/check/eac3.mkv", { louder: true });
   // A taken-over element stays taken over: a new one from here on.
-  shared = newVideo();
-  shared.load();
+  shared = second;
+  $("stage").replaceChildren(shared);
   for (const codec of ["ec-3", "ac-3"]) await convertStuckSound({ kind: "audio", codec });
   await one("10 DD+ converted, silent", "/check/eac3.mkv", { muted: true });
   await one("11 DD+ converted", "/check/eac3.mkv");
   await one("12 AC-3 converted as the app", "/check/ac3.mkv", { gate: true });
+  await one("13 TrueHD as the app", "/check/truehd.mkv", { gate: true });
+  await one("14 DTS as the app", "/check/dts.mkv", { gate: true });
 }
 
 $("go").addEventListener("click", async () => {

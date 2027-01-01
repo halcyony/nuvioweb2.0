@@ -10,9 +10,12 @@ export const MAX_OTHER_SOURCES = 5;
 export const RECOVERY_TIMEOUT_MS = 90_000;
 const LOOK_TIMEOUT_MS = 20000;
 
-// Sound formats no browser plays. Only used to choose which others to try.
-const UNPLAYABLE_SOUND = /\b(?:dts(?:[-. ]?(?:hd|x|es))?|truehd)\b/i;
+// Sound formats no browser plays by itself. Where the page can convert them,
+// other copies only go first at the same picture size.
+const CONVERTED_SOUND = /\b(?:dts(?:[-. ]?(?:hd|x|es))?|truehd)\b/i;
 const HAS_PLAYABLE_SOUND = /\b(?:aac|ddp?\+?|e-?ac-?3|ac-?3|opus|flac|web-?(?:dl|rip)?)/i;
+
+const convertedSoundCost = () => (typeof globalThis.AudioEncoder === "function" ? 2 : 40);
 
 export function startRecoveryDeadline({ remainingMs = RECOVERY_TIMEOUT_MS, onExpire = () => {}, paused = false } = {}) {
   const controller = new AbortController();
@@ -120,7 +123,7 @@ export function otherSourcesToTry(selected, streams, max = MAX_OTHER_SOURCES) {
       const resolution = sourceResolution(stream);
       const distance = resolution === wanted ? 0 : resolution && resolution < wanted ? 1 : 2;
       const text = sourceText(stream);
-      const sound = UNPLAYABLE_SOUND.test(text) ? 40 : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;
+      const sound = CONVERTED_SOUND.test(text) ? convertedSoundCost() : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;
       return { stream, index, rank: (isUsenetSource(stream) ? 0 : 20) + distance * 2 + sound };
     })
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
@@ -140,7 +143,7 @@ export function bestStartingSource(streams = []) {
       .filter((stream) => /^https?:\/\//i.test(String(stream?.url || stream?.raw?.url || "")))
       .map((stream, index) => {
         const text = sourceText(stream);
-        const sound = UNPLAYABLE_SOUND.test(text) ? 40 : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;
+        const sound = CONVERTED_SOUND.test(text) ? convertedSoundCost() : HAS_PLAYABLE_SOUND.test(text) ? 0 : 1;
         // Links from elsewhere (debrid) usually can't be read by a page.
         const origin = isUsenetSource(stream) ? 0 : 10;
         return { stream, index, rank: origin + (order[sourceResolution(stream)] ?? 2) * 2 + sound };
