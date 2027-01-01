@@ -1,6 +1,6 @@
 // Plays AC-3 and E-AC-3 audio tracks in browsers whose Media Source Extensions
-// reject them (Chromium and Firefox, usually). Each frame is decoded with
-// FFmpeg's AC-3/E-AC-3 decoder (WASM, loaded on demand), mixed down to stereo
+// reject them (Chromium and Firefox, usually), and DTS and TrueHD, which none
+// takes. Each frame is decoded with FFmpeg (WASM, loaded on demand), mixed down to stereo
 // and encoded with WebCodecs' AudioEncoder: to Opus, or to AAC where Media Source
 // takes no Opus (Safari and every browser on iPhone). The packets become
 // fMP4 segments for the audio SourceBuffer, with the same interface as
@@ -33,17 +33,21 @@ const OUTPUTS = [
   )
 ];
 const FRAGMENT_UNITS = TRANSCODE_SAMPLE_RATE; // about 1 s of audio per segment
-const SOURCE_CODECS = new Set(["ac-3", "ec-3"]);
+const AC3_CODECS = new Set(["ac-3", "ec-3"]);
+const DTS_CODECS = new Set(["dtsc", "dtse", "dtsh", "dtsl", "dtsx"]);
+const TRUEHD_CODECS = new Set(["mlpa"]);
+// TrueHD comes in pieces of less than a millisecond: gathered before encoding.
+const ENCODE_UNITS = 1024;
 // Tracks the demuxers flag for these reasons can't be read at all.
 const BLOCKING_REASONS = new Set(["encrypted", "compressed", "no-samples"]);
 const CENTER = Math.SQRT1_2;
 
-/** True when `track` is an AC-3/E-AC-3 audio track this module could convert. */
+/** True when `track` is an AC-3, E-AC-3, DTS or TrueHD track this module could convert. */
 export function isTranscodeCandidate(track) {
   return Boolean(
     track &&
     track.kind === "audio" &&
-    SOURCE_CODECS.has(track.codec) &&
+    [AC3_CODECS, DTS_CODECS, TRUEHD_CODECS].some((codecs) => codecs.has(track.codec)) &&
     !BLOCKING_REASONS.has(track.unsupportedReason)
   );
 }
@@ -69,7 +73,7 @@ function transcodeOutput() {
   return supportPromise;
 }
 
-/** Whether AC-3 and E-AC-3 can be converted here. */
+/** Whether sound can be converted here. */
 export async function canTranscodeInThisBrowser(env = globalThis) {
   return Boolean(await (env === globalThis ? transcodeOutput() : findTranscodeOutput(env)));
 }
@@ -142,7 +146,9 @@ function rolesForCount(count) {
       3: ["L", "R", "C"],
       4: ["L", "R", "SL", "SR"],
       5: ["L", "R", "C", "SL", "SR"],
-      6: ["L", "R", "C", "LFE", "SL", "SR"]
+      6: ["L", "R", "C", "LFE", "SL", "SR"],
+      7: ["L", "R", "C", "LFE", "S", "SL", "SR"],
+      8: ["L", "R", "C", "LFE", "SL", "SR", "SL", "SR"]
     }[count] || ["L", "R", "C", "LFE", "SL", "SR"]
   );
 }
@@ -190,14 +196,13 @@ export function downmixToStereo(channelData, roles = null) {
 }
 
 /** Linear resampling to 48 kHz for the rare 44.1/32 kHz streams. */
-export function resampleTo48k(channel, sampleRate) {
+export function resampleTo48k(channel, sampleRate, length = Math.round((channel.length * TRANSCODE_SAMPLE_RATE) / sampleRate)) {
   if (!sampleRate || sampleRate === TRANSCODE_SAMPLE_RATE) return channel;
-  const length = Math.round((channel.length * TRANSCODE_SAMPLE_RATE) / sampleRate);
   const out = new Float32Array(length);
   const step = sampleRate / TRANSCODE_SAMPLE_RATE;
   for (let index = 0; index < length; index += 1) {
     const position = index * step;
-    const base = Math.floor(position);
+    const base = Math.min(Math.floor(position), channel.length - 1);
     const next = Math.min(base + 1, channel.length - 1);
     const fraction = position - base;
     out[index] = channel[base] * (1 - fraction) + channel[next] * fraction;
@@ -211,8 +216,10 @@ function sampleSeconds(sample, track, fromMatroska) {
   return Number(units || 0) / (track.timescale || 1);
 }
 
-function defaultLoadDecoder() {
-  return import("@audio/decode-eac3");
+async function defaultLoadDecoder(codec) {
+  if (AC3_CODECS.has(codec)) return import("@audio/decode-eac3");
+  const { openFfmpegDecoder } = await import("./ffmpegDecoders.js");
+  return { decoder: () => openFfmpegDecoder(DTS_CODECS.has(codec) ? "dts" : "truehd") };
 }
 
 function nextDequeue(encoder) {
@@ -230,7 +237,7 @@ function nextDequeue(encoder) {
 }
 
 /**
- * @param {object} track Demuxed AC-3/E-AC-3 track.
+ * @param {object} track Demuxed track, see isTranscodeCandidate.
  * @param {{ container: string }} demuxer
  * @param {object} [options] Test seams.
  */
@@ -249,7 +256,7 @@ export async function createTranscodingWriter(
   }
   const target = format || (await transcodeOutput()) || OUTPUTS[0];
   const fromMatroska = container !== "mp4";
-  const decoderModule = await loadDecoder();
+  const decoderModule = await loadDecoder(track.codec);
   let decoder = await decoderModule.decoder();
   let freshDecoderNeeded = false;
   let failure = null;
@@ -261,6 +268,11 @@ export async function createTranscodingWriter(
   let sentFrames = 0;
   let lastEnd = 0;
   let packets = 0;
+  let held = [];
+  let heldFrames = 0;
+  let heldRate = 0;
+  let rateFrames = 0;
+  let rateSent = 0;
   let closed = false;
 
   const handleChunk = (chunkEpoch) => (chunk) => {
@@ -331,13 +343,36 @@ export async function createTranscodingWriter(
       anchorMicros = Math.max(0, Math.round(time * 1e6));
       sentFrames = 0;
     }
-    const [left, right] = downmixToStereo(decoded.channelData, channelRoles(frames)).map(
-      (channel) => resampleTo48k(channel, decoded.sampleRate)
-    );
-    const numberOfFrames = left.length;
+    const roles = AC3_CODECS.has(track.codec) ? channelRoles(frames) : decoded.roles;
+    if (heldRate !== decoded.sampleRate) {
+      encodeHeld();
+      heldRate = decoded.sampleRate;
+      rateFrames = 0;
+      rateSent = 0;
+    }
+    const stereo = downmixToStereo(decoded.channelData, roles);
+    held.push(stereo);
+    heldFrames += stereo[0].length;
+    if (heldFrames >= ENCODE_UNITS) encodeHeld();
+  };
+
+  const encodeHeld = () => {
+    if (!heldFrames) return;
+    const sides = [new Float32Array(heldFrames), new Float32Array(heldFrames)];
+    let position = 0;
+    for (const stereo of held) {
+      sides.forEach((side, index) => side.set(stereo[index], position));
+      position += stereo[0].length;
+    }
+    // Counted from the start at this rate: rounding each piece by itself would
+    // let 44.1 kHz sound drift away from the picture.
+    rateFrames += heldFrames;
+    const numberOfFrames = Math.round((rateFrames * TRANSCODE_SAMPLE_RATE) / heldRate) - rateSent;
+    rateSent += numberOfFrames;
+    held = [];
+    heldFrames = 0;
     const planar = new Float32Array(numberOfFrames * 2);
-    planar.set(left, 0);
-    planar.set(right, numberOfFrames);
+    sides.forEach((side, index) => planar.set(resampleTo48k(side, heldRate, numberOfFrames), index * numberOfFrames));
     const audioData = new AudioDataCtor({
       format: "f32-planar",
       sampleRate: TRANSCODE_SAMPLE_RATE,
@@ -393,6 +428,9 @@ export async function createTranscodingWriter(
       sentFrames = 0;
       lastEnd = 0;
       packets = 0;
+      held = [];
+      heldFrames = 0;
+      heldRate = 0;
       failure = null;
       freshDecoderNeeded = true;
       if (closed) return;
@@ -418,6 +456,7 @@ export async function createTranscodingWriter(
     async flush() {
       const myEpoch = epoch;
       if (closed) return [];
+      encodeHeld();
       await encoder.flush();
       if (myEpoch !== epoch || closed) return [];
       if (failure) throw failure;

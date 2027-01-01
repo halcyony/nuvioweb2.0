@@ -16,6 +16,7 @@ import {
 } from "./audioTranscoder.js";
 import { createMemorySource } from "./byteSource.js";
 import { fourcc, readU32 } from "./bytes.js";
+import { dtsSpeakers, splitAccessUnits, trueHdSpeakers } from "./ffmpegDecoders.js";
 import { openMatroska } from "./mkvDemuxer.js";
 import { openMp4 } from "./mp4Demuxer.js";
 import { describeRemuxSource } from "./remuxAudio.js";
@@ -78,7 +79,7 @@ function eac3Frame({ strmtyp = 0, substreamId = 0, words = 8 } = {}) {
   return frame;
 }
 
-test("only AC-3/E-AC-3 tracks that can be read are conversion candidates", () => {
+test("only AC-3, E-AC-3, DTS and TrueHD tracks that can be read are conversion candidates", () => {
   assert.equal(isTranscodeCandidate({ kind: "audio", codec: "ac-3" }), true);
   assert.equal(
     isTranscodeCandidate({ kind: "audio", codec: "ec-3", unsupportedReason: "codec-header" }),
@@ -88,7 +89,9 @@ test("only AC-3/E-AC-3 tracks that can be read are conversion candidates", () =>
     isTranscodeCandidate({ kind: "audio", codec: "ec-3", unsupportedReason: "encrypted" }),
     false
   );
-  assert.equal(isTranscodeCandidate({ kind: "audio", codec: "dtsc" }), false);
+  assert.equal(isTranscodeCandidate({ kind: "audio", codec: "dtsc", unsupportedReason: "codec" }), true);
+  assert.equal(isTranscodeCandidate({ kind: "audio", codec: "mlpa" }), true);
+  assert.equal(isTranscodeCandidate({ kind: "audio", codec: "a_ms/acm" }), false);
   assert.equal(isTranscodeCandidate({ kind: "video", codec: "ac-3" }), false);
 });
 
@@ -441,4 +444,101 @@ test("describeRemuxSource converts an AC-3 first track, even when it's the only 
     canTranscode: async () => false
   });
   assert.equal(unconverted.nativeNeedsConversion, false);
+});
+
+for (const [name, codec, hz] of [["TrueHD", "mlpa", 550], ["DTS", "dtsc", 770]]) {
+  test(`${name} 5.1 is decoded with its centre in both sides, in order and without gaps`, async () => {
+    const log = { encoders: [], configs: [], inputs: [] };
+    const sides = [[], []];
+    class RecordedAudioData extends FakeAudioData {
+      constructor(options) {
+        super(options);
+        const frames = options.numberOfFrames;
+        sides[0].push(...options.data.subarray(0, frames));
+        sides[1].push(...options.data.subarray(frames, frames * 2));
+      }
+    }
+    const { demuxer, track, samples } = await openTrack("dts-truehd.mkv", codec);
+    const writer = await createTranscodingWriter(track, demuxer, {
+      AudioEncoderCtor: fakeEncoderClass(log),
+      AudioDataCtor: RecordedAudioData
+    });
+    for (let index = 0; index < samples.length; index += 50) await writer.push(samples.slice(index, index + 50));
+    await writer.flush();
+    assert.ok(Math.abs(sides[0].length / 48000 - 6) < 0.03, `${sides[0].length / 48000} s`);
+    for (const side of sides) {
+      const middle = side.slice(48000, 96000);
+      assert.ok(rms(middle) > 0.1);
+      assert.ok(power(middle, hz) > 100 * power(middle, hz === 550 ? 770 : 550));
+    }
+    // TrueHD comes as 7,200 packets; the encoder gets sensible pieces.
+    assert.ok(log.inputs.length < 700 && log.inputs.slice(0, -1).every((input) => input.frames >= 512));
+    log.inputs.reduce((end, input) => {
+      if (end !== null) assert.ok(Math.abs(input.timestamp - end) <= 50, `${input.timestamp} after ${end}`);
+      return input.timestamp + (input.frames * 1e6) / 48000;
+    }, null);
+
+    // After a seek the first sound sits at its own place in the film.
+    writer.reset();
+    log.inputs.length = 0;
+    const late = samples.filter((sample) => sample.pts >= 3000);
+    await writer.push(late.slice(0, 400));
+    assert.ok(log.inputs[0].timestamp >= 2_990_000 && log.inputs[0].timestamp < 3_150_000, `${log.inputs[0].timestamp}`);
+    assert.equal(writer.stats.errors < 200, true);
+    writer.close();
+  });
+}
+
+test("a TrueHD block with several access units is taken apart, a broken one is left whole", () => {
+  const unit = (words) => Uint8Array.from({ length: words * 2 }, (_, index) => (index === 1 ? words : 0));
+  const block = new Uint8Array([...unit(6), ...unit(9)]);
+  assert.deepEqual(splitAccessUnits(block).map((part) => part.length), [12, 18]);
+  assert.deepEqual(splitAccessUnits(block.subarray(0, 25)).map((part) => part.length), [25]);
+});
+
+test("7.1 sound keeps both pairs of back channels", () => {
+  const silent = () => new Float32Array(4);
+  const loud = (index) => Array.from({ length: 8 }, (_, channel) => (channel === index ? new Float32Array(4).fill(1) : silent()));
+  for (const [channel, side] of [[4, 0], [6, 0], [5, 1], [7, 1]]) {
+    const mixed = downmixToStereo(loud(channel), null);
+    assert.ok(mixed[side][0] > 0.1 && mixed[1 - side][0] === 0, `channel ${channel}`);
+  }
+});
+
+test("44.1 kHz sound in tiny pieces keeps its length, so it stays with the picture", async () => {
+  const log = { encoders: [], configs: [], inputs: [] };
+  const decoder = { decode: () => ({ channelData: [new Float32Array(40).fill(0.5), new Float32Array(40).fill(0.5)], sampleRate: 44100 }), free() {}, errors: 0 };
+  const writer = await createTranscodingWriter({ kind: "audio", codec: "mlpa", timescale: 1000 }, { container: "matroska" }, {
+    loadDecoder: async () => ({ decoder: async () => decoder }),
+    AudioEncoderCtor: fakeEncoderClass(log),
+    AudioDataCtor: FakeAudioData
+  });
+  const samples = Array.from({ length: 4410 }, (_, index) => ({ pts: Math.round((index * 40) / 44.1), data: new Uint8Array(8) }));
+  await writer.push(samples);
+  await writer.flush();
+  const frames = log.inputs.reduce((sum, input) => sum + input.frames, 0);
+  assert.equal(frames, 4 * 48000);
+  writer.close();
+});
+
+test("DTS and TrueHD say which speaker each channel is, so 3.1 is not taken for surround", async () => {
+  const sixth = ["L", "R", "C", "LFE", "SL", "SR"];
+  const dts = await openTrack("dts-truehd.mkv", "dtsc");
+  assert.deepEqual(dtsSpeakers(dts.samples[0].data), sixth);
+  const truehd = await openTrack("dts-truehd.mkv", "mlpa");
+  assert.deepEqual(trueHdSpeakers(truehd.samples[0].data, 6), sixth);
+  assert.equal(trueHdSpeakers(truehd.samples[1].data, 6), null);
+
+  const bits = (length, ...fields) => {
+    const bytes = new Uint8Array(length);
+    for (const [at, count, value] of fields) {
+      for (let bit = 0; bit < count; bit += 1) if (Math.floor(value / 2 ** (count - 1 - bit)) % 2) bytes[(at + bit) >> 3] |= 128 >> ((at + bit) & 7);
+    }
+    return bytes;
+  };
+  assert.deepEqual(trueHdSpeakers(bits(16, [32, 32, 0xf8726fba], [83, 13, 0b111]), 4), ["L", "R", "C", "LFE"]);
+  assert.deepEqual(trueHdSpeakers(bits(16, [32, 32, 0xf8726fba], [83, 13, 0b1001111]), 8), [...sixth, "SL", "SR"]);
+  assert.deepEqual(dtsSpeakers(bits(16, [0, 32, 0x7ffe8001], [60, 6, 5], [85, 2, 2])), ["L", "R", "C", "LFE"]);
+  const [left, right] = downmixToStereo([0, 0, 1, 1].map((value) => new Float32Array(4).fill(value)), ["L", "R", "C", "LFE"]);
+  assert.ok(Math.abs(left[0] - Math.SQRT1_2) < 1e-6 && left[0] === right[0]);
 });

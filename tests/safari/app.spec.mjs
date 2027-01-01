@@ -13,7 +13,8 @@ const cases = [
   { name: "film", url: "https://nzb.example/film.mkv", least: 2 },
   { name: "film from a saved place", url: "https://nzb.example/film.mkv", least: 14, saved: 12 },
   { name: "film with subtitles inside", url: `${MEDIA}/subtitles.mkv`, least: 1 },
-  { name: "AC-3 sound", url: `${MEDIA}/ac3-only.mkv`, least: 1 }
+  { name: "AC-3 sound", url: `${MEDIA}/ac3-only.mkv`, least: 1 },
+  { name: "TrueHD sound", url: `${MEDIA}/dts-truehd.mkv`, least: 1 }
 ];
 
 for (const { name, url, least, saved } of cases) {
