@@ -156,7 +156,7 @@ async function main() {
     try {
       await attempt();
     } catch (error) {
-      await post({ name, ok: false, thrown: `${error?.name}: ${error?.message} ${String(error?.stack || "").slice(0, 300)}` });
+      await post({ name, ok: false, required: name.startsWith("app,"), thrown: `${error?.name}: ${error?.message} ${String(error?.stack || "").slice(0, 300)}` });
     }
   }
   await post({ name: "end" });

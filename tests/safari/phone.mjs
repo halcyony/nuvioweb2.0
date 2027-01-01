@@ -203,7 +203,7 @@ async function phoneDriver(base) {
 
 if (process.argv[2]) {
   const driver = await phoneDriver(process.argv[2]);
-  const failed = await playAll(driver);
+  const failed = await playAll(driver).catch((error) => (console.log(String(error)), process.exit(2)));
   await driver.close();
   process.exit(failed ? 1 : 0);
 }
