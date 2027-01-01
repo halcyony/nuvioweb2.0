@@ -221,7 +221,9 @@ for (const device of [
         await submit.press("Enter");
       }
       await expect.poll(() => account.profiles().filter((profile) => profile.name === profileName)).toHaveLength(1);
-      await activate(editor.locator('[data-action="cancel-editor"]'));
+      const done = editor.getByRole("button", { name: "Done", exact: true });
+      await expect(done).toBeEnabled();
+      await activate(done);
       await expect(editor).toBeHidden();
       if (name === "TV keys") await pressBack(page);
       else await activate(page.locator('[data-action="close-management"]'));
