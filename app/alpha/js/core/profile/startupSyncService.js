@@ -24,6 +24,8 @@ import { flushTrackerOutbox } from "../../data/repository/trackerOutbox.js";
 const SYNC_INTERVAL_MS = 120000;
 const ADDON_PUSH_DEBOUNCE_MS = 1000;
 const MAX_PULL_ATTEMPTS = 3;
+// An account that did not answer is asked again sooner than every two minutes.
+const ACCOUNT_RETRY_DELAYS_MS = [4000, 8000, 15000, 30000, 60000];
 const STARTUP_SYNC_PERF_DEBUG = Boolean(globalThis.__NUVIO_DEBUG_STARTUP_PERF__);
 
 function syncNow() {
@@ -178,6 +180,8 @@ export const StartupSyncService = {
   syncRequestedWhileInFlight: false,
   profileScopedSyncEnabled: false,
   addonPushTimer: null,
+  accountRetryTimer: null,
+  accountRetries: 0,
   addonSyncInFlight: null,
   addonSyncWaiters: [],
   unsubscribeAddonChanges: null,
@@ -229,6 +233,9 @@ export const StartupSyncService = {
       clearInterval(this.intervalId);
       this.intervalId = null;
     }
+    clearTimeout(this.accountRetryTimer);
+    this.accountRetryTimer = null;
+    this.accountRetries = 0;
     if (this.addonPushTimer) {
       clearTimeout(this.addonPushTimer);
       this.addonPushTimer = null;
@@ -266,8 +273,29 @@ export const StartupSyncService = {
       if (pendingCriticalHydration?.promise === promise) {
         pendingCriticalHydration = null;
       }
+      this.scheduleAccountRetry();
     });
     return promise;
+  },
+
+  scheduleAccountRetry() {
+    if (LibrarySyncService.getLastPullStatus?.().state !== "error") {
+      this.accountRetries = 0;
+      return;
+    }
+    const delay = ACCOUNT_RETRY_DELAYS_MS[this.accountRetries];
+    if (!this.started || this.accountRetryTimer || !delay) return;
+    this.accountRetries += 1;
+    const generation = lifecycleGeneration;
+    this.accountRetryTimer = setTimeout(async () => {
+      this.accountRetryTimer = null;
+      if (generation !== lifecycleGeneration || !AuthManager.isAuthenticated) return;
+      await this.hydrateCriticalHome().catch(() => null);
+      if (generation === lifecycleGeneration && LibrarySyncService.getLastPullStatus().state === "ok") {
+        void this.requestSyncNow();
+      }
+    }, delay);
+    this.accountRetryTimer?.unref?.();
   },
 
   async requestSyncNow({ pushAfterPull = false, criticalHydration = null } = {}) {

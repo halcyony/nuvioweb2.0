@@ -13,6 +13,8 @@ const TABLE = "tv_addons";
 let lastPullStatus = { state: "idle", count: 0, error: null, at: 0 };
 const pendingLocalSnapshots = new Map();
 
+const pullStatusListeners = new Set();
+
 function recordPullStatus(state, { count = 0, error = null } = {}) {
   lastPullStatus = {
     state,
@@ -20,6 +22,7 @@ function recordPullStatus(state, { count = 0, error = null } = {}) {
     error: error ? String(error.message || error) : null,
     at: Date.now()
   };
+  pullStatusListeners.forEach((listener) => listener(lastPullStatus));
 }
 
 function isMissingResourceError(error) {
@@ -185,6 +188,23 @@ async function restorePendingAddonAdditions(profileId, remoteUrls, context) {
 export const LibrarySyncService = {
   getLastPullStatus() {
     return lastPullStatus;
+  },
+
+  onPullStatus(listener) {
+    pullStatusListeners.add(listener);
+    return () => pullStatusListeners.delete(listener);
+  },
+
+  /**
+   * The account's add-ons were not read yet and this device has none of its
+   * own, so the standard ones stand in for them.
+   */
+  isStandingIn() {
+    return (
+      AuthManager.isAuthenticated &&
+      lastPullStatus.state !== "ok" &&
+      addonRepository.hasOnlyStandardAddons()
+    );
   },
 
   markLocalMutation(profileId = null, mutation = null) {
