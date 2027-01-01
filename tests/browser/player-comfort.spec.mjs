@@ -133,7 +133,10 @@ for (const { name, ...options } of modes) {
       } else {
         // A click right after Done must reach Sources even during gesture cleanup.
         await expect(action("source")).toBeVisible();
-        const { x, y, width, height } = await action("source").boundingBox();
+        // The bar is drawn again now and then; between two drawings there is no box.
+        let box = null;
+        await expect.poll(async () => (box = await action("source").boundingBox())).not.toBeNull();
+        const { x, y, width, height } = box;
         await bar.getByRole("button", { name: "Done" }).click();
         await page.mouse.click(x + width / 2, y + height / 2);
       }
