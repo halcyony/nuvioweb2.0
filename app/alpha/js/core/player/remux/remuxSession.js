@@ -342,7 +342,7 @@ export class RemuxSession {
     return next;
   }
 
-  async appendNow(buffer, bytes) {
+  async appendNow(buffer, bytes, generation = null) {
     if (this.destroyed) throw new StaleError();
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -352,8 +352,10 @@ export class RemuxSession {
         return;
       } catch (error) {
         if (error?.name !== "QuotaExceededError") throw error;
-        await this.evict(buffer, true);
-        if (this.destroyed) throw new StaleError();
+        const madeRoom = await this.evict(buffer, true);
+        // After a jump this piece belongs to the place that was left.
+        if (this.destroyed || (generation !== null && generation !== this.generation)) throw new StaleError();
+        if (madeRoom) continue;
         // Full while there is film to watch is no fault: hold less from now on
         // and wait until some of it has been played.
         const ahead = this.bufferedAheadSeconds;
@@ -389,11 +391,23 @@ export class RemuxSession {
       }
       if (aggressive && buffer.buffered.length) {
         const end = buffer.buffered.end(buffer.buffered.length - 1);
+        // Full, and nothing to show, be it picture or sound: film from before a jump back fills it
+        // further on. It makes room, except for what is being read right now.
+        const filled = this.filledTo.get(buffer) ?? -1;
+        for (let index = buffer.buffered.length - 1; index >= 0 && this.bufferedAheadSeconds < 1; index -= 1) {
+          const from = buffer.buffered.start(index);
+          const to = buffer.buffered.end(index);
+          if (from > time + 0.5 && !(filled > from && filled <= to + 0.5)) {
+            await this.removeNow(buffer, from, to);
+            return true;
+          }
+        }
         if (end > time + BUFFER_AHEAD_SECONDS) await this.removeNow(buffer, time + BUFFER_AHEAD_SECONDS, end);
       }
     } catch (_) {
       // Eviction is best effort.
     }
+    return false;
   }
 
   applyShift(buffer, writer) {
@@ -409,8 +423,9 @@ export class RemuxSession {
         if (generation !== this.generation) throw new StaleError();
         this.applyShift(buffer, writer);
         await this.evict(buffer);
-        await this.appendNow(buffer, segment.bytes);
+        await this.appendNow(buffer, segment.bytes, generation);
       });
+      if (generation !== this.generation) throw new StaleError();
       if (buffer === this.videoBuffer) {
         this.lastVideoDts = segment.lastDts;
         for (const key of segment.keyTimes || []) if (!this.keyTimes.includes(key)) this.keyTimes.push(key);
