@@ -504,3 +504,19 @@ test("7.1 sound keeps both pairs of back channels", () => {
     assert.ok(mixed[side][0] > 0.1 && mixed[1 - side][0] === 0, `channel ${channel}`);
   }
 });
+
+test("44.1 kHz sound in tiny pieces keeps its length, so it stays with the picture", async () => {
+  const log = { encoders: [], configs: [], inputs: [] };
+  const decoder = { decode: () => ({ channelData: [new Float32Array(40).fill(0.5), new Float32Array(40).fill(0.5)], sampleRate: 44100 }), free() {}, errors: 0 };
+  const writer = await createTranscodingWriter({ kind: "audio", codec: "mlpa", timescale: 1000 }, { container: "matroska" }, {
+    loadDecoder: async () => ({ decoder: async () => decoder }),
+    AudioEncoderCtor: fakeEncoderClass(log),
+    AudioDataCtor: FakeAudioData
+  });
+  const samples = Array.from({ length: 4410 }, (_, index) => ({ pts: Math.round((index * 40) / 44.1), data: new Uint8Array(8) }));
+  await writer.push(samples);
+  await writer.flush();
+  const frames = log.inputs.reduce((sum, input) => sum + input.frames, 0);
+  assert.equal(frames, 4 * 48000);
+  writer.close();
+});

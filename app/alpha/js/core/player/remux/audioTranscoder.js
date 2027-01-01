@@ -196,14 +196,13 @@ export function downmixToStereo(channelData, roles = null) {
 }
 
 /** Linear resampling to 48 kHz for the rare 44.1/32 kHz streams. */
-export function resampleTo48k(channel, sampleRate) {
+export function resampleTo48k(channel, sampleRate, length = Math.round((channel.length * TRANSCODE_SAMPLE_RATE) / sampleRate)) {
   if (!sampleRate || sampleRate === TRANSCODE_SAMPLE_RATE) return channel;
-  const length = Math.round((channel.length * TRANSCODE_SAMPLE_RATE) / sampleRate);
   const out = new Float32Array(length);
   const step = sampleRate / TRANSCODE_SAMPLE_RATE;
   for (let index = 0; index < length; index += 1) {
     const position = index * step;
-    const base = Math.floor(position);
+    const base = Math.min(Math.floor(position), channel.length - 1);
     const next = Math.min(base + 1, channel.length - 1);
     const fraction = position - base;
     out[index] = channel[base] * (1 - fraction) + channel[next] * fraction;
@@ -271,6 +270,9 @@ export async function createTranscodingWriter(
   let packets = 0;
   let held = [];
   let heldFrames = 0;
+  let heldRate = 0;
+  let rateFrames = 0;
+  let rateSent = 0;
   let closed = false;
 
   const handleChunk = (chunkEpoch) => (chunk) => {
@@ -342,7 +344,13 @@ export async function createTranscodingWriter(
       sentFrames = 0;
     }
     const roles = AC3_CODECS.has(track.codec) ? channelRoles(frames) : null;
-    const stereo = downmixToStereo(decoded.channelData, roles).map((channel) => resampleTo48k(channel, decoded.sampleRate));
+    if (heldRate !== decoded.sampleRate) {
+      encodeHeld();
+      heldRate = decoded.sampleRate;
+      rateFrames = 0;
+      rateSent = 0;
+    }
+    const stereo = downmixToStereo(decoded.channelData, roles);
     held.push(stereo);
     heldFrames += stereo[0].length;
     if (heldFrames >= ENCODE_UNITS) encodeHeld();
@@ -350,16 +358,21 @@ export async function createTranscodingWriter(
 
   const encodeHeld = () => {
     if (!heldFrames) return;
-    const numberOfFrames = heldFrames;
-    const planar = new Float32Array(numberOfFrames * 2);
+    const sides = [new Float32Array(heldFrames), new Float32Array(heldFrames)];
     let position = 0;
-    for (const [left, right] of held) {
-      planar.set(left, position);
-      planar.set(right, numberOfFrames + position);
-      position += left.length;
+    for (const stereo of held) {
+      sides.forEach((side, index) => side.set(stereo[index], position));
+      position += stereo[0].length;
     }
+    // Counted from the start at this rate: rounding each piece by itself would
+    // let 44.1 kHz sound drift away from the picture.
+    rateFrames += heldFrames;
+    const numberOfFrames = Math.round((rateFrames * TRANSCODE_SAMPLE_RATE) / heldRate) - rateSent;
+    rateSent += numberOfFrames;
     held = [];
     heldFrames = 0;
+    const planar = new Float32Array(numberOfFrames * 2);
+    sides.forEach((side, index) => planar.set(resampleTo48k(side, heldRate, numberOfFrames), index * numberOfFrames));
     const audioData = new AudioDataCtor({
       format: "f32-planar",
       sampleRate: TRANSCODE_SAMPLE_RATE,
@@ -417,6 +430,7 @@ export async function createTranscodingWriter(
       packets = 0;
       held = [];
       heldFrames = 0;
+      heldRate = 0;
       failure = null;
       freshDecoderNeeded = true;
       if (closed) return;
