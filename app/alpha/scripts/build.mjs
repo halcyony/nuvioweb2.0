@@ -256,6 +256,18 @@ async function runBuild() {
       path.join(distDir, "assets", "libs", "decode-eac3.LICENSE.ffmpeg")
     );
 
+    // A page of its own that tries the page player on a phone (/check/).
+    await cp(path.join(rootDir, "check"), path.join(distDir, "check"), { recursive: true });
+    await build({
+      entryPoints: [path.join(rootDir, "check", "check.js")],
+      outfile: path.join(distDir, "check", "check.js"),
+      allowOverwrite: true,
+      bundle: true,
+      minify: !debugBundle,
+      format: "esm",
+      target: [...esbuildTargets]
+    });
+
     const { chunks, initialChunks } = await buildBundle();
     await buildPluginWorkerBundle();
 
