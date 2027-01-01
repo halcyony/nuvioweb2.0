@@ -16,7 +16,7 @@ import {
   isQuietAddon,
   rememberQuietAddons
 } from "./missingAddons.js";
-import { focusHomeNotice, renderHomeLine, renderHomeNotice, resolveHomeNotice } from "./homeNotice.js";
+import { focusHomeNotice, renderHomeLine, renderHomeNotice, renderProgressLine, resolveHomeNotice } from "./homeNotice.js";
 import { catalogRepository } from "../../../data/repository/catalogRepository.js";
 import { watchProgressRepository } from "../../../data/repository/watchProgressRepository.js";
 import { watchedItemsRepository } from "../../../data/repository/watchedItemsRepository.js";
@@ -50,6 +50,7 @@ import {
 import { metaRepository } from "../../../data/repository/metaRepository.js";
 import { mdbListRepository } from "../../../data/repository/mdbListRepository.js";
 import { ProfileManager } from "../../../core/profile/profileManager.js";
+import { getWatchProgressPullState, onWatchProgressPullState } from "../../../core/profile/watchProgressPullState.js";
 import { StartupSyncService } from "../../../core/profile/startupSyncService.js";
 import { AvatarRepository } from "../../../data/remote/supabase/avatarRepository.js";
 import { resolveBrowserProfileAvatar } from "../../../core/profile/browserProfileAvatarCache.js";
@@ -9420,6 +9421,9 @@ export const HomeScreen = {
       this.unsubscribeWatchProgressStoreChanges =
         WatchProgressStore.subscribe(handleWatchProgressChange);
     }
+    this.unsubscribeProgressPullState ??= onWatchProgressPullState(() => {
+      if (Router.getCurrent() === "home") this.requestBackgroundRender();
+    });
     const handleWatchedItemsChange = (change) => {
       const { reason, authoritative, item } = change || {};
       if (
@@ -11011,7 +11015,10 @@ export const HomeScreen = {
     const lineNames = (this.homeMissingAddons?.lineNames || []).filter((name) => !isNoticeDismissed([name]));
     const homeNoticeMarkup =
       renderHomeNotice(homeNotice, { t, escapeHtml }) ||
-      (Platform.isBrowser() ? renderHomeLine(lineNames, { t, escapeHtml }) : "");
+      (Platform.isBrowser()
+        ? (!continueWatchingRows.main.length && renderProgressLine(getWatchProgressPullState(), { t, escapeHtml })) ||
+          renderHomeLine(lineNames, { t, escapeHtml })
+        : "");
 
     const routeEnterClass = this.homeRouteEnterPending
       ? this.pendingCollectionRouteReturnAnimation
@@ -13523,6 +13530,8 @@ export const HomeScreen = {
       this.unsubscribeWatchProgressStoreChanges();
       this.unsubscribeWatchProgressStoreChanges = null;
     }
+    this.unsubscribeProgressPullState?.();
+    this.unsubscribeProgressPullState = null;
     if (this.unsubscribeWatchedItemsStoreChanges) {
       this.unsubscribeWatchedItemsStoreChanges();
       this.unsubscribeWatchedItemsStoreChanges = null;
