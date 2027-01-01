@@ -118,8 +118,18 @@ jobs:
       - name: Tap through the app
         run: |
           sudo safaridriver --enable
-          safaridriver -p 5555 > /tmp/driver.log 2>&1 &
-          # Safari has to have been open once before its driver finds it.
-          xcrun simctl openurl "$PHONE" "http://localhost:5555/status" || sleep 30
-          sleep 20
-          node tests/safari/phone.mjs http://localhost:5555
+          # Safari has to have been open once before its driver finds it, and a
+          # phone that has just started can keep the driver waiting too long.
+          for attempt in 1 2 3; do
+            xcrun simctl openurl "$PHONE" "http://localhost:5555/status" || true
+            sleep 30
+            safaridriver -p 5555 > /tmp/driver.log 2>&1 &
+            driver=$!
+            sleep 3
+            code=0
+            node tests/safari/phone.mjs http://localhost:5555 || code=$?
+            [ "$code" = 2 ] || exit "$code"
+            kill "$driver"
+            xcrun simctl terminate "$PHONE" com.apple.mobilesafari || true
+          done
+          exit 1

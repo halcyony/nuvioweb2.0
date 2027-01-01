@@ -174,8 +174,8 @@ async function phoneDriver(base) {
     return value;
   };
   const open = () => call("POST", "/session", { capabilities: { alwaysMatch: { browserName: "Safari", platformName: "iOS", "safari:useSimulator": true, "safari:deviceUDID": process.env.PHONE } } });
-  // A phone that has just started can keep the driver waiting.
-  const { sessionId } = await open().catch(() => wait(20000).then(open)).catch(() => wait(20000).then(open));
+  // Exit 2: no session. The workflow starts the driver and Safari again.
+  const { sessionId } = await open().catch((error) => (console.log(String(error)), process.exit(2)));
   const at = `/session/${sessionId}`;
   return {
     open: (url) => call("POST", `${at}/url`, { url }),
