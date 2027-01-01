@@ -2,13 +2,18 @@ import { createServer } from "node:http";
 import webpush from "web-push";
 
 const TOKEN_PATTERN = /^[a-f0-9]{32}$/i;
-// A report is written when the player reports back and collected seconds later.
-const REPORT_TTL_MS = 10 * 60 * 1000;
+// A report is written when the player reports back and collected when the app is
+// opened again: seconds later, or the next morning.
+const REPORT_TTL_MS = 24 * 60 * 60 * 1000;
+// The answer can get lost on its way to a phone that is just waking up, and the
+// app asks a few times. So a collected report stays for those tries.
+const COLLECTED_TTL_MS = 2 * 60 * 1000;
 // A Push binding is made when the player is launched and used when it reports,
 // so it has to outlive the playback, not the collection. Same window as the
 // client's handoff.
 const BINDING_TTL_MS = 6 * 60 * 60 * 1000;
-const MAX_RECORDS = 500;
+const MAX_RECORDS = 5000;
+const MAX_BINDINGS = 500;
 const MAX_VALUE = 1_000_000_000;
 
 function json(response, status, payload) {
@@ -86,7 +91,7 @@ function validPosition(position, duration) {
   return position <= duration * 1.1 + 60;
 }
 
-export function createExternalReturnStore({ now = () => Date.now(), ttlMs = REPORT_TTL_MS, bindingTtlMs = BINDING_TTL_MS, maxRecords = MAX_RECORDS } = {}) {
+export function createExternalReturnStore({ now = () => Date.now(), ttlMs = REPORT_TTL_MS, bindingTtlMs = BINDING_TTL_MS, maxRecords = MAX_RECORDS, maxBindings = MAX_BINDINGS, collectedTtlMs = COLLECTED_TTL_MS } = {}) {
   const records = new Map();
   const bindings = new Map();
   const cleanup = () => {
@@ -110,8 +115,8 @@ export function createExternalReturnStore({ now = () => Date.now(), ttlMs = REPO
       cleanup();
       const record = records.get(token);
       if (!record) return null;
-      records.delete(token);
-      return record;
+      record.expiresAt = Math.min(record.expiresAt, now() + collectedTtlMs);
+      return { ...record, ageSeconds: Math.max(0, Math.round((now() - record.createdAt) / 1000)) };
     },
     size() {
       cleanup();
@@ -119,7 +124,7 @@ export function createExternalReturnStore({ now = () => Date.now(), ttlMs = REPO
     }
     ,bind(token, subscription) {
       cleanup(); if (!isValidToken(token) || !subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) return false;
-      while (bindings.size >= maxRecords) bindings.delete(bindings.keys().next().value);
+      while (bindings.size >= maxBindings) bindings.delete(bindings.keys().next().value);
       bindings.set(token, { subscription, expiresAt: now() + bindingTtlMs }); return true;
     },
     takeBinding(token) { cleanup(); const binding = bindings.get(token); bindings.delete(token); return binding?.subscription || null; }
@@ -179,7 +184,7 @@ export function createExternalReturnHandler({ store = createExternalReturnStore(
         return;
       }
       const report = store.take(token);
-      json(response, 200, report ? { found: true, outcome: report.outcome, provider: report.provider, sourceOutcome: report.sourceOutcome, position: report.position, duration: report.duration, progress: report.progress, parameterNames: report.parameterNames } : { found: false });
+      json(response, 200, report ? { found: true, outcome: report.outcome, provider: report.provider, sourceOutcome: report.sourceOutcome, position: report.position, duration: report.duration, progress: report.progress, ageSeconds: report.ageSeconds, parameterNames: report.parameterNames } : { found: false });
       return;
     }
     if (request.method !== "GET") {
@@ -193,6 +198,8 @@ export function createExternalReturnHandler({ store = createExternalReturnStore(
       : outcome;
     const position = readOptionalNumber(url.searchParams, "position");
     const duration = readOptionalNumber(url.searchParams, "duration");
+    // A player that does not know the length may say 0.
+    if (duration.value === 0) duration.value = null;
     const progress = readOptionalNumber(url.searchParams, "progress");
     if (!["finished", "stopped"].includes(outcome) || !provider || position.invalid || duration.invalid || progress.invalid || (progress.present && progress.value > 1) || !validPosition(position.value, duration.value)) {
       returnPage(response, 400, { error: "This playback report could not be accepted." });
@@ -222,6 +229,6 @@ export function createExternalReturnHandler({ store = createExternalReturnStore(
   };
 }
 
-export function createExternalReturnServer(options = {}) {
-  return createServer(createExternalReturnHandler(options));
+export function createExternalReturnServer({ maxHeaderSize, ...options } = {}) {
+  return createServer(maxHeaderSize ? { maxHeaderSize } : {}, createExternalReturnHandler(options));
 }

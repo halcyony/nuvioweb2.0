@@ -2687,7 +2687,8 @@ export const PlayerController = {
     handoff,
     outcome,
     positionSeconds = null,
-    durationSeconds = null
+    durationSeconds = null,
+    ageSeconds = 0
   } = {}) {
     const context = handoff?.progressContext;
     if (!context?.itemId || !["finished", "stopped"].includes(outcome)) {
@@ -2710,12 +2711,17 @@ export const PlayerController = {
     if (durationMs > 0 && reportedPositionMs > durationMs * 1.1 + 60000) {
       return false;
     }
+    // Fetched long after the player stopped: what was watched since then, here or
+    // on another device, is the newer place.
+    const stoppedAt = Number(ageSeconds) > 60 ? Date.now() - Number(ageSeconds) * 1000 : 0;
+    if (stoppedAt && watchProgressRepository.hasProgressSince?.(context, stoppedAt)) return true;
     if (outcome === "finished") {
       return PlayerController.completePlayback.call(this, context, { externalAuthoritative: true });
     }
     if (reportedPositionMs <= 0) return false;
     const applied = await this.flushProgress(reportedPositionMs, durationMs, false, context, {
-      externalAuthoritative: true
+      externalAuthoritative: true,
+      ...(stoppedAt ? { savedAt: stoppedAt } : {})
     });
     if (applied) {
       this.acceptExternalPlaybackProgress?.(context, reportedPositionMs, durationMs);
@@ -2735,7 +2741,7 @@ export const PlayerController = {
     durationMs,
     clear = false,
     context = null,
-    { allowCloudSync = true, externalAuthoritative = false, ended = false } = {}
+    { allowCloudSync = true, externalAuthoritative = false, ended = false, savedAt = 0 } = {}
   ) {
     const active = context || this.createProgressContext();
     if (!active?.itemId) {
@@ -2812,7 +2818,8 @@ export const PlayerController = {
         // source instead of reopening the stream picker.
         streamIdentity: active.streamIdentity || null,
         positionMs: Math.max(0, Math.trunc(safePosition)),
-        durationMs: hasFiniteDuration ? Math.max(0, Math.trunc(safeDuration)) : 0
+        durationMs: hasFiniteDuration ? Math.max(0, Math.trunc(safeDuration)) : 0,
+        ...(savedAt ? { updatedAt: savedAt } : {})
       },
       { authoritative: externalAuthoritative }
     );

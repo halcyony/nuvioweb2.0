@@ -9,7 +9,7 @@ const TOKEN_BYTES = 16;
 // deleted as stale on return, and the report waiting on the relay was never
 // asked for -- which is why a short watch saved its progress and a long one
 // silently did not. Six hours outlasts anything worth sitting through.
-const HANDOFF_TTL_MS = 6 * 60 * 60 * 1000;
+const HANDOFF_TTL_MS = 30 * 60 * 60 * 1000;
 // A report is written by a callback page in a separate browser context. Give
 // that page a small, bounded window to finish before asking the user instead.
 const FOREGROUND_RETRY_DELAYS_MS = [0, 500, 1000, 2000];
@@ -237,7 +237,7 @@ function updatePendingHandoff(handoff, patch, runtime = globalThis) {
 
 function normalizeReport(report) {
   if (!report?.found || !["finished", "stopped"].includes(report.outcome)) return null;
-  const finite = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
+  const finite = (value) => (value != null && Number.isFinite(Number(value)) ? Number(value) : null);
   return {
     outcome: report.outcome,
     provider: String(report.provider || ""),
@@ -249,6 +249,7 @@ function normalizeReport(report) {
     positionSeconds: finite(report.position),
     durationSeconds: finite(report.duration),
     progressFraction: finite(report.progress),
+    ageSeconds: Math.max(0, finite(report.ageSeconds) || 0),
     parameterNames: Array.isArray(report.parameterNames) ? report.parameterNames.map(String) : []
   };
 }

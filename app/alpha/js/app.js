@@ -523,7 +523,8 @@ async function applyExternalPlaybackReportForProvider(report) {
       // previously completed item; retain the official value until a
       // reproducible device signal can distinguish that edge case.
       positionSeconds: report.positionSeconds,
-      durationSeconds: knownDurationSeconds
+      durationSeconds: knownDurationSeconds,
+      ageSeconds: report.ageSeconds
     });
   }
   if (provider === "lenna" && canBorrowKnownDuration(report, knownDurationSeconds)) {
@@ -531,7 +532,8 @@ async function applyExternalPlaybackReportForProvider(report) {
       handoff: report.handoff,
       outcome: "stopped",
       positionSeconds: report.positionSeconds,
-      durationSeconds: knownDurationSeconds
+      durationSeconds: knownDurationSeconds,
+      ageSeconds: report.ageSeconds
     });
   }
   if (provider === "vlc") return false;

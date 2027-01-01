@@ -55,8 +55,9 @@ test("npm serve handles one-time external return reports without logging stream 
     assert.equal(page.includes("secret.example"), false);
 
     const collected = await fetch(`${baseUrl}/api/external-return/collect/${token}`);
-    assert.deepEqual(await collected.json(), { found: true, outcome: "stopped", provider: "outplayer", sourceOutcome: "stopped", position: 30, duration: 60, progress: null, parameterNames: ["position", "duration"] });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/external-return/collect/${token}`)).json(), { found: false });
+    assert.deepEqual(await collected.json(), { found: true, outcome: "stopped", provider: "outplayer", sourceOutcome: "stopped", position: 30, duration: 60, progress: null, ageSeconds: 0, parameterNames: ["position", "duration"] });
+    // A lost answer can be asked for again.
+    assert.equal((await (await fetch(`${baseUrl}/api/external-return/collect/${token}`)).json()).found, true);
 
     const finishedToken = "11111111111111111111111111111111";
     const finished = await fetch(`${baseUrl}/api/external-return/report/${finishedToken}?outcome=stopped&provider=outplayer&sourceOutcome=finished`);
@@ -69,6 +70,7 @@ test("npm serve handles one-time external return reports without logging stream 
       position: null,
       duration: null,
       progress: null,
+      ageSeconds: 0,
       parameterNames: []
     });
 

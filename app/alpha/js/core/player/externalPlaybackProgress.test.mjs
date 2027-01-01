@@ -276,3 +276,18 @@ test("a duration that is reported as zero is still refused, because that claims 
     false
   );
 });
+
+test("a report collected the next morning keeps the time the player stopped, and never beats a newer place", async (t) => {
+  const { watchProgressRepository } = await import("../../data/repository/watchProgressRepository.js");
+  const calls = [];
+  const controller = { flushProgress: async (...args) => { calls.push(args); return true; } };
+  const report = { handoff, outcome: "stopped", positionSeconds: 60, durationSeconds: 120, ageSeconds: 9 * 3600 };
+  let since;
+  const watched = t.mock.method(watchProgressRepository, "hasProgressSince", (_, when) => { since = when; return false; });
+  assert.equal(await PlayerController.applyExternalPlaybackReport.call(controller, report), true);
+  assert.ok(Math.abs(Date.now() - 9 * 3600 * 1000 - since) < 5000);
+  assert.equal(calls[0][4].savedAt, since);
+  watched.mock.mockImplementation(() => true);
+  assert.equal(await PlayerController.applyExternalPlaybackReport.call(controller, report), true);
+  assert.equal(calls.length, 1);
+});

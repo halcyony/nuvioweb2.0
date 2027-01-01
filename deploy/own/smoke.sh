@@ -16,5 +16,10 @@ curl -fsSI $at/ | grep -qi "^content-security-policy:" || fail headers
 # Settings are written in base64.
 curl -fsS $at/nuvio.env.js | grep -qF "$(printf %s https://account.example | base64)" || fail settings
 curl -fsS $at/api/external-return/health | grep -q '"ok":true' || fail helper
+# A player adds the whole address it played to its report.
+token=0123456789abcdef0123456789abcdef
+long=$(printf 'x%.0s' $(seq 17000))
+curl -fsS -o /dev/null "$at/api/external-return/report/$token?outcome=stopped&provider=infuse&position=1200&lastPlayedUrl=$long" || fail "long report"
+curl -fsS "$at/api/external-return/collect/$token" | grep -q '"position":1200' || fail collect
 [ "$(curl -s -o /dev/null -w '%{http_code}' $at/tmdb/3/movie/11)" = 404 ] || fail "tmdb without a key"
 echo "ok $3"
