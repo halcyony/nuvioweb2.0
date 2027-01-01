@@ -290,7 +290,7 @@ test.describe("Sleep timer", () => {
   });
 
   test.describe("on a phone", () => {
-    test.use({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true });
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     test("it can be set from the more menu", async ({ page, context }) => {
       test.setTimeout(60000);
       await withClock(context);
@@ -315,11 +315,12 @@ test.describe("Sleep timer", () => {
       await ahead(page, 14.7);
       await expect(notice(page)).toBeVisible();
       await expect(sleep).toHaveText("Sleep 1 min");
+      const { x, y, width, height } = await sleep.boundingBox();
       await page.touchscreen.tap(190, 420);
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
       await expect(notice(page)).toHaveCount(0);
-      await page.waitForTimeout(700);
+      await expect(sleep).toHaveText(/30 min/);
       expect((await video(page)).paused).toBe(false);
-      await expect(sleep).toHaveText(/15 min/);
     });
   });
 });

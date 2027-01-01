@@ -2096,12 +2096,19 @@ function isRemoteBackKey(event) {
 }
 
 function swallowRestOfTap() {
+  const cleanup = () => {
+    clearTimeout(timer);
+    REST_OF_TAP.forEach((type) => window.removeEventListener(type, swallow, true));
+    window.removeEventListener("pointerdown", cleanup, true);
+  };
   const swallow = (event) => {
     if (event.cancelable) event.preventDefault();
     event.stopImmediatePropagation();
+    if (event.type === "click") cleanup();
   };
+  const timer = setTimeout(cleanup, 500);
   REST_OF_TAP.forEach((type) => window.addEventListener(type, swallow, { capture: true, passive: false }));
-  setTimeout(() => REST_OF_TAP.forEach((type) => window.removeEventListener(type, swallow, true)), 500);
+  window.addEventListener("pointerdown", cleanup, { capture: true, once: true });
 }
 
 export const PlayerScreen = {
@@ -5333,6 +5340,7 @@ export const PlayerScreen = {
     }
     const blockedSelector = [
       ".player-tap-to-start",
+      ".player-ear-bar",
       "[data-player-desktop-back]",
       ".player-controls-top",
       ".player-controls-bottom",
@@ -13551,33 +13559,28 @@ export const PlayerScreen = {
         <button type="button" tabindex="-1" data-ear="done">${escapeHtml(t("subtitle_by_ear_done", {}, "Done"))}</button>
       </div>`;
     root.appendChild(bar);
-    const press = (kind) => {
+    bar.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.isPrimary === false) return;
+      // Sample the playhead as the button goes down.
+      this.noteSubtitleEar(event.target.closest?.("[data-ear]")?.dataset.ear);
+    });
+    bar.querySelector('[data-ear="done"]').addEventListener("click", () => this.closeSubtitleEarBar());
+    this.subtitleEarHandler = (event) => {
+      const kind = { ArrowLeft: "heard", ArrowRight: "saw", Enter: "done" }[event.key] ||
+        (isRemoteBackKey(event) ? "done" : "");
+      if (!kind) return;
       if (kind === "done") this.closeSubtitleEarBar();
       else this.noteSubtitleEar(kind);
-    };
-    this.subtitleEarHandler = (event) => {
-      if (event.type === "pointerdown") {
-        if (!bar.contains(event.target)) return;
-        // On the way down, not on release: the moment is what counts.
-        swallowRestOfTap();
-        press(event.target.closest?.("[data-ear]")?.dataset.ear);
-      } else {
-        const kind =
-          { ArrowLeft: "heard", ArrowRight: "saw", Enter: "done" }[event.key] ||
-          (isRemoteBackKey(event) ? "done" : "");
-        if (!kind) return;
-        press(kind);
-      }
       event.preventDefault();
       event.stopImmediatePropagation();
     };
-    for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, this.subtitleEarHandler, true);
+    window.addEventListener("keydown", this.subtitleEarHandler, true);
     this.renderSubtitleEarHint();
   },
 
   closeSubtitleEarBar() {
     if (this.subtitleEarHandler) {
-      for (const type of ["keydown", "pointerdown"]) window.removeEventListener(type, this.subtitleEarHandler, true);
+      window.removeEventListener("keydown", this.subtitleEarHandler, true);
       this.subtitleEarHandler = null;
     }
     this.uiRefs?.aspectToast?.parentElement?.querySelector(".player-ear-bar")?.remove();
