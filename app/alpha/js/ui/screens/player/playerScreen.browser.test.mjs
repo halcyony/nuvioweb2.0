@@ -2,6 +2,7 @@ import vm from "node:vm";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { createSleepTimer } from "../../../core/player/sleepTimer.js";
 
 const playerScreenUrl = new URL("./playerScreen.js", import.meta.url);
 const desktopCssUrl = new URL("../../../../css/desktop.css", import.meta.url);
@@ -228,4 +229,137 @@ test("the Stopped at… picker has a runtime slider and starts at the last known
   assert.match(source, /slider\.max = String\(Math\.floor\(manualDurationMs \/ 1000\)\);/);
   assert.match(source, /handoff\.startingPositionMs/);
   assert.match(componentsCss, /\.desktop-external-player-time-slider \{[\s\S]*?min-height: 44px;/);
+});
+
+const sleepTimerScreenSource = readFile(playerScreenUrl, "utf8");
+async function loadSleepTimerMethods(names, globals) {
+  const source = await sleepTimerScreenSource;
+  const methods = names.map((name) => {
+    const start = source.indexOf(`  ${name}(`);
+    assert.notEqual(start, -1);
+    const end = source.indexOf("\n  }", start);
+    return source.slice(start, end + 4);
+  });
+  return vm.runInNewContext(`({${methods.join(",")}})`, globals);
+}
+
+for (const action of ["timer expiry", "sleep after episode"]) {
+  test(`a next episode waiting to save progress is cancelled by ${action}`, async () => {
+    let now = 0;
+    const timer = createSleepTimer({ now: () => now, every: () => 1, stop: () => {} });
+    let finishSaving;
+    const saved = new Promise((resolve) => { finishSaving = resolve; });
+    const launches = [];
+    const screen = await loadSleepTimerMethods([
+      "async startNextEpisodeFromSources", "isNextEpisodeLaunchActive", "cancelNextEpisodeLaunch",
+      "resetNextEpisodeLaunchPresentation", "fallAsleep", "stepSleepTimer",
+      "async playNextEpisode", "async handlePlaybackEnded"
+    ], {
+      Router: { getCurrent: () => "player", navigate: (...args) => launches.push(args) },
+      PlayerController: { flushCurrentProgress: () => saved },
+      PlayerSettingsStore: { get: () => ({ autoplayNextEpisode: true }) },
+      TrackingScrobbleService: { isEnabled: () => false },
+      clearPlaybackRestart() {},
+      shouldEnterStillWatchingPrompt: () => false,
+      SleepTimer: timer,
+      normalizeItemType: (type) => type,
+      t: (_key, _args, fallback) => fallback
+    });
+    Object.assign(screen, {
+      params: { itemId: "show", itemType: "series" },
+      buildDetailRouteParamsFromPlayer: () => ({}),
+      episodes: [],
+      clearPlaybackStallGuard() {},
+      releaseStartupAudioGate() {},
+      startsNextEpisodeByItself: () => true,
+      hasPlaybackReachedNaturalEnd: () => true,
+      resolveNextEpisodeInfo: () => ({ videoId: "episode-2" }),
+      renderControlButtons() {},
+      resetControlsAutoHide() {},
+      renderNextEpisodeCard() {},
+      togglePause() { this.paused = true; },
+      showAspectToast() {},
+      showSleepNotice() {},
+      syncSleepTimerLabel() {}
+    });
+    screen.stepSleepTimer();
+    const launch = screen.handlePlaybackEnded();
+    if (action === "timer expiry") {
+      now = 15 * 60000;
+      timer.tick();
+      assert.equal(screen.paused, true);
+    } else {
+      for (let i = 0; i < 5; i += 1) screen.stepSleepTimer();
+      assert.equal(timer.endsWithEpisode, true);
+    }
+    finishSaving();
+    await launch;
+    assert.equal(launches.length, 0);
+  });
+}
+
+test("leaving for sources clears the sleep timer before another player can open", async () => {
+  const timer = createSleepTimer({ every: () => 1, stop: () => {} });
+  timer.next();
+  const screen = await loadSleepTimerMethods(["cleanup"], {
+    SleepTimer: timer,
+    clearPlaybackRestart() {},
+    PlayerController: { stop() {} },
+    console: { warn() {} }
+  });
+  // Even a cleanup that takes the best-effort error path must end the timer.
+  Object.assign(screen, {
+    showSleepNotice() {},
+    closeSubtitleEarBar() {},
+    releaseOfflineObjectUrl() { throw new Error("fixture teardown failure"); }
+  });
+  screen.cleanup();
+  assert.equal(timer.choice, "off");
+});
+
+test("the visible timer label and the phone button's accessible name update together", async () => {
+  const label = { textContent: "Sleep 15 min" };
+  const attributes = new Map([["aria-label", "Sleep timer: Sleep 15 min"]]);
+  const button = {
+    title: "Sleep timer",
+    hasAttribute: (name) => attributes.has(name),
+    setAttribute: (name, value) => attributes.set(name, value)
+  };
+  const screen = await loadSleepTimerMethods(["syncSleepTimerLabel"], {
+    t: (_key, _args, fallback) => fallback
+  });
+  label.parentElement = button;
+  screen.getSleepTimerLabel = () => "Sleep 1 min";
+  screen.uiRefs = { aspectToast: { parentElement: {
+    querySelectorAll: () => [label]
+  } } };
+  screen.syncSleepTimerLabel();
+  assert.equal(label.textContent, "Sleep 1 min");
+  assert.equal(attributes.get("aria-label"), "Sleep timer: Sleep 1 min");
+});
+
+test("the timer stays armed only while the episode handoff is active", async () => {
+  let now = 0;
+  let route = "player";
+  const stream = { startingByItself: true };
+  const router = { getCurrent: () => route, getCurrentScreen: () => stream, currentParams: {} };
+  const timer = createSleepTimer({ now: () => now, every: () => 1, stop: () => {} });
+  const screen = await loadSleepTimerMethods(["stepSleepTimer", "fallAsleep"], {
+    Router: router, SleepTimer: timer, normalizeItemType: (type) => type
+  });
+  Object.assign(screen, {
+    sleepHandoff: router.currentParams,
+    renderControlButtons() {},
+    resetControlsAutoHide() {},
+    showSleepNotice() {},
+    syncSleepTimerLabel() {}
+  });
+  screen.stepSleepTimer();
+  route = "stream";
+  now = 20 * 60000;
+  timer.tick();
+  assert.equal(timer.choice, 15);
+  stream.startingByItself = false;
+  timer.tick();
+  assert.equal(timer.choice, "off");
 });
