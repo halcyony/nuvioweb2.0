@@ -413,3 +413,45 @@ test("a saved place is read from there, not from the start of the film", async (
   const early = read.filter((start) => start > FILM.length * 0.1 && start < FILM.length * 0.6);
   expect(early).toEqual([]);
 });
+
+test("fingers work the picture as in the Nuvio app", async ({ page, context }) => {
+  await serveCopies(context, () => 0);
+  await start(page, context, [nzb("first")]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(1);
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 300 }] });
+  const tap = async (x, times = 1) => {
+    for (let i = 0; i < times; i += 1) {
+      await touch("touchStart", x);
+      await touch("touchEnd");
+    }
+  };
+  const film = () => page.locator("#videoPlayer").evaluate((video) => ({ time: video.currentTime, paused: video.paused }));
+  const controls = page.locator("#player .player-controls-overlay");
+  await expect(controls).toHaveClass(/hidden/, { timeout: 10000 });
+
+  await tap(196);
+  await expect(controls).not.toHaveClass(/hidden/);
+  await tap(196);
+  await expect(controls).toHaveClass(/hidden/, { timeout: 1500 });
+  expect((await film()).paused).toBe(false);
+
+  await tap(196, 2);
+  await expect.poll(async () => (await film()).paused).toBe(true);
+  // Long enough for the title card that covers a paused film.
+  await page.waitForTimeout(7000);
+  await page.screenshot({ path: "test-results/paused.png" });
+  await tap(196, 2);
+  await expect.poll(async () => (await film()).paused).toBe(false);
+
+  let before = (await film()).time;
+  await tap(330, 2);
+  await expect.poll(async () => (await film()).time - before).toBeGreaterThan(9);
+  before = (await film()).time;
+  await touch("touchStart", 300);
+  for (const x of [270, 240, 210, 180]) await touch("touchMove", x);
+  await expect(page.locator("#playerGestureFeedback")).toContainText(/\(−0:1\d\)/);
+  await touch("touchEnd");
+  await expect.poll(async () => before - (await film()).time).toBeGreaterThan(Math.min(12, before - 4));
+  expect((await film()).paused).toBe(false);
+});
