@@ -59,3 +59,15 @@ test("a show's page is there at once, and Play waits for its episodes", async ({
   answer();
   await expect.poll(() => asked.some((path) => path.startsWith("/stream/series/tt9000002:1:1") || path.startsWith("/stream/series/tt9000002%3A1%3A1"))).toBe(true);
 });
+
+test("leaving the early page for the sources and going back shows the film, not Home", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { answer } = await open(page, context, film);
+  await page.locator('#detail button[data-action="playDefault"]').click();
+  await expect(page.locator("#stream")).toBeVisible();
+  await page.waitForTimeout(500);
+  answer();
+  await page.goBack();
+  await expect(page.locator("#detail")).toBeVisible();
+  await expect(page.locator("#detail")).toContainText("A Slow Film");
+});

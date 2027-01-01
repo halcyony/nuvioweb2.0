@@ -2085,7 +2085,12 @@ export const MetaDetailsScreen = {
     `;
     }
 
-    await this.loadDetail();
+    // The page counts as opened once it can be used: the router writes its entry
+    // in the history after this, and Play may be pressed before all is loaded.
+    const shownEarly = new Promise((resolve) => (this.onShownEarly = resolve));
+    const loading = this.loadDetail();
+    loading.catch((error) => console.warn("Detail failed to load", error));
+    await Promise.race([loading, shownEarly]);
   },
 
   async loadDetail(options = {}) {
@@ -2521,7 +2526,7 @@ export const MetaDetailsScreen = {
    */
   async showKnownMeta({ itemId, sourceItemId, itemType, metaPromise, ownPromise, token }) {
     if (!Platform.isBrowser() || !this.isLoadingDetail || this.routeHandoffPending || isBrowserOfflineNow()) return null;
-    const known = knownMeta(sourceItemId) || knownMeta(itemId);
+    const known = knownMeta(itemType, sourceItemId) || knownMeta(itemType, itemId);
     if (!known) return null;
     const own = await ownPromise.catch(() => null);
     const answered = await Promise.race([
@@ -2553,6 +2558,7 @@ export const MetaDetailsScreen = {
     this.applyDetailBackdrop(meta);
     this.isLoadingDetail = false;
     void this.refreshCurrentLibraryMembership();
+    this.onShownEarly?.();
     return meta;
   },
 
