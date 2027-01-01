@@ -1,7 +1,7 @@
 # Unversioned filenames must revalidate; do not mark them immutable.
 #
 # Content-Security-Policy (issue #224). No inline script anywhere: boot checks
-# live in boot-guard.js and image fallbacks in js/ui/imageFallback.js.
+# live in start-guard.js and image fallbacks in js/ui/imageFallback.js.
 #   script-src   own files; 'wasm-unsafe-eval' for the bitmap subtitle decoder;
 #                the two pinned CDN fallbacks of the streaming libraries.
 #   style-src    'unsafe-inline' because templates set style="" attributes.

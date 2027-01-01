@@ -8,7 +8,7 @@ const DEFAULT_LOCALE_ASSETS = LOCALE_ASSETS.filter((entry) => /^\.\/res\/values\
 const APP_CHUNKS = __NUVIO_APP_CHUNKS__;
 const APP_SHELL = [
   "./index.html",
-  "./boot-guard.js",
+  "./start-guard.js",
   "./app.bundle.js",
   "./css/base.css",
   "./css/components.css",
@@ -306,16 +306,20 @@ self.addEventListener("fetch", (event) => {
   // goes to the network as if there were no worker.
   if (!APP_SHELL_PATHS.has(url.pathname) && !LOCALE_PATHS.has(url.pathname)) return;
   event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response.ok) {
-          // Clone now: once the page starts reading the body it can't be copied.
-          const copy = response.clone();
-          void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
-    })
+    // This build's own files only. A file of another build, saved under this
+    // one's name or found in another cache, asks for parts that no longer exist,
+    // and then the app does not start, however often it is loaded again.
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(request, { ignoreSearch: true }).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response.ok && LOCALE_PATHS.has(url.pathname)) {
+            // Clone now: once the page starts reading the body it can't be copied.
+            void cache.put(request, response.clone());
+          }
+          return response;
+        });
+      })
+    )
   );
 });

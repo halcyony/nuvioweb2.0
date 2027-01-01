@@ -23,7 +23,7 @@ test("the script is built for LG's oldest supported browser", () => {
 });
 
 test("boot-guard fills in the functions Chromium 68 lacks", async () => {
-  const source = await readFile(new URL("../boot-guard.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../start-guard.js", import.meta.url), "utf8");
   const sandbox = { document: { addEventListener() {} }, addEventListener() {}, navigator: {} };
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
