@@ -2676,7 +2676,7 @@ export function createPosterCardMarkup(
                data-hero-video-url="${escapeAttribute(collectionItem.heroVideoUrl || "")}"
                data-logo-src="${escapeAttribute(collectionItem.titleLogoUrl || "")}"
                data-backdrop-src="${escapeAttribute(collectionItem.heroBackdropUrl || collectionItem.backdrop || "")}">
-        <div class="home-poster-frame">
+        <div class="home-poster-frame" data-title="${escapeAttribute(collectionItem.rawTitle || "")}">
           ${contentMarkup}
           ${focusGifOverlay}
         </div>
@@ -2773,7 +2773,7 @@ export function createPosterCardMarkup(
              data-addon-name="${escapeAttribute(rowData?.addonName || normalized.addonName || "")}"
              data-catalog-type="${escapeAttribute(rowData?.type || normalized.catalogType || "")}"`
              }>
-      <div class="home-poster-frame">
+      <div class="home-poster-frame" data-title="${escapeAttribute(normalized.name || "")}">
         ${
           !isLoading && posterSrc
             ? `<img class="content-poster" ${buildLazyImageAttributes(posterSrc, { defer: deferImages })} alt="${escapeAttribute(normalized.name || "content")}" />`
@@ -2841,6 +2841,10 @@ const CONTINUE_WATCHING_ACTION_ICONS = {
   resume: "play_arrow",
   remove: "delete_outline"
 };
+
+// Tiles and their pictures are kept on the device, so Home has something to show
+// without a connection.
+const hasSavedTiles = () => CollectionsStore.get().some((collection) => collection.folders?.length);
 
 export const HomeScreen = {
   getRouteStateKey() {
@@ -8788,7 +8792,8 @@ export const HomeScreen = {
     if (!Platform.isBrowser() || this.browserOfflineHomeEventsBound) return;
     this.browserOfflineHomeEventsBound = true;
     this.browserOfflineHomeOfflineHandler = () => {
-      if (Router.getCurrent() !== "home") return;
+      // What is on screen stays; a notice at the top says there is no connection.
+      if (Router.getCurrent() !== "home" || this.rows?.length || hasSavedTiles()) return;
       this.browserOfflineHome = true;
       this.browserOfflineHomeRecoverable = false;
       this.render();
@@ -9089,7 +9094,7 @@ export const HomeScreen = {
     ScreenUtils.show(this.container);
     this.ensureDelegatedEventsBound();
     this.bindBrowserOfflineHomeEvents();
-    if (isBrowserOfflineNow()) {
+    if (isBrowserOfflineNow() && !hasSavedTiles()) {
       this.browserOfflineHome = true;
       this.browserOfflineHomeRecoverable = false;
     }
@@ -9325,6 +9330,20 @@ export const HomeScreen = {
         }
       });
     }
+  },
+
+  // Once per visit, when the page has settled: the covers of tiles nobody has
+  // scrolled to yet, for a moment without signal.
+  keepTileCovers() {
+    const worker = globalThis.navigator?.serviceWorker?.controller;
+    if (!worker || this.tileCoversKept || globalThis.navigator?.connection?.saveData) return;
+    this.tileCoversKept = true;
+    setTimeout(() => {
+      const urls = (this.collections || []).flatMap((collection) =>
+        (collection.folders || []).map((folder) => capTmdbImageSize(folder.coverImageUrl || "", "poster")).filter(Boolean)
+      );
+      if (urls.length) worker.postMessage({ type: "KEEP_PICTURES", urls });
+    }, 10000);
   },
 
   scheduleCatalogHydrationRefresh() {
@@ -9670,7 +9689,7 @@ export const HomeScreen = {
   },
 
   async loadData({ background = false, preserveReturnState = false } = {}) {
-    if (isBrowserOfflineNow()) {
+    if (isBrowserOfflineNow() && !hasSavedTiles()) {
       this.browserOfflineHome = true;
       this.browserOfflineHomeRecoverable = false;
       this.render();
@@ -9912,6 +9931,7 @@ export const HomeScreen = {
     this.loadedWatchProgressSourceKey = watchProgressRepository.getContinueWatchingSourceKey();
     this.isInitialHomeLoading = false;
     this.hasLoadedOnce = true;
+    this.keepTileCovers();
     await this.waitForHeroArtworkDecision();
     this.render();
     logHomePerf("loadData", {
@@ -10324,7 +10344,7 @@ export const HomeScreen = {
   },
 
   async reloadHomeContent({ reason = "refresh" } = {}) {
-    if (isBrowserOfflineNow()) {
+    if (isBrowserOfflineNow() && !hasSavedTiles()) {
       this.browserOfflineHome = true;
       this.browserOfflineHomeRecoverable = false;
       this.render();

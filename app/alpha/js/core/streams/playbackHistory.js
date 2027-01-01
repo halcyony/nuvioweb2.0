@@ -27,7 +27,7 @@ function save(history) {
   try {
     const used = new Set(history.steps.map((step) => step.copy));
     const sources = [...history.sources.values()].filter((source) => used.has(source.number));
-    history.storage?.setItem(STORAGE_KEY, JSON.stringify({ steps: history.steps, sources, result: history.result }));
+    history.storage?.setItem(STORAGE_KEY, JSON.stringify({ steps: history.steps, sources, result: history.result, progress: history.progress }));
   } catch {
     // Diagnostics stay available in memory if storage is restricted.
   }
@@ -79,6 +79,42 @@ export function notePlaybackStep(url, stage, outcome = "trying") {
     active.result = { copy: number, stage, outcome };
   }
   save(active);
+}
+
+const PROGRESS = ["seconds", "megabytes", "speed", "needs", "reads", "retries", "waiting", "video", "audio", "videoFrom", "audioFrom", "appended", "restarts", "position", "ready"];
+
+/** Follows a film in the page player: `describe` gives numbers, asked again when a report is made. */
+export function followPagePlayer(url, describe) {
+  const history = active;
+  const number = history?.sources.get(url)?.number;
+  if (!number) return () => {};
+  const look = () => {
+    const now = describe();
+    history.progress = { copy: number, paused: now.paused === true, closed: now.closed === true, converted: now.converted === true };
+    for (const key of PROGRESS) history.progress[key] = Number.isFinite(now[key]) ? Math.round(now[key] * 100) / 100 : 0;
+    save(history);
+  };
+  history.look = look;
+  // The player is about to be taken down: keep the last numbers.
+  return () => {
+    if (history.look !== look) return;
+    look();
+    history.look = null;
+  };
+}
+
+function progressLines(progress) {
+  if (!progress || !Number.isSafeInteger(progress.copy)) return [];
+  const value = (key) => (Number.isFinite(progress[key]) ? progress[key] : 0);
+  return [
+    `Page player, copy ${progress.copy}, after ${value("seconds")} s: read ${value("megabytes")} MB in ${value("reads")} reads` +
+      ` at ${value("speed")} MB/s (film needs ${value("needs")} MB/s), retries ${value("retries")}` +
+      (value("waiting") ? `, now waiting ${value("waiting")} s for data` : ""),
+    `Ready to play: picture ${value("video")} s (from ${value("videoFrom")}), sound ${value("audio")} s (from ${value("audioFrom")}), position ${value("position")} s, state ${value("ready")}` +
+      `, ${progress.paused === true ? "paused" : "not paused"}${progress.closed === true ? ", closed" : ""}` +
+      `, sound ${progress.converted === true ? "converted" : "passed on"}` +
+      `, parts ${value("appended")}, jumps ${value("restarts")}`
+  ];
 }
 
 function httpStatus(value) {
@@ -138,6 +174,7 @@ export function playbackHistoryLines(runtime = globalThis) {
   const storage = storageFor(runtime);
   let history;
   try {
+    if (active && active.storage === storage) active.look?.();
     history = active && active.storage === storage
       ? { ...active, sources: [...active.sources.values()] }
       : JSON.parse(storage?.getItem(STORAGE_KEY) || "null");
@@ -152,8 +189,12 @@ export function playbackHistoryLines(runtime = globalThis) {
     if (!stage || !copy || !Number.isSafeInteger(copy.number) || copy.number < 1) return [];
     const codecs = CODECS.map(([, name]) => name).filter((name) => Array.isArray(copy.codecs) && copy.codecs.includes(name));
     const picture = [2160, 1080, 720, 576, 480].includes(copy.resolution) ? `${copy.resolution}p` : "unknown";
+    // Copied while the server is still busy with this copy: nothing is hidden,
+    // there is no answer yet.
+    const waiting = step.stage === "check" && !step.outcome && httpStatus(step.first) === null;
     const details = [
-      Object.hasOwn(step, "first") ? "first answer " + status(step.first) : "",
+      waiting ? "still waiting for the first answer"
+        : Object.hasOwn(step, "first") ? "first answer " + status(step.first) : "",
       typeof step.redirected === "boolean" ? "redirected " + (step.redirected ? "yes" : "no") : "",
       Object.hasOwn(step, "second") ? "second answer " + status(step.second) : "",
       typeof step.range === "boolean" ? "Range honoured " + (step.range ? "yes" : "no") : "",
@@ -170,5 +211,5 @@ export function playbackHistoryLines(runtime = globalThis) {
     else if (result.outcome === "playing") lines.push(`Playing now: copy ${result.copy} in the page`);
     else if (result.outcome === "failed") lines.push(`Playback failed: copy ${result.copy}`);
   }
-  return ["", "Last playback attempt in this tab", ...lines];
+  return ["", "Last playback attempt in this tab", ...lines, ...progressLines(history.progress)];
 }

@@ -83,7 +83,7 @@ test("one capture-phase listener handles image errors and expand toggles", () =>
   const root = { addEventListener: (type, handler, capture) => listeners.push({ type, handler, capture }) };
   installImageFallbacks(root);
   installImageFallbacks(root);
-  assert.equal(listeners.length, 2);
+  assert.deepEqual(listeners.map(({ type }) => type).sort(), ["click", "error", "load", "visibilitychange"]);
   const error = listeners.find((entry) => entry.type === "error");
   assert.equal(error.capture, true);
   const image = fakeImage("hide");

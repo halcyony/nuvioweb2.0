@@ -48,19 +48,27 @@ function stopIfAborted(signal) {
   if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
 }
 
-async function readRangeBody(response, limit) {
+async function readRangeBody(response, limit, onSpeed) {
   const reader = response.body?.getReader?.();
   if (!reader) return new Uint8Array(await response.arrayBuffer()).subarray(0, limit);
   const bytes = new Uint8Array(limit);
   let received = 0;
+  let firstAt = 0;
+  let firstLength = 0;
   try {
     while (received < limit) {
       const { done, value } = await reader.read();
+      if (!firstAt && value) {
+        firstAt = Date.now();
+        firstLength = value.length;
+      }
       if (done) return bytes.subarray(0, received);
       const remaining = limit - received;
       bytes.set(value.subarray(0, remaining), received);
       received += Math.min(value.length, remaining);
     }
+    const took = Date.now() - firstAt;
+    if (took > 20) onSpeed?.((received - firstLength) / took);
     // Even a 206 can contain more bytes than the requested range.
     void reader.cancel().catch(() => {});
     return bytes;
@@ -193,9 +201,13 @@ export async function openHttpSource(
     cache.length = Math.min(cache.length, CACHE_ENTRIES);
   };
 
+  // What reading has taken so far, for the playback report.
+  const stats = { reads: 0, bytes: 0, busyMs: 0, retries: 0, waitingSince: 0, bytesPerMs: 0 };
+
   return {
     url,
     size,
+    stats,
     /** Reads [start, end) and resolves with exactly those bytes (clamped to the file). */
     async read(start, end, { signal: readSignal } = {}) {
       for (const signal of [sourceSignal, readSignal]) {
@@ -214,6 +226,8 @@ export async function openHttpSource(
       const { signal, dispose } = combineAbortSignals(sourceSignal, readSignal);
       let finishRetry;
       let succeeded = false;
+      const startedAt = Date.now();
+      stats.waitingSince = startedAt;
       try {
         let result;
         let bytes;
@@ -223,11 +237,12 @@ export async function openHttpSource(
             readAddress = address;
             result = await request(from, to - 1, signal, "GET", readAddress);
             if (result.status >= 500 || result.status === 429) throw new Error(`Range read failed with HTTP ${result.status}`);
-            bytes = result.status === 206 ? await readRangeBody(result, to - from) : null;
+            bytes = result.status === 206 ? await readRangeBody(result, to - from, (bytesPerMs) => { stats.bytesPerMs = bytesPerMs; }) : null;
             if (bytes && bytes.length < to - from) throw new Error("Range read ended early");
             break;
           } catch (error) {
             if (signal?.aborted || error?.name === "AbortError" || error instanceof RemuxUnavailableError || attempt >= retryDelaysMs.length) throw error;
+            stats.retries += 1;
             if (attempt === 0) finishRetry = onRetry?.();
             await pause(retryDelaysMs[attempt], signal);
           }
@@ -243,8 +258,12 @@ export async function openHttpSource(
         if (bytes.length < to - from) throw new Error("Range read ended early");
         if (to - from <= 256 * 1024) remember(from, bytes);
         succeeded = true;
+        stats.reads += 1;
+        stats.bytes += bytes.length;
+        stats.busyMs += Date.now() - startedAt;
         return bytes;
       } finally {
+        stats.waitingSince = 0;
         dispose();
         finishRetry?.(succeeded);
       }

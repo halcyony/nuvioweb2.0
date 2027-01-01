@@ -14,6 +14,8 @@ const BUFFER_BEHIND_SECONDS = 20;
 const BUFFER_AHEAD_BYTES = 45e6;
 const BUFFER_BEHIND_BYTES = 15e6;
 const FULL_BUFFER_PATIENCE_MS = 1000;
+const STUCK_WITH_SECONDS = 3;
+const STUCK_AFTER_CHECKS = 7;
 
 /** How many seconds to hold for a film of this weight. */
 export function bufferWindow({ bytesPerSecond = 0 } = {}) {
@@ -89,12 +91,13 @@ export function isRemuxTrackPlayable(track) {
 }
 
 export class RemuxSession {
-  constructor({ video, demuxer, videoTrack, audioTrack, onFatal = () => {} }) {
+  constructor({ video, demuxer, videoTrack, audioTrack, onFatal = () => {}, onStuck = null }) {
     this.video = video;
     this.demuxer = demuxer;
     this.videoTrack = videoTrack || null;
     this.audioTrack = audioTrack;
     this.onFatal = onFatal;
+    this.onStuck = onStuck;
     this.generation = 0;
     this.destroyed = false;
     this.fatal = false;
@@ -105,7 +108,9 @@ export class RemuxSession {
     this.wakeListeners = new Set();
     const size = Number(demuxer?.fileSize || 0);
     const seconds = Number(demuxer?.durationSeconds || 0);
-    this.window = bufferWindow({ bytesPerSecond: size > 0 && seconds > 0 ? size / seconds : 0 });
+    this.createdAt = Date.now();
+    this.bytesPerSecond = size > 0 && seconds > 0 ? size / seconds : 0;
+    this.window = bufferWindow({ bytesPerSecond: this.bytesPerSecond });
     this.stats = { appendedSegments: 0, restarts: 0, audioSwitches: 0 };
     this.handleSeeking = () => this.onSeeking();
     this.handleWake = () => this.wake();
@@ -154,31 +159,91 @@ export class RemuxSession {
     this.video.addEventListener("seeking", this.handleSeeking);
     this.video.addEventListener("timeupdate", this.handleWake);
     this.video.addEventListener("playing", this.handleWake);
-    this.video.currentTime = startTime;
+    if (startTime > 0) {
+      // This jump is ours: the run below already reads from there.
+      this.ownSeek = startTime;
+      this.video.currentTime = startTime;
+    }
     this.run(startTime);
+    if (this.onStuck) this.watchStart();
     if (autoplay) {
       this.video.play()?.catch?.(() => {});
     }
   }
 
+  aheadIn(buffer, time) {
+    try {
+      for (let index = 0; index < (buffer?.buffered.length || 0); index += 1) {
+        const end = buffer.buffered.end(index);
+        if (buffer.buffered.start(index) <= time + IN_RANGE_TOLERANCE && end > time) return end - time;
+      }
+    } catch (_) {
+      // Detached meanwhile.
+    }
+    return 0;
+  }
+
   get bufferedAheadSeconds() {
     const time = Number(this.video.currentTime || 0);
     const buffers = [this.videoBuffer, this.audioBuffer].filter(Boolean);
-    let ahead = Infinity;
-    for (const buffer of buffers) {
-      let found = 0;
-      try {
-        for (let index = 0; index < buffer.buffered.length; index += 1) {
-          if (buffer.buffered.start(index) <= time + IN_RANGE_TOLERANCE && buffer.buffered.end(index) > time) {
-            found = buffer.buffered.end(index) - time;
-          }
-        }
-      } catch (_) {
-        found = 0;
+    return buffers.length ? Math.min(...buffers.map((buffer) => this.aheadIn(buffer, time))) : 0;
+  }
+
+  // Picture and sound are there, nobody paused, and still the clock stands: the
+  // browser accepted a format it does not play. Told once, before the first
+  // second has been shown.
+  watchStart() {
+    const from = Number(this.video.currentTime || 0);
+    let still = 0;
+    let last = from;
+    this.startWatch = setInterval(() => {
+      const time = Number(this.video.currentTime || 0);
+      if (this.destroyed || this.fatal || Math.abs(time - from) > 1) {
+        clearInterval(this.startWatch);
+        return;
       }
-      ahead = Math.min(ahead, found);
-    }
-    return Number.isFinite(ahead) ? ahead : 0;
+      const held = this.video.paused || this.video.seeking || globalThis.document?.hidden || this.bufferedAheadSeconds < STUCK_WITH_SECONDS;
+      still = held || time !== last ? 0 : still + 1;
+      last = time;
+      if (still < STUCK_AFTER_CHECKS) return;
+      clearInterval(this.startWatch);
+      this.onStuck();
+    }, 1000);
+  }
+
+  /** Where this session stands, in numbers only, for the playback report. */
+  describe() {
+    const reads = this.demuxer?.source?.stats || {};
+    const time = Number(this.video.currentTime || 0);
+    // What is there without a gap from where the film stands, and where the
+    // buffer begins: a film that starts at 0.4 s waits at 0 for ever.
+    const from = (buffer) => {
+      try {
+        return buffer?.buffered.length ? buffer.buffered.start(0) : 0;
+      } catch {
+        return 0;
+      }
+    };
+    return {
+      seconds: (Date.now() - this.createdAt) / 1000,
+      megabytes: (reads.bytes || 0) / 1e6,
+      speed: reads.busyMs ? reads.bytes / 1000 / reads.busyMs : 0,
+      needs: this.bytesPerSecond / 1e6,
+      reads: reads.reads || 0,
+      retries: reads.retries || 0,
+      waiting: reads.waitingSince ? (Date.now() - reads.waitingSince) / 1000 : 0,
+      video: this.aheadIn(this.videoBuffer, time),
+      audio: this.aheadIn(this.audioBuffer, time),
+      videoFrom: from(this.videoBuffer),
+      audioFrom: from(this.audioBuffer),
+      appended: this.stats.appendedSegments,
+      restarts: this.stats.restarts,
+      position: time,
+      ready: Number(this.video.readyState || 0),
+      converted: Boolean(this.audioTrack?.transcode),
+      paused: this.video.paused === true,
+      closed: Boolean(this.mediaSource) && this.mediaSource.readyState === "closed"
+    };
   }
 
   isBuffered(time) {
@@ -294,7 +359,7 @@ export class RemuxSession {
     audioWriter.reset();
     const trackIds = [this.videoTrack?.id, this.audioTrack.id].filter((id) => id !== undefined && id !== null);
     try {
-      const reader = this.demuxer.createReader({ trackIds, startTime, signal: controller.signal });
+      const reader = this.demuxer.createReader({ trackIds, startTime, signal: controller.signal, readAhead: true });
       for await (const batch of reader) {
         if (generation !== this.generation) return;
         for (const { track, samples } of batch) {
@@ -339,6 +404,9 @@ export class RemuxSession {
   onSeeking() {
     if (this.destroyed || this.fatal) return;
     const time = Number(this.video.currentTime || 0);
+    const own = this.ownSeek;
+    this.ownSeek = null;
+    if (own && Math.abs(time - own) < 0.05) return;
     if (this.isBuffered(time)) {
       this.wake();
       return;
@@ -394,6 +462,7 @@ export class RemuxSession {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    clearInterval(this.startWatch);
     this.generation += 1;
     this.controller?.abort();
     this.wake();
