@@ -10627,7 +10627,7 @@ export const HomeScreen = {
 
   /** Works the rows for this profile out in the background, at most once a day. */
   refreshPersonalPicks() {
-    if (!Platform.isBrowser() || !PersonalPicks.isOn()) return;
+    if (!Platform.isBrowser()) return;
     PersonalPicks.refresh()
       .then((changed) => {
         if (!changed || Router.getCurrent() !== "home" || this.isInitialHomeLoading) return;

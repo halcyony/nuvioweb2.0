@@ -10,6 +10,9 @@
 // Identity behaviour itself (owner boundaries, refresh, sign-out, two
 // accounts) is covered by identity-sync.spec.mjs and identity-qr.spec.mjs.
 
+// Records the web client keeps under names of its own.
+const OWN_RECORDS = ["web_profile_sharing", "web_taste"];
+
 export const FAKE_IDENTITY_ORIGIN = "https://identity.example.invalid";
 export const fakeAccount = {
   id: "fixture-user-signed-in",
@@ -188,12 +191,12 @@ export async function installFakeAccount(
         set("progress", profileId, upsertRows(get("progress", profileId), body.p_entries));
         return json(null);
       case "sync_pull_profile_settings_blob": {
-        if (body.p_platform === "web_profile_sharing") return json(get(body.p_platform, profileId));
+        if (OWN_RECORDS.includes(body.p_platform)) return json(get(body.p_platform, profileId));
         const blob = store.get(`settings:${profileId}`);
         return json(blob ? [{ settings_json: blob }] : []);
       }
       case "sync_push_profile_settings_blob_guarded": {
-        if (body.p_platform !== "web_profile_sharing") return json({ code: "22023" }, 400);
+        if (!OWN_RECORDS.includes(body.p_platform)) return json({ code: "22023" }, 400);
         const [current] = get(body.p_platform, profileId);
         if ((current?.updated_at ?? null) !== body.p_expected_updated_at) return json({ code: "PT409" }, 409);
         const stamp = `2026-12-28T11:40:01.${String((store.get("sharingStamp") || 123455) + 1).padStart(6, "0")}+00:00`;
