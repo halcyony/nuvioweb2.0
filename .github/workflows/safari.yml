@@ -1,0 +1,137 @@
+name: Safari
+
+# The page player in real Safari: on a Mac and on a simulated iPhone. Nothing is
+# built or published, no account and no server of ours takes part.
+
+on:
+  push:
+    branches: ['claude/safari-**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safari-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  safari:
+    # The newer kinds (macos-15, macos-26) are often all taken, and a job that
+    # waits 15 minutes is dropped. This one has iOS 26 as well.
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [macos-15-intel]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Start a simulated iPhone
+        run: |
+          id=$(xcrun simctl list devices available -j | node -e '
+            const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const phones = Object.entries(devices).filter(([os]) => /iOS/.test(os)).flatMap(([os, list]) => list.filter(({ name }) => /^iPhone/.test(name)).map((phone) => ({ os, ...phone })));
+            const phone = phones.findLast(({ name }) => /Pro Max/.test(name)) || phones.at(-1);
+            console.error(phone.os, phone.name);
+            console.log(phone.udid);')
+          echo "PHONE=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b | tail -1
+      - name: Play the clips
+        run: |
+          node tests/safari/server.mjs ios,mac > /tmp/safari.log 2>&1 &
+          server=$!
+          sleep 2
+          # Right after the start the phone may not answer yet.
+          for attempt in 1 2 3 4 5; do
+            xcrun simctl openurl "$PHONE" "http://localhost:8123/?run=ios" && break
+            sleep 15
+          done
+          open -a Safari "http://localhost:8123/?run=mac" || true
+          code=0
+          wait $server || code=$?
+          cat /tmp/safari.log
+          exit $code
+
+  app:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/alpha/package-lock.json
+      - run: npm ci
+        env:
+          HUSKY: "0"
+      - run: npm ci && npm run build
+        working-directory: app/alpha
+        env:
+          NUVIO_LOCAL_PROPERTIES: ${{ github.workspace }}/tests/fixtures/build.properties
+      - run: npx playwright install webkit
+      - run: npx playwright test -c playwright.safari.config.mjs
+
+  phone:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/alpha/package-lock.json
+      - run: npm ci
+        env:
+          HUSKY: "0"
+      - run: npm ci && npm run build
+        working-directory: app/alpha
+        env:
+          NUVIO_LOCAL_PROPERTIES: ${{ github.workspace }}/tests/fixtures/build.properties
+      - name: Start a simulated iPhone
+        run: |
+          id=$(xcrun simctl list devices available -j | node -e '
+            const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const phones = Object.entries(devices).filter(([os]) => /iOS/.test(os)).flatMap(([os, list]) => list.filter(({ name }) => /^iPhone/.test(name)).map((phone) => ({ os, ...phone })));
+            const phone = phones.findLast(({ name }) => /Pro Max/.test(name)) || phones.at(-1);
+            console.error(phone.os, phone.name);
+            console.log(phone.udid);')
+          echo "PHONE=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b | tail -1
+      - name: Tap through the app
+        run: |
+          sudo safaridriver --enable
+          # Safari has to have been open once before its driver finds it, and a
+          # phone that has just started can keep the driver waiting too long.
+          open -a Simulator
+          sleep 60
+          for attempt in 1 2 3; do
+            xcrun simctl openurl "$PHONE" "http://localhost:5555/status" || true
+            sleep 30
+            safaridriver -p 5555 > /tmp/driver.log 2>&1 &
+            driver=$!
+            sleep 3
+            code=0
+            node tests/safari/phone.mjs http://localhost:5555 || code=$?
+            [ "$code" = 2 ] || exit "$code"
+            kill "$driver"
+            xcrun simctl terminate "$PHONE" com.apple.mobilesafari || true
+          done
+          exit 1

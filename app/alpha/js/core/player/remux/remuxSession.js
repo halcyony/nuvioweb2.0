@@ -159,12 +159,15 @@ export class RemuxSession {
     this.video.addEventListener("seeking", this.handleSeeking);
     this.video.addEventListener("timeupdate", this.handleWake);
     this.video.addEventListener("playing", this.handleWake);
-    if (startTime > 0) {
-      // This jump is ours: the run below already reads from there.
-      this.ownSeek = startTime;
-      this.video.currentTime = startTime;
-    }
-    this.run(startTime);
+    // The player moves to the saved place as soon as the length is known, which
+    // can be before this line: reading from the start would fetch a whole film
+    // that nobody is going to see.
+    const moved = startTime > 0 ? 0 : Number(this.video.currentTime || 0);
+    const from = startTime > 0 ? startTime : moved;
+    // This jump is ours: the run below already reads from there.
+    if (from > 0) this.ownSeek = from;
+    if (from > 0 && !moved) this.video.currentTime = from;
+    this.run(from);
     if (this.onStuck) this.watchStart();
     if (autoplay) {
       this.video.play()?.catch?.(() => {});

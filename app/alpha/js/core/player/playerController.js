@@ -576,7 +576,10 @@ export const PlayerController = {
 
   setStartupPresentationAudioMuted(muted) {
     this.startupPresentationAudioMuted = Boolean(muted);
+    const wasPlaying = this.video?.paused === false;
     this.applyStartupAudioGateToVideo();
+    // iPhone pauses a film whose sound comes on without a tap.
+    if (wasPlaying && this.video.paused) this.resumePlaybackAfterStartupGate();
   },
 
   pausePlaybackForStartupGate() {
@@ -603,6 +606,7 @@ export const PlayerController = {
             return;
           }
           console.warn("Playback start after startup gate rejected", error);
+          this.askForTap(error);
         });
       }
       this.isPlaying = true;
@@ -612,6 +616,13 @@ export const PlayerController = {
         console.warn("Playback start after startup gate rejected", error);
       }
     }
+  },
+
+  /** The browser wants a tap before it plays with sound (iPhone). */
+  askForTap(error) {
+    if (error?.name !== "NotAllowedError") return;
+    this.isPlaying = false;
+    this.emitVideoEvent("playbackneedstap", { playbackEngine: this.playbackEngine });
   },
 
   handlePlaybackStartedUnderStartupGate(playPromise = null) {
@@ -656,10 +667,7 @@ export const PlayerController = {
       }
       this.isPlaying = false;
       console.warn(warningLabel, error);
-      if (error?.name === "NotAllowedError") {
-        // The browser wants a tap first (iPhone, after a long search for sources).
-        this.emitVideoEvent("playbackneedstap", { playbackEngine: this.playbackEngine });
-      }
+      this.askForTap(error);
       return false;
     };
 
