@@ -11,12 +11,17 @@ test("a failed download is asked for again, also right after a switch of profile
   const { getWatchProgressPullState } = await import("./watchProgressPullState.js");
   let profile = "1";
   const asked = [];
+  const others = new Set();
   t.mock.getter(AuthManager, "isAuthenticated", () => true);
   t.mock.method(AuthManager, "isSessionCurrent", () => true);
   t.mock.method(AuthManager, "getSessionGeneration", () => 1);
   t.mock.method(ProfileManager, "getActiveProfileId", () => profile);
   let works = false;
-  t.mock.method(SupabaseApi, "rpc", async (_name, body) => {
+  t.mock.method(SupabaseApi, "rpc", async (name, body) => {
+    if (name !== "sync_pull_watch_progress") {
+      others.add(name);
+      return [];
+    }
     asked.push(body.p_profile_id);
     if (!works) throw Object.assign(new Error("down"), { status: 503 });
     return [];
@@ -32,5 +37,6 @@ test("a failed download is asked for again, also right after a switch of profile
   t.mock.timers.tick(5000);
   await settle();
   assert.deepEqual(asked, [1, 2, 2]);
+  assert.ok(others.has("sync_pull_watched_items"));
   assert.equal(getWatchProgressPullState().status, "ok");
 });

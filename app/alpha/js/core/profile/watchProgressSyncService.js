@@ -79,7 +79,9 @@ function notePullFailed(error, { sessionGeneration, profileId }) {
   pullRetryTimer = setTimeout(() => {
     pullRetryTimer = null;
     if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) return;
-    void WatchProgressSyncService.pull({ requireFresh: true });
+    // Together with what was finished elsewhere, or a title that another device
+    // completed would stay half watched here.
+    void WatchProgressSyncService.pull({ watchedItemsReady: WatchedItemsSyncService.pull().catch(() => null), requireFresh: true });
   }, PULL_RETRY_DELAYS_MS[pullRetries++]);
   pullRetryTimer?.unref?.();
 }
