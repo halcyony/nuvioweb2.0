@@ -37,7 +37,7 @@ for (const resources of [["catalog"], ["subtitles"]]) {
 
 test("a slow one joins Home when it answers", async ({ page, context }) => {
   test.setTimeout(60000);
-  const { state } = await open(page, context, { late: 7000 });
-  state.silent = false;
-  await expect(page.locator("#home")).toContainText("Late films", { timeout: 20000 });
+  // It is always this slow, also when Home asks it again.
+  await open(page, context, { late: 7000 });
+  await expect(page.locator("#home")).toContainText("Late films", { timeout: 35000 });
 });

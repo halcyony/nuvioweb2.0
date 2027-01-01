@@ -290,7 +290,12 @@ const AddonRemotePage = {
     this.isBootstrapping = true;
     this.render();
 
-    this.draftAddons = await addonRepository.getInstalledAddons({ includeDisabled: true });
+    this.draftAddons = await addonRepository.getInstalledAddons({ includeDisabled: true, patient: true });
+    // One that does not answer is not on the page, and saving must keep it.
+    const shown = new Set(this.draftAddons.map((addon) => addonRepository.canonicalizeUrl(addon.baseUrl)));
+    this.unseenAddonUrls = addonRepository
+      .getInstalledAddonUrls()
+      .filter((url) => !shown.has(addonRepository.canonicalizeUrl(url)));
     this.collections = CollectionsStore.get();
     this.catalogPrefs = clonePrefs(HomeCatalogStore.get());
     this.rebuildCatalogItems();
@@ -385,7 +390,8 @@ const AddonRemotePage = {
     this.render();
 
     try {
-      const addonUrls = this.draftAddons.map((addon) => addon.baseUrl);
+      const draftUrls = this.draftAddons.map((addon) => addon.baseUrl);
+      const addonUrls = [...draftUrls, ...(this.unseenAddonUrls || []).filter((url) => !draftUrls.includes(url))];
       await addonRepository.setAddonOrder(addonUrls);
       HomeCatalogStore.setOrder(this.catalogPrefs.order);
       HomeCatalogStore.set({ disabled: this.catalogPrefs.disabled });

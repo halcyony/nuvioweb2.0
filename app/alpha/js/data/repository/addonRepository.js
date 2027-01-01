@@ -14,7 +14,7 @@ const PROFILE_SCOPED_VERSION = 1;
 const MANIFEST_SUFFIX = "/manifest.json";
 export const DEFAULT_ADDON_URLS = ["https://v3-cinemeta.strem.io", "https://opensubtitles-v3.strem.io"];
 
-export // How long the list of add-ons waits for one of them, and when a single
+// How long the list of add-ons waits for one of them, and when a single
 // question counts as unanswered.
 const ADDON_WAIT_MS = 5000;
 const ADDON_GIVE_UP_MS = 20000;
@@ -22,7 +22,7 @@ const ADDON_GIVE_UP_MS = 20000;
 function answerWithin(ms, answer) {
   let timer;
   const silence = new Promise((resolve) => {
-    timer = setTimeout(resolve, ms, { status: "error", message: "timeout", code: null });
+    timer = setTimeout(resolve, ms, { status: "error", message: "timeout", code: null, silent: true });
   });
   return Promise.race([answer, silence]).finally(() => clearTimeout(timer));
 }
@@ -34,6 +34,8 @@ class AddonRepository {
     this.manifestRequests = new Map();
     this.installedAddonsCache = null;
     this.installedAddonsCacheKey = "";
+    // True while an add-on in the list above was still silent when it was made.
+    this.installedAddonsCut = false;
     this.installedAddonsPromise = null;
     this.installedAddonsPromiseKey = "";
     this.changeListeners = new Set();
@@ -481,7 +483,9 @@ class AddonRepository {
     });
     const force = Boolean(options?.force);
     const cacheOnly = Boolean(options?.cacheOnly);
-    if (!force && this.installedAddonsCache && this.installedAddonsCacheKey === cacheKey) {
+    // For whoever writes the list down: wait for the slow ones too.
+    const patient = Boolean(options?.patient);
+    if (!force && !(patient && this.installedAddonsCut) && this.installedAddonsCache && this.installedAddonsCacheKey === cacheKey) {
       return [...this.installedAddonsCache];
     }
 
@@ -489,20 +493,25 @@ class AddonRepository {
       return this.getCachedInstalledAddons(urls, { includeDisabled });
     }
 
-    if (!force && this.installedAddonsPromise && this.installedAddonsPromiseKey === cacheKey) {
+    if (!force && !patient && this.installedAddonsPromise && this.installedAddonsPromiseKey === cacheKey) {
       return this.installedAddonsPromise;
     }
 
     const request = (async () => {
+      const late = [];
       const fetched = await Promise.all(
-        urls.map((url) =>
+        urls.map(async (url) => {
+          const answer = this.fetchAddon(url, { force, preferCache: !force });
+          if (patient) return answer;
           // One that stays silent must not hold up the others, and with them
-          // the whole app. Home asks it again and takes it in when it answers.
-          answerWithin(ADDON_WAIT_MS, this.fetchAddon(url, {
-            force,
-            preferCache: !force
-          }))
-        )
+          // the whole app. What it said before still counts.
+          const result = await answerWithin(ADDON_WAIT_MS, answer);
+          if (!result.silent) return result;
+          const known = this.manifestCache.get(this.canonicalizeUrl(url));
+          if (known) return { status: "success", data: known };
+          late.push(answer);
+          return result;
+        })
       );
 
       const addons = fetched
@@ -523,6 +532,16 @@ class AddonRepository {
       ) {
         this.installedAddonsCache = displayAddons;
         this.installedAddonsCacheKey = cacheKey;
+        this.installedAddonsCut = late.length > 0;
+        // The next one who asks gets it with the add-on that answered late.
+        for (const answer of late) {
+          void answer.then((result) => {
+            if (result.status === "success" && this.installedAddonsCache === displayAddons) {
+              this.installedAddonsCache = null;
+              this.installedAddonsCacheKey = "";
+            }
+          }, () => {});
+        }
       }
       return [...displayAddons];
     })();
