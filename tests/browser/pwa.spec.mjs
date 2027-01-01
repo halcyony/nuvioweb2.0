@@ -133,3 +133,37 @@ test("a restarted worker brings the saved pictures back to the limit", async ({ 
   expect(kept).toContain("new.png");
   expect(kept).not.toContain("old-0.png");
 });
+
+test("saved files of two versions mixed up are replaced, and what the person saved stays", async ({ page, context }) => {
+  await context.route("**/version.txt*", (route) => route.fulfill({ body: "abc1234" }));
+  await page.goto("/");
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+    await navigator.serviceWorker.ready;
+    localStorage.setItem("kept", "yes");
+  });
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const mixUp = () => page.evaluate(async () => {
+    const name = (await caches.keys()).find((key) => key.startsWith("nuvio-app-shell-"));
+    const cache = await caches.open(name);
+    await cache.put("/app.bundle.js", new Response('import "./chunks/chunk-GONE.js";', { headers: { "content-type": "text/javascript" } }));
+  });
+  await mixUp();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible({ timeout: 15000 });
+  expect(await page.evaluate(() => localStorage.getItem("kept"))).toBe("yes");
+});
+
+test("without an answer from the server the saved files are left alone", async ({ page, context }) => {
+  await context.route("**/version.txt*", (route) => route.abort("internetdisconnected"));
+  await page.goto("/");
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+    await navigator.serviceWorker.ready;
+    const cache = await caches.open((await caches.keys()).find((key) => key.startsWith("nuvio-app-shell-")));
+    await cache.put("/app.bundle.js", new Response('import "./chunks/chunk-GONE.js";', { headers: { "content-type": "text/javascript" } }));
+  });
+  await page.reload();
+  await expect(page.getByText("Code: BOOT-ASSET")).toBeVisible({ timeout: 20000 });
+  expect(await page.evaluate(async () => (await caches.keys()).filter((key) => key.startsWith("nuvio-app-shell-")).length)).toBe(1);
+});
