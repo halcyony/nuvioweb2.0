@@ -1,3 +1,4 @@
+import { installPressGuard } from "../core/input/pressGuard.js";
 import { Platform } from "../platform/index.js";
 import { installOfflineNotice } from "../ui/components/offlineNotice.js";
 
@@ -61,5 +62,6 @@ export function renderAppShell() {
   if (Platform.isBrowser()) {
     installOfflineNotice();
     allowPlayerWithTaps();
+    installPressGuard();
   }
 }
