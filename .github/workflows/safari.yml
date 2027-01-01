@@ -17,12 +17,12 @@ concurrency:
 
 jobs:
   safari:
-    # Free Macs are often all taken, and a job that waits 15 minutes is dropped:
-    # ask for three kinds, one answer is enough.
+    # The newer kinds (macos-15, macos-26) are often all taken, and a job that
+    # waits 15 minutes is dropped. This one has iOS 26 as well.
     strategy:
       fail-fast: false
       matrix:
-        image: [macos-15-intel, macos-15, macos-26]
+        image: [macos-15-intel]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 40
     steps:
@@ -58,3 +58,27 @@ jobs:
           wait $server || code=$?
           cat /tmp/safari.log
           exit $code
+
+  app:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/alpha/package-lock.json
+      - run: npm ci
+        env:
+          HUSKY: "0"
+      - run: npm ci && npm run build
+        working-directory: app/alpha
+        env:
+          NUVIO_LOCAL_PROPERTIES: ${{ github.workspace }}/tests/fixtures/build.properties
+      - run: npx playwright install webkit
+      - run: npx playwright test -c playwright.safari.config.mjs
