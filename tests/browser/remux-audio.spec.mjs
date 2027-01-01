@@ -404,3 +404,110 @@ test("opened without a plain file, the track that needs no converting goes first
   expect(await start("truehd-first.mkv")).toEqual([true, false, 1]);
   expect(await start("dts-truehd.mkv")).toEqual([true, true, 0]);
 });
+
+// Re-encoded films have up to ten seconds between key pictures. A browser that
+// is asked to drop old film drops on to the next key picture.
+test.describe("a film with long stretches between key pictures", () => {
+  const openLong = async (page, audioIndex = 0) => {
+    await openHarness(page);
+    await page.evaluate(async ({ url, index }) => {
+      const state = window.__remux;
+      state.probe = await state.remux.probeRemuxableAudio(url);
+      state.errors = [];
+      // The file is small and comes in one read: handed on a second at a time,
+      // as a real film comes.
+      const { demuxer } = state.probe;
+      const read = demuxer.createReader.bind(demuxer);
+      demuxer.createReader = async function* (options) {
+        for await (const batch of read(options)) {
+          const seconds = new Map();
+          for (const { track, samples } of batch) {
+            let latest = 0;
+            for (const sample of samples) {
+              // The order of decoding stays: pictures in between count with the latest.
+              latest = Math.max(latest, sample.pts);
+              const second = Math.floor(latest / demuxer.timescale);
+              if (!seconds.has(second)) seconds.set(second, new Map());
+              const tracks = seconds.get(second);
+              if (!tracks.has(track)) tracks.set(track, []);
+              tracks.get(track).push(sample);
+            }
+          }
+          for (const second of [...seconds.keys()].sort((a, b) => a - b)) {
+            yield [...seconds.get(second)].map(([track, samples]) => ({ track, samples }));
+          }
+        }
+      };
+      state.session = new state.remux.RemuxSession({ video: state.video, demuxer, videoTrack: state.probe.videoTrack, audioTrack: state.probe.audioTracks[index].track, onFatal: (error) => state.errors.push(String(error)) });
+      // As for a film of 20 Mbps and more.
+      state.session.window = { ahead: 6, behind: 3 };
+      await state.session.start({ startTime: 0 });
+      state.video.defaultPlaybackRate = state.video.playbackRate = 2;
+    }, { url: `${MEDIA}/long-gaps.mkv`, index: audioIndex });
+    await page.click("#start");
+  };
+  const state = (page) => page.evaluate(() => {
+    const { video, session, errors } = window.__remux;
+    const time = video.currentTime;
+    const picture = session.videoBuffer.buffered;
+    const there = Array.from({ length: picture.length }, (_, index) => [picture.start(index), picture.end(index)]).some(([from, to]) => from <= time + 0.1 && to > time + 0.05);
+    return { time, there, frames: video.getVideoPlaybackQuality().totalVideoFrames, restarts: session.stats.restarts, errors };
+  });
+
+  test("plays on without losing the picture on screen", async ({ page }) => {
+    test.setTimeout(60000);
+    await openLong(page);
+    for (let second = 0; second < 18; second += 1) {
+      await page.waitForTimeout(1000);
+      const now = await state(page);
+      expect(now.there, JSON.stringify(now)).toBe(true);
+    }
+    const end = await state(page);
+    expect(end.time).toBeGreaterThan(28);
+    expect(end.restarts).toBe(0);
+  });
+
+  test("what the browser dropped by itself is read again", async ({ page }) => {
+    test.setTimeout(60000);
+    await openLong(page);
+    await expect.poll(async () => (await state(page)).time).toBeGreaterThan(4);
+    await page.evaluate(async () => {
+      const { session, video } = window.__remux;
+      await session.enqueue(() => session.removeNow(session.videoBuffer, 0, Infinity));
+      await session.enqueue(() => session.removeNow(session.audioBuffer, 0, Infinity));
+      window.__droppedAt = video.currentTime;
+    });
+    await expect.poll(() => page.evaluate(() => window.__remux.video.currentTime - window.__droppedAt), { timeout: 15000 }).toBeGreaterThan(6);
+    const now = await state(page);
+    expect(now.there, JSON.stringify(now)).toBe(true);
+    expect(now.restarts).toBe(1);
+  });
+
+  test("a jump back with another sound picked at once plays on", async ({ page }) => {
+    test.setTimeout(60000);
+    await openLong(page);
+    await page.evaluate(() => { window.__remux.video.currentTime = 40; });
+    await expect.poll(async () => (await state(page)).time, { timeout: 15000 }).toBeGreaterThan(42);
+    await page.evaluate(() => {
+      const { session, video, probe } = window.__remux;
+      video.currentTime = 15;
+      return new Promise((resolve) => video.addEventListener("seeking", () => resolve(session.switchAudio(probe.audioTracks[1].track)), { once: true }));
+    });
+    await expect.poll(async () => (await state(page)).time, { timeout: 12000 }).toBeGreaterThan(18);
+    expect((await state(page)).there).toBe(true);
+    await expectTone(page, 880);
+  });
+
+  test("of two sounds picked quickly the last one plays", async ({ page }) => {
+    await openLong(page);
+    await expect.poll(async () => (await state(page)).time).toBeGreaterThan(1);
+    await page.evaluate(() => {
+      const { session, probe } = window.__remux;
+      const [first, second] = probe.audioTracks.map(({ track }) => track);
+      return Promise.all([session.switchAudio(second), session.switchAudio(first)]);
+    });
+    await page.waitForTimeout(1500);
+    await expectTone(page, 440);
+    expect(await page.evaluate(() => window.__remux.session.audioTrack === window.__remux.probe.audioTracks[0].track)).toBe(true);
+  });
+});

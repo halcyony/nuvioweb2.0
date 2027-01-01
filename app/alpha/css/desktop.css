@@ -19129,3 +19129,115 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
 .desktop-browser #player #videoPlayer {
   touch-action: none;
 }
+
+/* ---------------------------------------------------------------------------
+   Words over the big Home picture.
+
+   The dark fade belonged to the picture's lower edge, so a tall column of
+   words stood above it: over a bright poster the title and the line under it
+   disappeared. This shade belongs to the words and grows with them.
+   --------------------------------------------------------------------------- */
+.desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-copy {
+  isolation: isolate;
+}
+
+.desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-brand {
+  position: relative;
+}
+
+.desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-brand::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: -150px;
+  left: calc(-1 * clamp(32px, 5vw, 96px));
+  width: min(52vw, 720px);
+  height: 640px;
+  background: linear-gradient(90deg, rgba(8, 8, 9, 0.74) 0%, rgba(8, 8, 9, 0.68) 60%, rgba(8, 8, 9, 0) 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.5) 80px, #000 160px);
+  mask-image: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.5) 80px, #000 160px);
+  pointer-events: none;
+}
+
+.desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-copy .home-modern-hero-meta-line,
+.desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-copy .home-modern-hero-meta-line * {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+@media (max-width: 600px) and (orientation: portrait) {
+  .desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-brand::before {
+    top: -110px;
+    left: 50%;
+    width: 100vw;
+    transform: translateX(-50%);
+    background: rgba(8, 8, 9, 0.66);
+    -webkit-mask-image: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.5) 60px, #000 120px);
+    mask-image: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.5) 60px, #000 120px);
+  }
+}
+
+/* A film that takes long: its report is one tap away, without the menus. */
+.desktop-browser .player-loading-report {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  /* Above the player's own controls, which a tap brings up. */
+  bottom: calc(150px + var(--browser-safe-area-bottom, 0px));
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(20, 20, 22, 0.72);
+  color: rgba(255, 255, 255, 0.88);
+  font: inherit;
+  font-size: 14px;
+  transform: translateX(-50%);
+  cursor: pointer;
+  visibility: hidden;
+  animation: player-loading-report-in 200ms ease 8s forwards;
+}
+
+.desktop-browser .player-loading-overlay.hidden .player-loading-report {
+  display: none;
+}
+
+@keyframes player-loading-report-in {
+  from { opacity: 0; visibility: hidden; }
+  to { opacity: 1; visibility: visible; }
+}
+
+/* ---------------------------------------------------------------------------
+   Film page and Home on a phone.
+   --------------------------------------------------------------------------- */
+
+/* The clamp cut the tails of g, j and y off. */
+.desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-copy .home-hero-title-text {
+  padding-bottom: 0.18em;
+  margin-bottom: -0.1em;
+}
+
+/* Play on a line of its own, everything else beside each other under it. */
+@media (any-pointer: coarse) and (max-width: 600px) and (orientation: portrait) {
+  .desktop-browser #detail .series-detail-actions .series-primary-btn {
+    flex: 0 0 min(100%, 340px);
+    justify-content: center;
+  }
+}
+
+/* Held sideways, the title and the navigation left no room for Play. */
+@media (any-pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  .desktop-browser #detail .series-detail-title {
+    font-size: 28px;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  .desktop-browser #detail .series-detail-logo {
+    max-height: 64px;
+  }
+
+  .desktop-browser #detail .series-detail-content .detail-hero-section {
+    padding-bottom: 84px;
+  }
+}

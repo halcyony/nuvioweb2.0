@@ -220,6 +220,25 @@
           "default": false
         }
       ]
+    },
+    {
+      "file": "long-gaps.mkv",
+      "bytes": 1026772,
+      "sha256": "1f099d2e7540cf3645c4d19a12156fffb0a4d4b6d36ba83ea4d0aeba01cba178",
+      "generator": "ffmpeg command line, see README.md",
+      "video": "libx264 160x90 12 fps, 60 s, uneven key pictures",
+      "audio": [
+        {
+          "codec": "aac",
+          "toneHz": 440,
+          "language": "eng"
+        },
+        {
+          "codec": "aac",
+          "toneHz": 880,
+          "language": "fra"
+        }
+      ]
     }
   ]
 }

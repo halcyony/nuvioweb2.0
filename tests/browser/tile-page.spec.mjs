@@ -164,3 +164,44 @@ test("a TV remote reaches the orders and the end of the list", async ({ browser,
   await expect(focused).toHaveClass(/seeall-card/);
   await context.close();
 });
+
+test("picks and the wider list are one Films tab, whatever their names", async ({ context, page, baseURL }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  const broken = { series: false };
+  await context.route("**/*", (route) => route.request().url().startsWith(`${baseURL}/`) ? route.continue() : route.abort("blockedbyclient"));
+  await installFakeAccount(context, { addons: [ADDON] });
+  await context.route("**/fit-poster.svg", (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 150"><rect width="100" height="150" fill="#345573"/></svg>' }));
+  const picks = [films[30], films[3], films[7]];
+  const show = (id, name) => ({ id, type: "series", name, poster: "/assets/fit-poster.svg" });
+  await context.route(`${ADDON}/**`, (route) => {
+    const pathname = decodeURIComponent(new URL(route.request().url()).pathname);
+    const catalog = (type, id, name, skip) => ({ type, id, name, ...(skip ? { extra: [{ name: "skip" }] } : {}) });
+    const skip = Number(/skip=(\d+)/.exec(pathname)?.[1] || 0);
+    const json = pathname === "/manifest.json"
+      ? { id: "example.tilepage", version: "1.0.0", name: "Fixture", types: ["movie", "series"], resources: ["catalog", "meta"], catalogs: [catalog("movie", "picks", "My picks: Films"), catalog("series", "picks", "My picks: Series"), catalog("movie", "more", "Popular films", true), catalog("series", "more", "More series"), catalog("movie", "maguire", "Tobey Maguire")] }
+      : pathname.includes("/movie/picks") ? { metas: picks }
+      : pathname.includes("/movie/more") ? { metas: films.slice(skip, skip + PAGE) }
+      : pathname.includes("/movie/maguire") ? { metas: films.slice(0, 3) }
+      : pathname.includes("/series/picks") ? (broken.series = true, null)
+      : { metas: [show("tt8100001", "A Wider Series")] };
+    return json ? route.fulfill({ headers: { "access-control-allow-origin": "*" }, json }) : route.fulfill({ status: 500, body: "" });
+  });
+  const source = (type, catalogId, title) => ({ provider: "addon", addonId: "example.tilepage", addonBaseUrl: ADDON, type, catalogId, title });
+  await context.route("**/rest/v1/rpc/sync_pull_collections", (route) => route.fulfill({ json: [{ collections_json: [{ id: "c", title: "Tiles", showAllTab: false, folders: [{ id: "spider", title: "Spider-Man", tileShape: "LANDSCAPE", sources: [source("movie", "picks", "My picks: Films"), source("series", "picks", "My picks: Series"), source("movie", "maguire", "Tobey Maguire"), source("movie", "more", "Popular films"), source("series", "more", "More series")] }] }] }] }));
+  await page.goto("/");
+  await enterPastStartup(page, { expect });
+  await page.locator(".home-collection-card").first().click();
+  const tabs = page.locator("#folderDetail .folder-detail-tabs button, #folderDetail .folder-detail-tabs [role=tab], #folderDetail .folder-detail-tabs .focusable");
+  await expect(tabs).toHaveText(["Films", "Series", "Tobey Maguire"]);
+  await expect(async () => {
+    await page.locator("#folderDetail").evaluate((screen) => {
+      for (const node of [screen, screen.querySelector(".seeall-shell")]) node.scrollTop = node.scrollHeight;
+    });
+    await expect(cards(page)).toHaveCount(TOTAL, { timeout: 400 });
+  }).toPass({ timeout: 15000 });
+  expect((await names(page)).slice(0, 4)).toEqual([...picks, films[0]].map((film) => film.name));
+  // A picks list that fails leaves the wider one.
+  await tabs.nth(1).click();
+  await expect(page.locator("#folderDetail")).toContainText("A Wider Series");
+  expect(broken.series).toBe(true);
+});
