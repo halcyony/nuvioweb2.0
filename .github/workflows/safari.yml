@@ -1,0 +1,50 @@
+name: Safari
+
+# The page player in real Safari: on a Mac and on a simulated iPhone. Nothing is
+# built or published, no account and no server of ours takes part.
+
+on:
+  push:
+    branches: ['claude/safari-**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safari-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  safari:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Start a simulated iPhone
+        run: |
+          id=$(xcrun simctl list devices available -j | node -e '
+            const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const phones = Object.entries(devices).filter(([os]) => /iOS/.test(os)).flatMap(([os, list]) => list.filter(({ name }) => /^iPhone/.test(name)).map((phone) => ({ os, ...phone })));
+            const phone = phones.findLast(({ name }) => /Pro Max/.test(name)) || phones.at(-1);
+            console.error(phone.os, phone.name);
+            console.log(phone.udid);')
+          echo "PHONE=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b | tail -1
+      - name: Play the clips
+        run: |
+          node tests/safari/server.mjs ios,mac > /tmp/safari.log 2>&1 &
+          server=$!
+          sleep 2
+          xcrun simctl openurl "$PHONE" "http://localhost:8123/?run=ios"
+          open -a Safari "http://localhost:8123/?run=mac" || true
+          code=0
+          wait $server || code=$?
+          cat /tmp/safari.log
+          exit $code

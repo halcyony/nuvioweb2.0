@@ -1,0 +1,120 @@
+// Plays a clip in several ways and reports how far each one gets.
+const run = new URLSearchParams(location.search).get("run") || "ios";
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const post = (body) => fetch("/result", { method: "POST", body: JSON.stringify({ run, ...body }) });
+window.addEventListener("error", (event) => void post({ name: "page error", message: String(event.message) }));
+window.addEventListener("unhandledrejection", (event) => void post({ name: "rejection", message: String(event.reason) }));
+
+const ranges = (buffered) => Array.from({ length: buffered.length }, (_, i) => `${buffered.start(i).toFixed(3)}-${buffered.end(i).toFixed(3)}`).join(",");
+
+function makeVideo() {
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute("playsinline", "");
+  video.style.cssText = "width:300px;height:170px;background:#333";
+  document.getElementById("stage").replaceChildren(video);
+  return video;
+}
+
+async function watch(name, video, describe, { seconds = 8, required = false, from = 0 } = {}) {
+  const events = [];
+  for (const type of ["loadedmetadata", "loadeddata", "canplay", "playing", "waiting", "stalled", "seeking", "seeked", "error", "pause"]) {
+    video.addEventListener(type, () => events.length < 24 && events.push(type));
+  }
+  let play = "none";
+  try {
+    play = "pending";
+    video.play().then(() => (play = "ok"), (error) => (play = `${error.name}: ${error.message}`));
+  } catch (error) {
+    play = error.name;
+  }
+  await wait(seconds * 1000);
+  const moved = video.currentTime - from;
+  await post({ name, ok: moved > 1, required, at: video.currentTime, state: video.readyState, paused: video.paused, play, size: `${video.videoWidth}x${video.videoHeight}`, error: video.error?.message || video.error?.code || "", events: events.join(" "), ...describe() });
+}
+
+async function main() {
+  await post({
+    name: "browser",
+    agent: navigator.userAgent,
+    mediaSource: typeof MediaSource,
+    managed: typeof ManagedMediaSource
+  });
+  const { openForPlayback, RemuxSession } = await import("/js/core/player/remux/remuxAudio.js");
+  const { createTrackWriter } = await import("/js/core/player/remux/trackWriter.js");
+
+  const open = async (clip) => openForPlayback(new URL(clip, location.href).href, {});
+
+  // The player exactly as the app uses it.
+  const session = async (name, clip, startTime = 0) => {
+    const video = makeVideo();
+    const probe = await open(clip);
+    const fatal = [];
+    const player = new RemuxSession({ video, demuxer: probe.demuxer, videoTrack: probe.videoTrack, audioTrack: probe.audioTracks[probe.startIndex].track, onFatal: (error) => fatal.push(String(error)) });
+    await player.start({ startTime });
+    await watch(name, video, () => ({ fatal, video: player.videoBuffer ? ranges(player.videoBuffer.buffered) : "", audio: ranges(player.audioBuffer.buffered), streaming: player.mediaSource.streaming, codecs: [probe.videoTrack?.codec, probe.audioTracks[probe.startIndex].track.codec].join(" ") }), { required: true, from: startTime });
+    player.destroy();
+  };
+
+  // The same bytes put together by hand, one thing changed at a time.
+  const byHand = async (name, clip, { kinds = ["video", "audio"], duration = true, Source = globalThis.ManagedMediaSource || MediaSource, mode = "segments" } = {}) => {
+    const video = makeVideo();
+    const probe = await open(clip);
+    const tracks = { video: probe.videoTrack, audio: probe.audioTracks[probe.startIndex].track };
+    const source = new Source();
+    video.disableRemotePlayback = true;
+    video.src = URL.createObjectURL(source);
+    await new Promise((resolve) => source.addEventListener("sourceopen", resolve, { once: true }));
+    if (duration) source.duration = probe.demuxer.durationSeconds;
+    const writers = new Map();
+    for (const kind of kinds) {
+      const writer = createTrackWriter(tracks[kind], probe.demuxer);
+      const buffer = source.addSourceBuffer(writer.mime);
+      if (mode) buffer.mode = mode;
+      writers.set(tracks[kind].id, { writer, buffer });
+    }
+    const append = (buffer, bytes) => new Promise((resolve, reject) => {
+      buffer.addEventListener("updateend", resolve, { once: true });
+      buffer.addEventListener("error", () => reject(new Error("append")), { once: true });
+      buffer.appendBuffer(bytes);
+    });
+    for (const { writer, buffer } of writers.values()) await append(buffer, writer.init);
+    let seconds = 0;
+    for await (const batch of probe.demuxer.createReader({ trackIds: [...writers.keys()] })) {
+      for (const { track, samples } of batch) {
+        const entry = writers.get(track.id);
+        if (!entry) continue;
+        for (const segment of entry.writer.push(samples)) {
+          const shift = -entry.writer.presentationShift;
+          if (entry.buffer.timestampOffset !== shift) entry.buffer.timestampOffset = shift;
+          await append(entry.buffer, segment.bytes);
+          seconds = segment.lastDts / segment.timescale;
+        }
+      }
+      if (seconds > 15) break;
+    }
+    await watch(name, video, () => ({ buffers: [...writers.values()].map(({ buffer }) => ranges(buffer.buffered)), streaming: source.streaming }));
+  };
+
+  const attempts = [
+    ["app, film", () => session("app, film", "/film.mkv")],
+    ["app, film from 12 s", () => session("app, film from 12 s", "/film.mkv", 12)],
+    ["app, multi", () => session("app, multi", "/multi.mkv")],
+    ["by hand", () => byHand("by hand", "/film.mkv")],
+    ["picture only", () => byHand("picture only", "/film.mkv", { kinds: ["video"] })],
+    ["sound only", () => byHand("sound only", "/film.mkv", { kinds: ["audio"] })],
+    ["no duration", () => byHand("no duration", "/film.mkv", { duration: false })]
+  ];
+  if (globalThis.ManagedMediaSource && globalThis.MediaSource) attempts.push(["plain MediaSource", () => byHand("plain MediaSource", "/film.mkv", { Source: MediaSource })]);
+  for (const [name, attempt] of attempts) {
+    try {
+      await attempt();
+    } catch (error) {
+      await post({ name, ok: false, thrown: `${error?.name}: ${error?.message} ${String(error?.stack || "").slice(0, 300)}` });
+    }
+  }
+  await post({ name: "end" });
+}
+
+main().catch((error) => post({ name: "stopped", ok: false, required: true, message: String(error?.stack || error) }).then(() => post({ name: "end" })));
