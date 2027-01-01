@@ -295,3 +295,13 @@ test("another file behind the link is not mixed with the first one", async () =>
   changed = true;
   await assert.rejects(source.read(150000, 150010), /has changed/);
 });
+
+test("silence to the end is a failure, not a cancellation", async () => {
+  const { calls, fetchImpl } = server();
+  const source = await openHttpSource("https://a.example/f.mkv", {
+    retryDelaysMs: quick,
+    silenceMs: 10,
+    fetchImpl: (url, init) => calls.length ? new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true })) : fetchImpl(url, init)
+  });
+  await assert.rejects(source.read(150000, 150010), (error) => error.name !== "AbortError" && /does not answer/.test(error.message));
+});

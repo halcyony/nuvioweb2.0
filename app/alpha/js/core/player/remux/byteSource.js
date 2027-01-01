@@ -256,7 +256,11 @@ export async function openHttpSource(
             if (bytes && bytes.length < to - from) throw new Error("Range read ended early");
             break;
           } catch (error) {
-            if (signal?.aborted || (error?.name === "AbortError" && !silence.signal.aborted) || error instanceof RemuxUnavailableError || attempt >= retryDelaysMs.length) throw error;
+            if (signal?.aborted || (error?.name === "AbortError" && !silence.signal.aborted) || error instanceof RemuxUnavailableError) throw error;
+            if (attempt >= retryDelaysMs.length) {
+              // "Aborted" means nobody wants it any more: the player would just stop.
+              throw silence.signal.aborted ? new Error("The source does not answer") : error;
+            }
             stats.retries += 1;
             if (attempt === 0) finishRetry = onRetry?.();
             await pause(retryDelaysMs[attempt], signal);
