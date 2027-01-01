@@ -47,6 +47,18 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
   };
 
   let unsubscribeAddonChanges = null;
+  let boundContainer = null;
+
+  const cancelRemove = () => {
+    if (!state.removeTarget) return false;
+    const url = state.removeTarget.baseUrl;
+    state.removeTarget = null;
+    void rerender().then(() => {
+      const index = state.addons.findIndex((addon) => addon.baseUrl === url);
+      boundContainer?.querySelector(`[data-addon-remove="${index}"]`)?.focus({ preventScroll: true });
+    });
+    return true;
+  };
 
   const setStatus = (message = "", tone = "") => {
     state.statusMessage = message;
@@ -312,6 +324,7 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
     },
 
     bind(container) {
+      boundContainer = container;
       bindAddonStoreSubscription();
       container.querySelector("[data-addon-url]")?.addEventListener("input", (event) => {
         state.addonUrl = String(event.target?.value || "");
@@ -328,38 +341,44 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
         node.addEventListener("click", () => void refreshAddon(state.addons[Number(node.dataset.addonRefresh || -1)]));
       });
       container.querySelectorAll("[data-addon-remove]").forEach((node) => {
-        node.addEventListener("click", () => {
+        node.addEventListener("click", async () => {
           state.removeTarget = state.addons[Number(node.dataset.addonRemove || -1)] || null;
-          void rerender();
+          await rerender();
+          boundContainer?.querySelector("[data-addon-remove-cancel]")?.focus();
         });
       });
-      container.querySelector("[data-addon-remove-cancel]")?.addEventListener("click", () => {
-        state.removeTarget = null;
-        void rerender();
-      });
+      container.querySelector("[data-addon-remove-cancel]")?.addEventListener("click", cancelRemove);
       container.querySelector("[data-addon-remove-confirm]")?.addEventListener("click", () => void confirmRemove());
       container.querySelector("[data-addon-dialog-backdrop]")?.addEventListener("click", (event) => {
         if (event.target === event.currentTarget) {
-          state.removeTarget = null;
-          void rerender();
+          cancelRemove();
         }
       });
       bindDrag(container);
     },
 
-    async handleKeyDown(event) {
-      if (event?.key === "Escape" && state.removeTarget) {
+    consumeBackRequest: cancelRemove,
+
+    handleKeyDown(event) {
+      if (event?.key === "Escape" && cancelRemove()) {
         event.preventDefault();
-        state.removeTarget = null;
-        await rerender();
         return true;
       }
-      return false;
+      if (!event?.target?.closest?.(".desktop-addon-manager")) return false;
+      if (state.removeTarget && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+        event.preventDefault();
+        const target = event.key === "ArrowLeft" ? "[data-addon-remove-cancel]" : "[data-addon-remove-confirm]";
+        boundContainer?.querySelector(target)?.focus();
+        return true;
+      }
+      return event.key === "Enter";
     },
 
     dispose() {
       unsubscribeAddonChanges?.();
       unsubscribeAddonChanges = null;
+      boundContainer = null;
+      state.removeTarget = null;
     }
   };
 }
