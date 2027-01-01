@@ -4463,6 +4463,7 @@ export const PlayerScreen = {
             <div class="player-loading-subtitle${loadingMeta.subtitle ? "" : " hidden"}">${escapeHtml(loadingMeta.subtitle || "")}</div>
             <div class="player-loading-status hidden"></div>
           </div>
+          ${Environment.isBrowser() ? `<button type="button" class="player-loading-report" data-copy-loading-report>${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button>` : ""}
         </div>
 
         <div id="playerBufferingSpinner" class="player-loading-spinner hidden" aria-hidden="true">
@@ -5732,6 +5733,7 @@ export const PlayerScreen = {
       ? {
           root: uiRoot,
           loadingOverlay: uiRoot.querySelector("#playerLoadingOverlay"),
+          loadingReport: uiRoot.querySelector("[data-copy-loading-report]"),
           bufferingSpinner: uiRoot.querySelector("#playerBufferingSpinner"),
           startupErrorOverlay: uiRoot.querySelector("#playerStartupErrorOverlay"),
           torrentOverlay: uiRoot.querySelector("#playerTorrentOverlay"),
@@ -5781,6 +5783,13 @@ export const PlayerScreen = {
           )
         }
       : null;
+    if (this.uiRefs?.loadingReport) {
+      this.uiRefs.loadingReport.onclick = async (event) => {
+        const button = event.currentTarget;
+        const copied = await this.copyCurrentPlaybackReport(event);
+        button.textContent = copied ? t("playback_report_copied", {}, "Playback report copied") : t("playback_report_copy_failed", {}, "Could not copy the playback report");
+      };
+    }
     this.lastUiTickState = {
       bufferedVisible: false,
       bufferedWidth: "",
@@ -15137,8 +15146,10 @@ export const PlayerScreen = {
     try {
       await copyPlaybackReport(this.activePlaybackUrl, this.failedPlaybackReports);
       this.showAspectToast(t("playback_report_copied", {}, "Playback report copied"));
+      return true;
     } catch (_) {
       this.showAspectToast(t("playback_report_copy_failed", {}, "Could not copy the playback report"));
+      return false;
     }
   },
 
