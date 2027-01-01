@@ -162,9 +162,9 @@ async function collectLocaleAssets(directory, relativeDirectory = "") {
 }
 
 // Chunks only ever used while streaming from the network, too big to download
-// at every install and update: the AC-3/E-AC-3 decoder (about 200 KB gzip).
+// at every install and update: the AC-3/E-AC-3, DTS and TrueHD decoders.
 // The worker leaves unlisted files to the network.
-const ONLINE_ONLY_CHUNK_PREFIXES = ["chunks/decode-eac3-"];
+const ONLINE_ONLY_CHUNK_PREFIXES = ["chunks/decode-eac3-", "chunks/dts-", "chunks/truehd-", "chunks/ffmpegDecoders-"];
 
 function precachedChunks(chunks) {
   return chunks.filter((chunk) => !ONLINE_ONLY_CHUNK_PREFIXES.some((prefix) => chunk.startsWith(prefix)));
@@ -255,6 +255,12 @@ async function runBuild() {
       path.join(rootDir, "node_modules", "@audio", "decode-eac3", "LICENSE.ffmpeg"),
       path.join(distDir, "assets", "libs", "decode-eac3.LICENSE.ffmpeg")
     );
+
+    // DTS and TrueHD decoders (Mediabunny's builds of FFmpeg), lazy chunks too.
+    const vendorDir = path.join(rootDir, "js", "core", "player", "remux", "vendor");
+    for (const [name, out] of [["README.md", "dts-truehd.README.md"], ["licenses/LICENSE.mediabunny", "dts-truehd.LICENSE"], ["licenses/LICENSE.ffmpeg", "dts-truehd.LICENSE.ffmpeg"]]) {
+      await cp(path.join(vendorDir, name), path.join(distDir, "assets", "libs", out));
+    }
 
     // A page of its own that tries the page player on a phone (/check/).
     await cp(path.join(rootDir, "check"), path.join(distDir, "check"), { recursive: true });

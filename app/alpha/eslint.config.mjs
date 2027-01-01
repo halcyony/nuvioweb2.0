@@ -26,7 +26,8 @@ export default [
       "dist/**",
       "node_modules/**",
       "res/**",
-      "services/**/runtime/**"
+      "services/**/runtime/**",
+      "js/core/player/remux/vendor/**"
     ]
   },
   {

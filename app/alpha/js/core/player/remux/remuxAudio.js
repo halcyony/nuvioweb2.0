@@ -62,7 +62,7 @@ async function describeOpenedSource(demuxer, container, { canTranscode }) {
   const audioTracks = demuxer.tracks.filter((track) => track.kind === "audio");
   if (!audioTracks.length) throw new RemuxUnavailableError("single-audio");
   for (const track of audioTracks) {
-    // AC-3/E-AC-3 that MSE rejects is converted to Opus instead of copied.
+    // Sound that MSE rejects is converted instead of copied, where possible.
     track.transcode = !isRemuxTrackPlayable(track) && isTranscodeCandidate(track) && (await canTranscode());
   }
   // A file with one track is still worth remuxing when that track needs converting.
@@ -168,7 +168,10 @@ async function openForPlaybackInternal(url, { fetchImpl, signal, onRetry, openSo
     subtitles: subtitleCodecs(demuxer)
   }, film.length ? (film[0].converted ? "audio-converted" : "plays-here") : "no-sound");
   if (!film.length) throw new RemuxUnavailableError("audio-codec", "Only a commentary can play here");
-  const start = film.find((track) => track.track.isDefault) || film[0];
+  const first = film.find((track) => track.track.isDefault) || film[0];
+  // Next to DTS or TrueHD there is often AC-3 in the same language, which the
+  // phone plays by itself, in surround and with less battery.
+  const start = (first.converted && film.find((track) => !track.converted && track.language === first.language && !/descri/i.test(track.label))) || first;
   // No plain file to fall back to: every track goes through this session.
   return { demuxer, container, videoTrack, audioTracks, startIndex: start.index, nativeIndex: -1, nativeNeedsConversion: false };
 }

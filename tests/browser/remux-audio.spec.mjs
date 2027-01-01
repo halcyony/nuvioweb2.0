@@ -373,3 +373,34 @@ test("a file with a single AC-3 track is converted too", async ({ page }) => {
   await listenToPlayer(page);
   await expectTone(page, 660);
 });
+
+test("TrueHD and DTS are converted, and switching between them works", async ({ page }) => {
+  await openPicker(page, `${MEDIA}/dts-truehd.mkv`);
+  test.skip(!(await canConvertInPicker(page)), "No audio encoder here");
+  const items = page.locator('#playerAudioDialog [data-audio-column="tracks"]');
+  await expect(items).toHaveCount(2);
+  await expect.poll(() => page.evaluate(() => window.__player.PlayerController.playbackEngine)).toBe("remux");
+  for (const index of [0, 1]) await expect(items.nth(index)).toContainText("Converted to stereo in browser");
+  await listenToPlayer(page);
+  await expectTone(page, 550);
+  await page.evaluate(() => window.__player.screen.applyAudioTrack(1));
+  await expectTone(page, 770);
+  // Back to an earlier place, as after a tap on the bar.
+  await page.evaluate(() => {
+    window.__player.video.currentTime = 1;
+    window.__player.screen.applyAudioTrack(0);
+  });
+  await expectTone(page, 550);
+  expect(await page.evaluate(() => window.__player.video.error)).toBeNull();
+});
+
+test("opened without a plain file, the track that needs no converting goes first", async ({ page }) => {
+  await openHarness(page);
+  const start = (name) =>
+    page.evaluate(async (url) => {
+      const opened = await window.__remux.remux.openForPlayback(url, { canTranscode: async () => true });
+      return opened.audioTracks.map((track) => track.converted).concat(opened.startIndex);
+    }, `${MEDIA}/${name}`);
+  expect(await start("truehd-first.mkv")).toEqual([true, false, 1]);
+  expect(await start("dts-truehd.mkv")).toEqual([true, true, 0]);
+});
