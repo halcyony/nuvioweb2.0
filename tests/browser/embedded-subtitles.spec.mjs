@@ -78,3 +78,64 @@ test("a host without CORS range reads offers no embedded subtitles", async ({ pa
     .toBe("cors");
   expect(await page.evaluate(() => window.__player.PlayerController.getEmbeddedSubtitleTracks())).toEqual([]);
 });
+
+test("when the player starts the file anew, the chosen sound and the subtitles in the file go on", async ({ page }) => {
+  const mount = async (file, subtitle) => {
+    await page.goto("/__fixture/harness");
+    await page.evaluate(async ({ url, subtitle: wanted }) => {
+      await import("/__fixture/source/js/ui/navigation/router.js");
+      const { PlayerController } = await import("/__fixture/source/js/core/player/playerController.js");
+      const { PlayerScreen } = await import("/__fixture/source/js/ui/screens/player/playerScreen.js");
+      const video = document.createElement("video");
+      video.muted = true;
+      document.body.append(video);
+      PlayerController.bindVideoElement(video);
+      const screen = Object.create(PlayerScreen);
+      Object.assign(screen, { subtitles: [], refreshTrackDialogs() {}, refreshSubtitleCueStyles() {} });
+      video.addEventListener("embeddedsubtitleschanged", () => screen.onEmbeddedSubtitlesChanged());
+      window.__player = { PlayerController, screen, video };
+      await PlayerController.startRemuxPlayback(url, {});
+      if (wanted === undefined) return;
+      const track = document.createElement("track");
+      track.kind = "subtitles";
+      track.src = screen.subtitles[wanted].url;
+      video.append(track);
+      track.track.mode = "showing";
+      window.__track = track;
+      screen.startEmbeddedSubtitleFeed(track, screen.subtitles[wanted]);
+      await video.play().catch(() => {});
+    }, { url: `${MEDIA}/${file}`, subtitle });
+  };
+  const breakOff = () => page.evaluate(() => {
+    const { remuxAudio } = window.__player.PlayerController;
+    window.__before = remuxAudio;
+    remuxAudio.session.fail(new Error("decoder reset"));
+  });
+  const again = () => page.evaluate(() => {
+    const { remuxAudio } = window.__player.PlayerController;
+    return remuxAudio !== window.__before && Boolean(remuxAudio?.session);
+  });
+
+  await mount("multi-audio.mkv");
+  await expect.poll(() => page.evaluate(() => window.__player.PlayerController.selectRemuxAudioTrack(1))).toBe(true);
+  await page.waitForTimeout(500);
+  await breakOff();
+  await expect.poll(again).toBe(true);
+  expect(await page.evaluate(() => {
+    const { remuxAudio } = window.__player.PlayerController;
+    return [remuxAudio.activeIndex, remuxAudio.session.audioTrack === remuxAudio.probe.audioTracks[1].track];
+  })).toEqual([1, true]);
+
+  await mount("subtitles.mkv", 0);
+  const cues = () => page.evaluate(() => Array.from(window.__track.track.cues || []).map(({ text }) => text).sort());
+  await expect.poll(cues).toHaveLength(6);
+  await breakOff();
+  await expect.poll(again).toBe(true);
+  // As if it had only got this far before.
+  const [reader, lines] = await page.evaluate(() => {
+    const { screen, PlayerController } = window.__player;
+    return [screen.embeddedSubtitleFeed?.demuxer === PlayerController.remuxAudio.embeddedSubtitles.demuxer, window.__track.track.cues.length];
+  });
+  expect(reader).toBe(true);
+  expect(lines).toBe(6);
+});

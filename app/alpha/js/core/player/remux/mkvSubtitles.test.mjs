@@ -69,3 +69,37 @@ test("cue text keeps basic styling and drops everything else", () => {
   assert.equal(subtitleText(encode("<script>alert(1)</script>Safe"), "srt"), "Safe");
   assert.equal(subtitleText(encode("3,0,Default,,0,0,0,,{\\b1}Bold,\\Nnext"), "ass"), "Bold,\nnext");
 });
+
+test("lines come as they are read, the nearest first, and a given-up read is asked again", async () => {
+  const demuxer = await openMatroska(createMemorySource(fixture("subtitles.mkv")));
+  const [english] = listTextSubtitleTracks(demuxer);
+  const memory = demuxer.source;
+  let silent = true;
+  let underWay = 0;
+  let most = 0;
+  demuxer.source = {
+    size: memory.size,
+    async read(from, to, options) {
+      underWay += 1;
+      most = Math.max(most, underWay);
+      try {
+        if (silent) await new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true }));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return await memory.read(from, to, options);
+      } finally {
+        underWay -= 1;
+      }
+    }
+  };
+  const loader = createEmbeddedSubtitleLoader(demuxer, english.id);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 10);
+  await assert.rejects(loader.load(0, 6, { signal: controller.signal }));
+  silent = false;
+  const shown = [];
+  const all = await loader.load(0, 6, { near: 3.1, onLines: (lines) => shown.push(...lines.map(({ text }) => text)) });
+  assert.equal(all.length, 6);
+  assert.equal(shown[0], "English line 3");
+  assert.ok(shown.indexOf("English line 5") < shown.indexOf("English line 0"));
+  assert.ok(most > 1 && most <= 3, `${most} reads at once`);
+});
