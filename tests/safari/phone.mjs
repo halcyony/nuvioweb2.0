@@ -61,6 +61,9 @@ function inPage(site) {
   for (const type of ["loadstart", "loadedmetadata", "loadeddata", "playing", "pause", "waiting", "emptied", "error", "playbackneedstap"]) {
     document.addEventListener(type, ({ target }) => target?.id === "videoPlayer" && note(`${type}@${target.currentTime.toFixed(1)}/${target.readyState}${target.muted ? " muted" : ""}`), true);
   }
+  for (const type of ["touchend", "click"]) {
+    document.addEventListener(type, (event) => note(`${type}${event.isTrusted ? "" : " by script"} on ${event.target.className || event.target.id || event.target.tagName}`), true);
+  }
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
     const answer = play.call(this);
@@ -138,7 +141,10 @@ export async function playAll(driver) {
       return false;
     };
     for (let i = 0; i < 20 && !(await driver.run(look)).route; i += 1) await wait(1000);
-    if ((await driver.run(look)).route === "profileSelection") await press("#profileSelection [data-profile-id='1']");
+    for (let i = 0; i < 8 && (await driver.run(look)).route === "profileSelection"; i += 1) {
+      await driver.tap("#profileSelection [data-profile-id='1']");
+      await wait(2500);
+    }
     const pressed = (await press(`#home .home-poster-card[data-item-id="${ID}"]`)) && (await press('button[data-action="playDefault"]'));
     let seen = {};
     const goal = (entry.saved || 0) + (entry.least || 2);
