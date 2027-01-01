@@ -2029,6 +2029,7 @@ export const ProfileSelectionScreen = {
     }
 
     const verification = await ProfileSyncService.verifyProfilePin(profile.id, pin);
+    if (this.pinOverlayState !== state) return;
     this.isPinOperationInProgress = false;
     if (!verification) {
       // The PIN is checked on the server, so without a connection there is
@@ -2604,6 +2605,14 @@ export const ProfileSelectionScreen = {
       this.container.querySelector("[data-overlay-root='delete']") ||
       this.container.querySelector("[data-overlay-root='options']") ||
       this.container.querySelector("[data-overlay-root='editor']");
+    if (
+      code === 13 &&
+      !overlayRoot &&
+      event?.target?.closest?.('[data-action="open-management"], [data-action="add-profile"], [data-action="close-management"]')
+    ) {
+      this.cancelPendingProfileHold();
+      return;
+    }
     const currentProfileCard = this.container.querySelector(".profile-card.focused") || null;
 
     if (code !== 13 || !this.canHoldManageProfile(currentProfileCard)) {
