@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   safari:
+    # The newer image (macos-26) is often full; this one has iOS 26 as well.
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -42,7 +43,11 @@ jobs:
           node tests/safari/server.mjs ios,mac > /tmp/safari.log 2>&1 &
           server=$!
           sleep 2
-          xcrun simctl openurl "$PHONE" "http://localhost:8123/?run=ios"
+          # Right after the start the phone may not answer yet.
+          for attempt in 1 2 3 4 5; do
+            xcrun simctl openurl "$PHONE" "http://localhost:8123/?run=ios" && break
+            sleep 15
+          done
           open -a Safari "http://localhost:8123/?run=mac" || true
           code=0
           wait $server || code=$?

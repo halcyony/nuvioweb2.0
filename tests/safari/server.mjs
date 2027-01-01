@@ -60,4 +60,4 @@ server.listen(8123, () => console.log("ready"));
 setTimeout(() => {
   console.log(`no answer from: ${[...waiting].join(", ")}`);
   process.exit(1);
-}, Number(process.env.LIMIT_MS || 300000));
+}, Number(process.env.LIMIT_MS || 420000));
