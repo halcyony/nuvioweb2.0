@@ -17,9 +17,14 @@ concurrency:
 
 jobs:
   safari:
-    # The newer image (macos-26) is often full; this one has iOS 26 as well.
-    runs-on: macos-15
-    timeout-minutes: 25
+    # Free Macs are often all taken, and a job that waits 15 minutes is dropped:
+    # ask for three kinds, one answer is enough.
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

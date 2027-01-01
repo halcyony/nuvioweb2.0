@@ -47,13 +47,15 @@ async function main() {
   const open = async (clip) => openForPlayback(new URL(clip, location.href).href, {});
 
   // The player exactly as the app uses it.
-  const session = async (name, clip, startTime = 0) => {
+  const session = async (name, clip, startTime = 0, jumpTo = 0) => {
     const video = makeVideo();
+    // The app itself moves to the saved place as soon as the length is known.
+    if (jumpTo) video.addEventListener("loadedmetadata", () => (video.currentTime = jumpTo), { once: true });
     const probe = await open(clip);
     const fatal = [];
     const player = new RemuxSession({ video, demuxer: probe.demuxer, videoTrack: probe.videoTrack, audioTrack: probe.audioTracks[probe.startIndex].track, onFatal: (error) => fatal.push(String(error)) });
     await player.start({ startTime });
-    await watch(name, video, () => ({ fatal, video: player.videoBuffer ? ranges(player.videoBuffer.buffered) : "", audio: ranges(player.audioBuffer.buffered), streaming: player.mediaSource.streaming, codecs: [probe.videoTrack?.codec, probe.audioTracks[probe.startIndex].track.codec].join(" ") }), { required: true, from: startTime });
+    await watch(name, video, () => ({ fatal, video: player.videoBuffer ? ranges(player.videoBuffer.buffered) : "", audio: ranges(player.audioBuffer.buffered), streaming: player.mediaSource.streaming, jumps: player.stats.restarts, codecs: [probe.videoTrack?.codec, probe.audioTracks[probe.startIndex].track.codec].join(" ") }), { required: true, from: startTime || jumpTo });
     player.destroy();
   };
 
@@ -100,6 +102,7 @@ async function main() {
   const attempts = [
     ["app, film", () => session("app, film", "/film.mkv")],
     ["app, film from 12 s", () => session("app, film from 12 s", "/film.mkv", 12)],
+    ["app, film moved to 12 s", () => session("app, film moved to 12 s", "/film.mkv", 0, 12)],
     ["app, multi", () => session("app, multi", "/multi.mkv")],
     ["by hand", () => byHand("by hand", "/film.mkv")],
     ["picture only", () => byHand("picture only", "/film.mkv", { kinds: ["video"] })],
