@@ -119,5 +119,7 @@ jobs:
         run: |
           sudo safaridriver --enable
           safaridriver -p 5555 > /tmp/driver.log 2>&1 &
-          sleep 3
+          # Safari has to have been open once before its driver finds it.
+          xcrun simctl openurl "$PHONE" "http://localhost:5555/status" || sleep 30
+          sleep 20
           node tests/safari/phone.mjs http://localhost:5555

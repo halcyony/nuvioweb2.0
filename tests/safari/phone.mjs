@@ -169,7 +169,9 @@ async function phoneDriver(base) {
     if (value?.error) throw Object.assign(new Error(`${value.error}: ${value.message}`), { kind: value.error });
     return value;
   };
-  const { sessionId } = await call("POST", "/session", { capabilities: { alwaysMatch: { browserName: "Safari", platformName: "iOS", "safari:useSimulator": true, "safari:deviceUDID": process.env.PHONE } } });
+  const open = () => call("POST", "/session", { capabilities: { alwaysMatch: { browserName: "Safari", platformName: "iOS", "safari:useSimulator": true, "safari:deviceUDID": process.env.PHONE } } });
+  // A phone that has just started can keep the driver waiting.
+  const { sessionId } = await open().catch(() => wait(20000).then(open)).catch(() => wait(20000).then(open));
   const at = `/session/${sessionId}`;
   return {
     open: (url) => call("POST", `${at}/url`, { url }),
