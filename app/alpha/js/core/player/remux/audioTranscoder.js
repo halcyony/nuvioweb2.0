@@ -1,25 +1,38 @@
 // Plays AC-3 and E-AC-3 audio tracks in browsers whose Media Source Extensions
 // reject them (Chromium and Firefox, usually). Each frame is decoded with
 // FFmpeg's AC-3/E-AC-3 decoder (WASM, loaded on demand), mixed down to stereo
-// and encoded to Opus with WebCodecs' AudioEncoder. The Opus packets become
+// and encoded with WebCodecs' AudioEncoder: to Opus, or to AAC where Media Source
+// takes no Opus (Safari and every browser on iPhone). The packets become
 // fMP4 segments for the audio SourceBuffer, with the same interface as
 // trackWriter.js except that push() and flush() return promises.
 //
 // Only audio is converted; video is still copied untouched.
 
 import { dOpsFromOpusHead, parseAc3Frame, parseEac3Frame } from "./codecs.js";
-import { audioSampleEntry, createInitSegment, createMediaSegment } from "./fmp4.js";
+import { audioSampleEntry, createInitSegment, createMediaSegment, esdsBox } from "./fmp4.js";
 
 export const TRANSCODE_SAMPLE_RATE = 48000;
-const OPUS_CONFIG = Object.freeze({
-  codec: "opus",
-  sampleRate: TRANSCODE_SAMPLE_RATE,
-  numberOfChannels: 2,
-  bitrate: 160000
+const output = (mime, config, frameUnits, sampleEntry, lateUnits = null) => ({
+  mime,
+  config: { sampleRate: TRANSCODE_SAMPLE_RATE, numberOfChannels: 2, ...config },
+  frameUnits,
+  sampleEntry,
+  // Where the encoder puts silence in front without saying so, and gives its
+  // packets the times of what went in: the packets are counted instead.
+  lateUnits
 });
-const OUTPUT_MIME = 'audio/mp4; codecs="opus"';
+const OUTPUTS = [
+  output('audio/mp4; codecs="opus"', { codec: "opus", bitrate: 160000 }, 960, () =>
+    audioSampleEntry("Opus", 2, TRANSCODE_SAMPLE_RATE, dOpsFromOpusHead(null, 2))
+  ),
+  output('audio/mp4; codecs="mp4a.40.2"', { codec: "mp4a.40.2", bitrate: 192000, aac: { format: "aac" } }, 1024, () =>
+    // AudioSpecificConfig: AAC-LC, 48 kHz, stereo.
+    audioSampleEntry("mp4a", 2, TRANSCODE_SAMPLE_RATE, esdsBox(0x40, new Uint8Array([0x11, 0x90]))),
+    // Apple's encoder: 44 ms, measured on a Mac and a simulated iPhone.
+    2112
+  )
+];
 const FRAGMENT_UNITS = TRANSCODE_SAMPLE_RATE; // about 1 s of audio per segment
-const OPUS_FRAME_UNITS = 960; // 20 ms
 const SOURCE_CODECS = new Set(["ac-3", "ec-3"]);
 // Tracks the demuxers flag for these reasons can't be read at all.
 const BLOCKING_REASONS = new Set(["encrypted", "compressed", "no-samples"]);
@@ -37,27 +50,28 @@ export function isTranscodeCandidate(track) {
 
 let supportPromise = null;
 
-/**
- * Resolves true when this browser can encode stereo Opus with WebCodecs and
- * play Opus in fMP4 through Media Source Extensions.
- */
-export function canTranscodeInThisBrowser(env = globalThis) {
-  const probe = async () => {
-    const Encoder = env.AudioEncoder;
-    if (typeof Encoder?.isConfigSupported !== "function" || typeof env.AudioData !== "function")
-      return false;
-    const MediaSourceCtor = env.ManagedMediaSource || env.MediaSource;
-    if (
-      typeof MediaSourceCtor?.isTypeSupported !== "function" ||
-      !MediaSourceCtor.isTypeSupported(OUTPUT_MIME)
-    )
-      return false;
-    const result = await Encoder.isConfigSupported({ ...OPUS_CONFIG });
-    return Boolean(result?.supported);
-  };
-  if (env !== globalThis) return probe().catch(() => false);
-  supportPromise ||= probe().catch(() => false);
+/** The first stereo format this browser both makes and plays from a page, or null. */
+export async function findTranscodeOutput(env = globalThis) {
+  const Encoder = env.AudioEncoder;
+  const MediaSourceCtor = env.ManagedMediaSource || env.MediaSource;
+  if (typeof Encoder?.isConfigSupported !== "function" || typeof env.AudioData !== "function") return null;
+  if (typeof MediaSourceCtor?.isTypeSupported !== "function") return null;
+  for (const entry of OUTPUTS) {
+    if (!MediaSourceCtor.isTypeSupported(entry.mime)) continue;
+    const answer = await Encoder.isConfigSupported({ ...entry.config }).catch(() => null);
+    if (answer?.supported) return entry;
+  }
+  return null;
+}
+
+function transcodeOutput() {
+  supportPromise ||= findTranscodeOutput().catch(() => null);
   return supportPromise;
+}
+
+/** Whether AC-3 and E-AC-3 can be converted here. */
+export async function canTranscodeInThisBrowser(env = globalThis) {
+  return Boolean(await (env === globalThis ? transcodeOutput() : findTranscodeOutput(env)));
 }
 
 /**
@@ -226,12 +240,14 @@ export async function createTranscodingWriter(
   {
     loadDecoder = defaultLoadDecoder,
     AudioEncoderCtor = globalThis.AudioEncoder,
-    AudioDataCtor = globalThis.AudioData
+    AudioDataCtor = globalThis.AudioData,
+    format = null
   } = {}
 ) {
   if (typeof AudioEncoderCtor !== "function" || typeof AudioDataCtor !== "function") {
     throw new Error("WebCodecs audio encoding unavailable");
   }
+  const target = format || (await transcodeOutput()) || OUTPUTS[0];
   const fromMatroska = container !== "mp4";
   const decoderModule = await loadDecoder();
   let decoder = await decoderModule.decoder();
@@ -244,16 +260,26 @@ export async function createTranscodingWriter(
   let anchorMicros = null;
   let sentFrames = 0;
   let lastEnd = 0;
+  let packets = 0;
   let closed = false;
 
   const handleChunk = (chunkEpoch) => (chunk) => {
     if (chunkEpoch !== epoch || closed) return;
     const data = new Uint8Array(chunk.byteLength);
     chunk.copyTo(data);
+    if (target.lateUnits !== null) {
+      const dts = Math.round(((anchorMicros || 0) * TRANSCODE_SAMPLE_RATE) / 1e6) - target.lateUnits + packets * target.frameUnits;
+      packets += 1;
+      if (dts < 0) return;
+      ready.push({ data, dts, duration: target.frameUnits, compositionOffset: 0, sync: true });
+      readyDuration += target.frameUnits;
+      return;
+    }
     let dts = Math.round((chunk.timestamp * TRANSCODE_SAMPLE_RATE) / 1e6);
     const duration =
-      Math.max(1, Math.round(((chunk.duration || 20000) * TRANSCODE_SAMPLE_RATE) / 1e6)) ||
-      OPUS_FRAME_UNITS;
+      chunk.duration > 0
+        ? Math.max(1, Math.round((chunk.duration * TRANSCODE_SAMPLE_RATE) / 1e6))
+        : target.frameUnits;
     // Keep decode times strictly increasing and close small rounding gaps.
     if (ready.length || lastEnd) {
       if (dts < lastEnd || dts - lastEnd <= 2) dts = lastEnd;
@@ -273,7 +299,7 @@ export async function createTranscodingWriter(
         if (chunkEpoch === epoch) failure = error || new Error("Audio encoder failed");
       }
     });
-    encoder.configure({ ...OPUS_CONFIG });
+    encoder.configure({ ...target.config });
   };
   openEncoder();
 
@@ -341,13 +367,12 @@ export async function createTranscodingWriter(
     return true;
   };
 
-  const sampleEntry = audioSampleEntry("Opus", 2, TRANSCODE_SAMPLE_RATE, dOpsFromOpusHead(null, 2));
   return {
-    mime: OUTPUT_MIME,
+    mime: target.mime,
     init: createInitSegment({
       kind: "audio",
       timescale: TRANSCODE_SAMPLE_RATE,
-      sampleEntry,
+      sampleEntry: target.sampleEntry(),
       language: /^[a-z]{3}$/.test(track.language || "") ? track.language : "und"
     }),
     timescale: TRANSCODE_SAMPLE_RATE,
@@ -367,6 +392,7 @@ export async function createTranscodingWriter(
       anchorMicros = null;
       sentFrames = 0;
       lastEnd = 0;
+      packets = 0;
       failure = null;
       freshDecoderNeeded = true;
       if (closed) return;

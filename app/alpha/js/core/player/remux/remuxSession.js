@@ -2,7 +2,7 @@
 // audio track: demux -> fMP4 (codecs untouched) -> one SourceBuffer for video,
 // one for audio. Seeking re-reads from the nearest keyframe; switching audio
 // swaps only the audio SourceBuffer. AC-3/E-AC-3 tracks the browser can't
-// play are converted to Opus on the way (audioTranscoder.js).
+// play are converted to Opus or AAC on the way (audioTranscoder.js).
 
 import { createTranscodingWriter } from "./audioTranscoder.js";
 import { createTrackWriter } from "./trackWriter.js";
