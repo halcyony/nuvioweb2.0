@@ -71,11 +71,14 @@ test("between two episodes it waits, then ends", () => {
   assert.equal(timer.choice, "off");
 });
 
-test("it does not wait for an episode for ever", () => {
+test("a long handoff keeps an expired timer until the player can pause", () => {
   const { seen, timer, hooks } = setup();
   timer.next(hooks);
   seen.busy = true;
   seen.at = 20 * 60000;
+  timer.tick();
+  assert.equal(timer.choice, 15);
+  seen.busy = false;
   timer.tick();
   assert.equal(timer.choice, "off");
 });

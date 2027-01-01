@@ -315,6 +315,7 @@ test.describe("Sleep timer", () => {
       await ahead(page, 14.7);
       await expect(notice(page)).toBeVisible();
       await expect(sleep).toHaveText("Sleep 1 min");
+      await expect(sleep).toHaveAccessibleName("Sleep timer: Sleep 1 min");
       const { x, y, width, height } = await sleep.boundingBox();
       await page.touchscreen.tap(190, 420);
       await page.touchscreen.tap(x + width / 2, y + height / 2);

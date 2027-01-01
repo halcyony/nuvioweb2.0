@@ -7949,49 +7949,49 @@ export const PlayerScreen = {
    * source is chosen and tried in the same way.
    */
   async startNextEpisodeFromSources(nextEpisode, itemType, { userInitiated = false } = {}) {
+    const launchToken = Number(this.nextEpisodeLaunchToken || 0) + 1;
+    this.nextEpisodeLaunchToken = launchToken;
     this.nextEpisodeLaunching = true;
     const index = this.episodes.findIndex(
       (episode) => String(episode?.id || "") === String(nextEpisode.videoId || "")
     );
     const following = index >= 0 ? this.episodes[index + 1] || null : null;
     await PlayerController.flushCurrentProgress({ allowCloudSync: false });
+    if (!this.isNextEpisodeLaunchActive(launchToken)) return false;
     void PlayerController.pushProgressIfDue?.(true);
     const from = this.params?.streamRouteParams || {};
-    this.sleepHandoff = true;
-    await Router.navigate(
-      "stream",
-      {
-        itemId: this.params?.itemId,
-        itemType,
-        imdbId: this.params?.imdbId || null,
-        tmdbId: this.params?.tmdbId || this.params?.tmdb_id || null,
-        traktId: this.params?.traktId || this.params?.trakt_id || null,
-        contentLanguage: this.contentLanguage || null,
-        itemTitle: this.params?.playerTitle || from.itemTitle || "",
-        year: from.year || "",
-        backdrop: this.params?.playerBackdropUrl || from.backdrop || null,
-        poster: from.poster || null,
-        logo: this.params?.playerLogoUrl || from.logo || null,
-        parentalWarnings: this.params?.parentalWarnings || null,
-        parentalGuide: this.params?.parentalGuide || null,
-        videoId: nextEpisode.videoId,
-        season: nextEpisode.season,
-        episode: nextEpisode.episode,
-        episodeTitle: nextEpisode.episodeTitle || "",
-        episodes: this.episodes || [],
-        nextEpisodeVideoId: following?.id || null,
-        nextEpisodeLabel: following ? `S${following.season}E${following.episode}` : null,
-        nextEpisodeSeason: following?.season ?? null,
-        nextEpisodeEpisode: following?.episode ?? null,
-        nextEpisodeTitle: following?.title || "",
-        nextEpisodeReleased: following?.released || "",
-        fromDetailRoute: true,
-        consecutiveAutoPlayCount: userInitiated
-          ? 0
-          : Number(this.consecutiveAutoPlayCount || 0) + 1
-      },
-      { skipStackPush: true, replaceHistory: true }
-    );
+    const streamParams = {
+      itemId: this.params?.itemId,
+      itemType,
+      imdbId: this.params?.imdbId || null,
+      tmdbId: this.params?.tmdbId || this.params?.tmdb_id || null,
+      traktId: this.params?.traktId || this.params?.trakt_id || null,
+      contentLanguage: this.contentLanguage || null,
+      itemTitle: this.params?.playerTitle || from.itemTitle || "",
+      year: from.year || "",
+      backdrop: this.params?.playerBackdropUrl || from.backdrop || null,
+      poster: from.poster || null,
+      logo: this.params?.playerLogoUrl || from.logo || null,
+      parentalWarnings: this.params?.parentalWarnings || null,
+      parentalGuide: this.params?.parentalGuide || null,
+      videoId: nextEpisode.videoId,
+      season: nextEpisode.season,
+      episode: nextEpisode.episode,
+      episodeTitle: nextEpisode.episodeTitle || "",
+      episodes: this.episodes || [],
+      nextEpisodeVideoId: following?.id || null,
+      nextEpisodeLabel: following ? `S${following.season}E${following.episode}` : null,
+      nextEpisodeSeason: following?.season ?? null,
+      nextEpisodeEpisode: following?.episode ?? null,
+      nextEpisodeTitle: following?.title || "",
+      nextEpisodeReleased: following?.released || "",
+      fromDetailRoute: true,
+      consecutiveAutoPlayCount: userInitiated
+        ? 0
+        : Number(this.consecutiveAutoPlayCount || 0) + 1
+    };
+    this.sleepHandoff = streamParams;
+    await Router.navigate("stream", streamParams, { skipStackPush: true, replaceHistory: true });
     return true;
   },
 
@@ -8088,6 +8088,7 @@ export const PlayerScreen = {
         return false;
       }
       void PlayerController.pushProgressIfDue?.(true);
+      this.sleepHandoff = true;
       await Router.navigate(
         "player",
         {
@@ -9226,7 +9227,12 @@ export const PlayerScreen = {
     this.uiRefs?.aspectToast?.parentElement
       ?.querySelectorAll('[data-action="sleepTimer"] span')
       .forEach((node) => {
-        if (node.textContent !== label) node.textContent = label;
+        if (node.textContent === label) return;
+        node.textContent = label;
+        const button = node.parentElement;
+        if (button.hasAttribute("aria-label")) {
+          button.setAttribute("aria-label", `${button.title}: ${label}`);
+        }
       });
   },
 
@@ -9237,7 +9243,9 @@ export const PlayerScreen = {
       // leads there, and that is leaving.
       stillWatchingHere: () =>
         Router.getCurrent() === "player" ||
-        (Router.getCurrent() === "stream" && Boolean(this.sleepHandoff)),
+        (Router.getCurrent() === "stream" &&
+          this.sleepHandoff === Router.currentParams &&
+          Router.getCurrentScreen()?.startingByItself),
       onNotice: (seconds) => {
         this.showSleepNotice(seconds);
         this.syncSleepTimerLabel();
@@ -9254,6 +9262,7 @@ export const PlayerScreen = {
     if (Router.getCurrent() !== "player") return false;
     // An episode that is about to start would start without a timer.
     if (this.nextEpisodeLaunching) this.cancelNextEpisodeLaunch();
+    else if (this.loadingVisible && !this.hasPresentedPlaybackFrame) return false;
     if (!this.paused) this.togglePause({ focusControls: false });
     this.showAspectToast(t("player_sleep_paused", {}, "Paused by the sleep timer"));
     return true;
@@ -16587,6 +16596,7 @@ export const PlayerScreen = {
       const nextEpisode = this.episodes[this.episodePanelIndex + 1] || null;
       await PlayerController.flushCurrentProgress({ allowCloudSync: false });
       void PlayerController.pushProgressIfDue?.(true);
+      this.sleepHandoff = true;
       await Router.navigate(
         "player",
         {
@@ -18265,8 +18275,15 @@ export const PlayerScreen = {
         this.enterStillWatchingPromptMode();
         return;
       }
-      const nextEpisodeHandled = await this.playNextEpisode({ userInitiated: false });
-      if (nextEpisodeHandled || this.nextEpisodeLaunching || Router.getCurrent() !== "player") {
+      const pendingNextEpisode = this.playNextEpisode({ userInitiated: false });
+      const launchToken = this.nextEpisodeLaunchToken;
+      const nextEpisodeHandled = await pendingNextEpisode;
+      if (
+        nextEpisodeHandled ||
+        launchToken !== this.nextEpisodeLaunchToken ||
+        this.nextEpisodeLaunching ||
+        Router.getCurrent() !== "player"
+      ) {
         return;
       }
     }
@@ -18298,6 +18315,7 @@ export const PlayerScreen = {
 
   cleanup() {
     clearPlaybackRestart();
+    if (!this.sleepHandoff) SleepTimer.clear();
     this.showSleepNotice(null);
     this.closeSubtitleEarBar();
     this.noteRestartPlaybackPosition = null;
