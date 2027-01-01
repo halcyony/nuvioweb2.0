@@ -3195,6 +3195,7 @@
     <string name="settings_picks_example">One Piece, House (2004), Monk</string>
     <string name="settings_picks_unknown">Not found: {{names}}</string>
     <string name="settings_picks_names_subtitle">The buttons on a title\'s page add it here too.</string>
+    <string name="home_line_progress">Continue Watching didn\'t load ({{reason}}). Trying again…</string>
     <string name="home_line_quiet">{{names}} isn\'t answering</string>
     <string name="home_line_subtitles">{{names}} isn\'t answering, so its subtitles are missing for now.</string>
     <string name="stream_not_here_browser">This browser can\'t play films in the page. Open this address in Safari to watch here.</string>

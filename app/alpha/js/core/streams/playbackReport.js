@@ -1,3 +1,4 @@
+import { watchProgressPullLine } from "../profile/watchProgressPullState.js";
 import { playbackHistoryLines } from "./playbackHistory.js";
 
 const reports = new Map();
@@ -121,5 +122,5 @@ export function buildPlaybackReport(url, runtime = globalThis, failedCopies = []
 }
 
 export async function copyPlaybackReport(url, failedCopies) {
-  await globalThis.navigator.clipboard.writeText(buildPlaybackReport(url, globalThis, failedCopies));
+  await globalThis.navigator.clipboard.writeText(`${buildPlaybackReport(url, globalThis, failedCopies)}\n\n${watchProgressPullLine()}`);
 }

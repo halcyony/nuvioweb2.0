@@ -1,3 +1,4 @@
+import { isPressing } from "../../../core/input/pressGuard.js";
 import { Router } from "../../navigation/router.js";
 import { ScreenUtils } from "../../navigation/screen.js";
 import { Environment } from "../../../platform/environment.js";
@@ -866,7 +867,8 @@ export const FolderDetailScreen = {
       if (!this.container || Router.getCurrent() !== "folderDetail") {
         return;
       }
-      this.render();
+      if (isPressing()) this.scheduleRender();
+      else this.render();
     }, FOLDER_SOURCE_RENDER_BATCH_MS);
   },
 
@@ -1120,7 +1122,7 @@ export const FolderDetailScreen = {
     this.render();
     await Promise.all(tabsToLoad.map((index) => this.loadTab(index, { background: true })));
     if (tabsToLoad.length && Router.getCurrent() === "folderDetail") {
-      this.render();
+      this.scheduleRender();
     }
   },
 
@@ -1353,7 +1355,7 @@ export const FolderDetailScreen = {
     }
     const scrolled = (this.container?.scrollTop || 0) + (this.container?.querySelector(".seeall-shell")?.scrollTop || 0);
     // Someone already reading down the list keeps what is in front of them.
-    if (this.folder === folder && scrolled < 80 && this.getSelectedTab()?.items?.length !== before) this.render();
+    if (this.folder === folder && scrolled < 80 && this.getSelectedTab()?.items?.length !== before) this.scheduleRender();
   },
 
   getSelectedTab() {
