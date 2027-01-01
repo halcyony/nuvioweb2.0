@@ -10269,6 +10269,14 @@ export const SettingsScreen = {
     if (Platform.isBrowser() && event?.target?.closest?.(".desktop-navigation")) {
       return;
     }
+    const browserButton = Platform.isBrowser()
+      ? event?.target?.closest?.(".settings-nav-item, [data-settings-back]")
+      : null;
+    if (browserButton && isSettingsActivateEvent(event)) {
+      event.preventDefault?.();
+      browserButton.click();
+      return;
+    }
 
     if (Platform.isBrowser() && this.desktopAddonExpanded) {
       const handled = await this.desktopAddonManager.handleKeyDown(event);
@@ -10490,6 +10498,7 @@ export const SettingsScreen = {
   },
 
   consumeBackRequest() {
+    if (this.desktopAddonExpanded && this.desktopAddonManager?.consumeBackRequest()) return true;
     if (this.textDialog) {
       this.closeTextDialog();
       void this.render({ refreshModel: false });
@@ -10512,6 +10521,13 @@ export const SettingsScreen = {
       void this.openSidebar();
     }
     return true;
+  },
+
+  onRouteRevealed({ previousRoute } = {}) {
+    if (previousRoute !== SETTINGS_SECTION_ROUTE || Router.getCurrent() !== SETTINGS_ROUTE) return;
+    this.syncNavFocusToActive();
+    this.focusZone = "nav";
+    this.applyFocus();
   },
 
   cleanup() {

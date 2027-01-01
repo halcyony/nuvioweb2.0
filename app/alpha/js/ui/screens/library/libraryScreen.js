@@ -2801,7 +2801,12 @@ export const LibraryScreen = {
   },
 
   consumeBackRequest() {
-    return this.closeTopOverlay();
+    if (this.closeTopOverlay()) return true;
+    if (!this.librarySearchOpen || !libraryUsesTouchLayout()) return false;
+    const toggle = this.container?.querySelector('[data-action="toggleLibrarySearch"]');
+    if (!toggle) return false;
+    void this.activateNode(toggle);
+    return true;
   },
 
   async playCloudFile(item, file) {
@@ -2900,7 +2905,10 @@ export const LibraryScreen = {
       // raises its keyboard only for a focus that is still part of the tap that
       // asked for it, and a frame later is no longer part of it.
       this.render();
-      if (this.librarySearchOpen) {
+      if (!this.librarySearchOpen) {
+        const toggle = this.container?.querySelector('[data-action="toggleLibrarySearch"]');
+        if (toggle) this.setFocusedNode(toggle, { ensureVisible: false });
+      } else {
         const input = this.container?.querySelector(".library-search-input");
         if (input instanceof HTMLInputElement) {
           input.focus({ preventScroll: true });
