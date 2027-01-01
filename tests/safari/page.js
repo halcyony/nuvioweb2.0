@@ -44,7 +44,7 @@ async function main() {
     mediaSource: typeof MediaSource,
     managed: typeof ManagedMediaSource
   });
-  const { openForPlayback, RemuxSession } = await import("/js/core/player/remux/remuxAudio.js");
+  const { openForPlayback, convertStuckSound, RemuxSession } = await import("/js/core/player/remux/remuxAudio.js");
   const { createTrackWriter } = await import("/js/core/player/remux/trackWriter.js");
 
   const open = async (clip) => openForPlayback(new URL(clip, location.href).href, {});
@@ -137,7 +137,42 @@ async function main() {
     player.destroy();
   };
 
+  // How late converted sound comes out: a tone that starts at exactly 1 s.
+  const lateness = async () => {
+    const chunks = [];
+    const encoder = new AudioEncoder({ output: (chunk) => chunks.push(chunk), error: (error) => chunks.push(error) });
+    encoder.configure({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 192000, aac: { format: "aac" } });
+    for (let block = 0; block < 100; block += 1) {
+      const data = new Float32Array(1536 * 2);
+      for (let i = 0; i < 1536; i += 1) {
+        const at = block * 1536 + i;
+        data[i] = data[1536 + i] = at < 48000 ? 0 : 0.8 * Math.sin(((at - 48000) * 2 * Math.PI * 1000) / 48000);
+      }
+      encoder.encode(new AudioData({ format: "f32-planar", sampleRate: 48000, numberOfFrames: 1536, numberOfChannels: 2, timestamp: Math.round((block * 1536 * 1e6) / 48000), data }));
+    }
+    await encoder.flush();
+    let heard = null;
+    let total = 0;
+    const decoder = new AudioDecoder({ error: (error) => (heard = String(error)), output: (data) => {
+      const plane = new Float32Array(data.numberOfFrames);
+      data.copyTo(plane, { planeIndex: 0, format: "f32-planar" });
+      const index = plane.findIndex((value) => Math.abs(value) > 0.2);
+      if (heard === null && index >= 0) heard = { stamp: data.timestamp / 1e6 + index / 48000, counted: (total + index) / 48000 };
+      total += data.numberOfFrames;
+    } });
+    decoder.configure({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, description: new Uint8Array([0x11, 0x90]) });
+    chunks.forEach((chunk) => decoder.decode(chunk));
+    await decoder.flush();
+    await post({ name: "converted sound", heard, first: chunks.slice(0, 4).map((chunk) => [chunk.timestamp, chunk.duration, chunk.byteLength]), chunks: chunks.length });
+  };
+
   const attempts = [
+    ["app, DD+", () => session("app, DD+", "/eac3.mkv")],
+    ["lateness", lateness],
+    ["app, DD+ converted", async () => {
+      await convertStuckSound({ kind: "audio", codec: "ec-3" });
+      await session("app, DD+ converted", "/eac3.mkv");
+    }],
     ["untouched, sound on", () => untouched("untouched, sound on")],
     ["untouched, sound on, autoplay", () => untouched("untouched, sound on, autoplay", { autoplay: true })],
     ["untouched, as the app", () => untouched("untouched, as the app", { gate: true, autoplay: true })],

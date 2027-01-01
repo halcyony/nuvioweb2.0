@@ -99,7 +99,7 @@ async function run() {
   const Source = globalThis.ManagedMediaSource || globalThis.MediaSource;
   const plays = ["mp4a.40.2", "opus", "ac-3", "ec-3", "flac"].map((codec) => `${codec} ${Source?.isTypeSupported(`audio/mp4; codecs="${codec}"`) ? "yes" : "no"}`);
   const encodes = await Promise.all(["mp4a.40.2", "opus"].map(async (codec) => `${codec} ${await globalThis.AudioEncoder?.isConfigSupported({ codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 }).then(({ supported }) => (supported ? "yes" : "no"), () => "error") ?? "none"}`));
-  lines.push("Nuvio player check 1", navigator.userAgent, `home screen app: ${navigator.standalone === true}`, `plays: ${plays.join(", ")}`, `makes: ${encodes.join(", ")}`, `converts: ${await canTranscodeInThisBrowser()}`);
+  lines.push("Nuvio player check 2", navigator.userAgent, `home screen app: ${navigator.standalone === true}`, `plays: ${plays.join(", ")}`, `makes: ${encodes.join(", ")}`, `converts: ${await canTranscodeInThisBrowser()}`);
   await one("1 plain file", "/check/plain.mp4");
   await one("2 AAC", "/check/aac.mkv", { nudge: true });
   await one("3 AAC as the app", "/check/aac.mkv", { gate: true, nudge: true });

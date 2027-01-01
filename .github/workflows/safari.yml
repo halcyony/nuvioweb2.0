@@ -32,6 +32,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .node-version
+      - run: npm ci
+        working-directory: app/alpha
       - name: Start a simulated iPhone
         run: |
           id=$(xcrun simctl list devices available -j | node -e '
