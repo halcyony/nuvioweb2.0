@@ -216,7 +216,7 @@ async function runBuild() {
     await Promise.all([
       cp(path.join(rootDir, "assets"), path.join(distDir, "assets"), { recursive: true }),
       cp(path.join(rootDir, "res"), path.join(distDir, "res"), { recursive: true }),
-      cp(path.join(rootDir, "boot-guard.js"), path.join(distDir, "boot-guard.js")),
+      cp(path.join(rootDir, "start-guard.js"), path.join(distDir, "start-guard.js")),
       cp(path.join(rootDir, "docs", "youtube-proxy.html"), path.join(distDir, "youtube-proxy.html")),
       cp(path.join(rootDir, "manifest.webmanifest"), path.join(distDir, "manifest.webmanifest"))
     ]);
@@ -255,6 +255,18 @@ async function runBuild() {
       path.join(rootDir, "node_modules", "@audio", "decode-eac3", "LICENSE.ffmpeg"),
       path.join(distDir, "assets", "libs", "decode-eac3.LICENSE.ffmpeg")
     );
+
+    // A page of its own that tries the page player on a phone (/check/).
+    await cp(path.join(rootDir, "check"), path.join(distDir, "check"), { recursive: true });
+    await build({
+      entryPoints: [path.join(rootDir, "check", "check.js")],
+      outfile: path.join(distDir, "check", "check.js"),
+      allowOverwrite: true,
+      bundle: true,
+      minify: !debugBundle,
+      format: "esm",
+      target: [...esbuildTargets]
+    });
 
     const { chunks, initialChunks } = await buildBundle();
     await buildPluginWorkerBundle();

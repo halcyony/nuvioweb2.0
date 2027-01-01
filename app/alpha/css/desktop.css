@@ -211,7 +211,11 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focusable:focus:not(.selected) {
 
 /* Browser-only foundation for later responsive work on notched displays. */
 html.desktop-browser {
-  --browser-safe-area-top: env(safe-area-inset-top, 0px);
+  /* An installed iPhone app blurs what stands within some 16px below the status
+     bar. Phones with a notch or island get that much more room. */
+  --browser-safe-area-top: calc(
+    env(safe-area-inset-top, 0px) + clamp(0px, (env(safe-area-inset-top, 0px) - 40px) * 10, 18px)
+  );
   --browser-safe-area-right: env(safe-area-inset-right, 0px);
   --browser-safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --browser-safe-area-left: env(safe-area-inset-left, 0px);
@@ -19170,4 +19174,10 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
   .desktop-browser .home-screen-shell.desktop-navigation-enabled.home-layout-modern .desktop-hero-carousel {
     bottom: 0;
   }
+}
+
+/* Own addition: a swipe on the picture belongs to the player, not to the page. */
+.desktop-browser #player,
+.desktop-browser #player #videoPlayer {
+  touch-action: none;
 }

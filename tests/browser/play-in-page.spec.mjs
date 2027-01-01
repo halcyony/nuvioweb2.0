@@ -16,8 +16,14 @@ const cors = { "access-control-allow-origin": "*" };
 
 test.use({ userAgent: IPHONE, viewport: { width: 393, height: 852 }, hasTouch: true });
 
-async function start(page, context, streams, { answerAfterMs = 0, addons = [] } = {}) {
+async function start(page, context, streams, { answerAfterMs = 0, addons = [], progress = 0 } = {}) {
   await installFakeAccount(context, { addons: [ADDON, ...addons], startsByItself: true });
+  if (progress) {
+    await context.addInitScript((positionMs) => {
+      const row = { profileId: "1", contentId: "tt9000001", contentType: "movie", positionMs, durationMs: 40000, updatedAt: Date.now() - 60000 };
+      localStorage.setItem("watchProgressItems", JSON.stringify([row]));
+    }, progress * 1000);
+  }
   await context.addInitScript(() => {
     window.ManagedMediaSource = window.MediaSource;
   });
@@ -46,7 +52,9 @@ async function start(page, context, streams, { answerAfterMs = 0, addons = [] } 
   cdp.on("Page.frameRequestedNavigation", (event) => opened.push(event.url));
   await openSignedInHome(page, { expect });
   await page.locator('#home .home-poster-card[data-item-id="tt9000001"]').first().click();
-  await page.locator('button[data-action="playDefault"]').click();
+  const playButton = page.locator('button[data-action="playDefault"]');
+  if (progress) await expect(playButton).toContainText(/resume/i);
+  await playButton.click();
   return opened;
 }
 
@@ -322,9 +330,11 @@ test("a copy that breaks halfway gives way to the next one at the same place, an
   broken = true;
   await expect.poll(() => asked.includes("second"), { timeout: 40000 }).toBe(true);
   // Moving again: the first moment that counts is already past where it stopped.
-  const resumedAt = await page.locator("#videoPlayer").evaluate((video) => new Promise((resolve) => {
+  // Another copy can come with a new video element, so it is looked up each time.
+  const resumedAt = await page.evaluate(() => new Promise((resolve) => {
     let last = -1;
     const timer = setInterval(() => {
+      const video = document.getElementById("videoPlayer");
       if (!video.paused && video.readyState >= 3 && last > 0.2 && video.currentTime > last) { clearInterval(timer); resolve(video.currentTime); }
       last = video.currentTime;
     }, 100);
@@ -355,4 +365,95 @@ test("when the connection is gone, no other copy is spent on it", async ({ page,
   broken = true;
   await page.waitForTimeout(9000);
   expect(asked).toEqual(["first"]);
+});
+
+// What iPhone does (measured in tests/safari): without a tap a video starts only
+// while it is silent, and turning its sound on pauses it.
+async function needATapForSound(context) {
+  await context.addInitScript(() => {
+    const media = HTMLMediaElement.prototype;
+    const play = media.play;
+    const { get, set } = Object.getOwnPropertyDescriptor(media, "muted");
+    let tapped = false;
+    addEventListener("click", ({ target }) => (tapped = Boolean(target.closest?.(".player-tap-to-start"))), true);
+    media.play = function () {
+      if (!this.muted && !tapped) {
+        this.pause();
+        return Promise.reject(new DOMException("The request is not allowed by the user agent", "NotAllowedError"));
+      }
+      return play.call(this);
+    };
+    Object.defineProperty(media, "muted", {
+      configurable: true,
+      get,
+      set(value) {
+        const silent = get.call(this);
+        set.call(this, value);
+        if (silent && !value && !tapped) this.pause();
+      }
+    });
+  });
+}
+
+test("where sound needs a tap, the player asks for it instead of loading for ever", async ({ page, context }) => {
+  await needATapForSound(context);
+  await serveCopies(context, () => 0);
+  await start(page, context, [nzb("first")]);
+  const button = page.locator(".player-tap-to-start");
+  await expect(button).toBeVisible({ timeout: 15000 });
+  await button.click();
+  await expect.poll(async () => (await player(page)).time).toBeGreaterThan(2);
+  expect(await page.locator("#videoPlayer").evaluate((video) => [video.paused, video.muted])).toEqual([false, false]);
+  await expect(button).toHaveCount(0);
+});
+
+test("a saved place is read from there, not from the start of the film", async ({ page, context }) => {
+  const read = [];
+  await serveCopies(context, (name, start) => (read.push(start), 0));
+  await start(page, context, [nzb("first")], { progress: 30 });
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(30.5);
+  const early = read.filter((start) => start > FILM.length * 0.1 && start < FILM.length * 0.6);
+  expect(early).toEqual([]);
+});
+
+test("fingers work the picture as in the Nuvio app", async ({ page, context }) => {
+  await serveCopies(context, () => 0);
+  await start(page, context, [nzb("first")]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(1);
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 300 }] });
+  const tap = async (x, times = 1) => {
+    for (let i = 0; i < times; i += 1) {
+      await touch("touchStart", x);
+      await touch("touchEnd");
+    }
+  };
+  const film = () => page.locator("#videoPlayer").evaluate((video) => ({ time: video.currentTime, paused: video.paused }));
+  const controls = page.locator("#player .player-controls-overlay");
+  await expect(controls).toHaveClass(/hidden/, { timeout: 10000 });
+
+  await tap(196);
+  await expect(controls).not.toHaveClass(/hidden/);
+  await tap(196);
+  await expect(controls).toHaveClass(/hidden/, { timeout: 1500 });
+  expect((await film()).paused).toBe(false);
+
+  await tap(196, 2);
+  await expect.poll(async () => (await film()).paused).toBe(true);
+  // Long enough for the title card that covers a paused film.
+  await page.waitForTimeout(7000);
+  await page.screenshot({ path: "test-results/paused.png" });
+  await tap(196, 2);
+  await expect.poll(async () => (await film()).paused).toBe(false);
+
+  let before = (await film()).time;
+  await tap(330, 2);
+  await expect.poll(async () => (await film()).time - before).toBeGreaterThan(9);
+  before = (await film()).time;
+  await touch("touchStart", 300);
+  for (const x of [270, 240, 210, 180]) await touch("touchMove", x);
+  await expect(page.locator("#playerGestureFeedback")).toContainText(/\(−0:1\d\)/);
+  await touch("touchEnd");
+  await expect.poll(async () => before - (await film()).time).toBeGreaterThan(Math.min(12, before - 4));
+  expect((await film()).paused).toBe(false);
 });

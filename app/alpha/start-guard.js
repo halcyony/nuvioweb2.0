@@ -3,6 +3,10 @@
 
   if (window.NuvioBootGuard) return;
 
+  // This file was boot-guard.js until January 2027. An old worker answers that
+  // name from its saved files; it has never heard of this one, so a phone stuck
+  // on mixed-up files gets it from the server, and with it the way out below.
+
   // Functions that older TV browsers (Chromium 68 to 85) do not have and the app
   // uses. This file runs before the app, which is why they are filled in here.
   if (typeof window.globalThis === "undefined") window.globalThis = window;
@@ -49,6 +53,90 @@
   var active = true;
   var lastStage = "Loading startup files";
 
+  // Once the saved files of two versions are mixed, loading the page again gives
+  // the same mixture. So a start that failed moves on to the new worker if one is
+  // waiting, and otherwise throws the saved app files away, but only after the
+  // server has answered: without a connection they are all there is. Sign-in,
+  // settings and progress are kept elsewhere and stay.
+  var RELOAD_KEY = "nuvioBootReloadedAt";
+  var recovering = false;
+
+  function wait(milliseconds) {
+    return new Promise(function (resolve) { window.setTimeout(resolve, milliseconds); });
+  }
+
+  function dropSavedApp(registration) {
+    return window.fetch("version.txt?boot=" + Date.now(), { cache: "no-store" }).then(function (response) {
+      if (!response.ok) return null;
+      return Promise.all([
+        registration ? registration.unregister() : null,
+        window.caches ? window.caches.keys().then(function (keys) {
+          return Promise.all(keys
+            .filter(function (key) { return key.indexOf("nuvio-app-shell-") === 0; })
+            .map(function (key) { return window.caches.delete(key); }));
+        }) : null
+      ]);
+    });
+  }
+
+  function useWaitingWorker(registration) {
+    var workers = navigator.serviceWorker;
+    return new Promise(function (resolve) {
+      workers.addEventListener("controllerchange", resolve);
+      registration.waiting.postMessage({ type: "SKIP_WAITING" });
+    });
+  }
+
+  function recover() {
+    if (recovering) return;
+    recovering = true;
+    var workers = navigator.serviceWorker;
+    var work = Promise.resolve(workers ? workers.getRegistration() : null).then(function (registration) {
+      return registration && registration.waiting ? useWaitingWorker(registration) : dropSavedApp(registration);
+    }).catch(function () {});
+    // Whatever hangs, the page is loaded again.
+    Promise.race([work, wait(6000)]).then(function () { window.location.reload(); });
+  }
+
+  // By itself once a minute at most, and only where that can be noted down, so
+  // it cannot go round in circles. After that the person presses Retry.
+  function recoverOnce() {
+    try {
+      var last = Number(window.sessionStorage.getItem(RELOAD_KEY) || 0);
+      if (Date.now() - last < 60000) return false;
+      window.sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+    } catch {
+      return false;
+    }
+    wait(800).then(recover);
+    return true;
+  }
+
+  // Which file it was. The page only hears that "the app" failed, which is also
+  // what it hears when one of its many parts is missing.
+  function findMissing(source, show) {
+    var worker = navigator.serviceWorker && navigator.serviceWorker.controller ? "yes" : "no";
+    function ask(url) {
+      return window.fetch(url).then(
+        function (response) { return response.ok ? response : Promise.reject(new Error("HTTP " + response.status)); }
+      );
+    }
+    function failed(url) {
+      return function (error) { return url.split("/").pop() + " (" + ((error && error.message) || "no answer") + ")"; };
+    }
+    ask(source).then(function (response) { return response.text(); }).then(function (code) {
+      var parts = (code.match(/["']\.\/chunks\/[^"']+\.js["']/g) || []).map(function (part) { return part.slice(3, -1); });
+      return Promise.all(parts.map(function (part) {
+        return ask(part).then(function () { return ""; }, failed(part));
+      })).then(function (results) {
+        var missing = results.filter(Boolean);
+        return missing.length ? "missing " + missing.slice(0, 3).join(", ") + (missing.length > 3 ? " and " + (missing.length - 3) + " more" : "") : "all " + parts.length + " parts answer now";
+      });
+    }, failed(source)).then(function (result) {
+      show("Saved files in use: " + worker + "\nCheck: " + result);
+    }).catch(function () {});
+  }
+
   function text(value) {
     return value === undefined || value === null || value === "" ? "Unavailable" : String(value);
   }
@@ -88,7 +176,10 @@
     retry.type = "button";
     retry.textContent = "Retry";
     retry.style.cssText = "min-width:140px;padding:12px 24px;border:0;border-radius:10px;background:#fff;color:#111;font-size:16px;font-weight:700;";
-    retry.onclick = function retryBoot() { window.location.reload(); };
+    retry.onclick = function retryBoot() {
+      retry.textContent = "Trying again…";
+      recover();
+    };
 
     card.appendChild(title);
     card.appendChild(description);
@@ -97,6 +188,9 @@
     overlay.appendChild(card);
     document.body.appendChild(overlay);
     try { retry.focus(); } catch {}
+    if (code === "BOOT-ASSET" && window.fetch) {
+      findMissing(details, function (found) { diagnostic.textContent += "\n" + found; });
+    }
   }
 
   function formatRuntimeError(message, source, line, column, error) {
@@ -111,7 +205,7 @@
   window.NuvioBootGuard = {
     stage: function stage(name) { if (active && name) lastStage = String(name); },
     fail: function fail(message, details, code) { showError(message, details, code); },
-    scriptFailed: function scriptFailed(source) { showError("A required startup file could not be loaded.", text(source), "BOOT-ASSET"); },
+    scriptFailed: function scriptFailed(source) { if (active && recoverOnce()) return; showError("A required startup file could not be loaded.", text(source), "BOOT-ASSET"); },
     ready: function ready() { active = false; removeOverlay(); },
     loadScript: function loadScript(source) {
       var script = document.createElement("script");

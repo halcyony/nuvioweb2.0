@@ -20,6 +20,7 @@ import {
 } from "./watchProgressMerge.js";
 import { WatchedItemsStore } from "../../data/local/watchedItemsStore.js";
 import { WatchedItemsSyncService } from "./watchedItemsSyncService.js";
+import { setWatchProgressPullState } from "./watchProgressPullState.js";
 
 const PULL_RPC = "sync_pull_watch_progress";
 const PUSH_RPC = "sync_push_watch_progress";
@@ -55,7 +56,39 @@ const pushStates = new Map();
 // So a return from an outage owes a pull, and until it is paid no push leaves.
 let reconnectPullOwed = false;
 
+const PULL_TIMEOUT_MS = 20000;
+const PULL_RETRY_DELAYS_MS = [5000, 20000, 60000, 180000];
+let pullRetries = 0;
+let pullRetryTimer = null;
+let pullRetryScope = "";
+
+function forgetPullRetries() {
+  clearTimeout(pullRetryTimer);
+  pullRetryTimer = null;
+  pullRetries = 0;
+}
+
+function notePullFailed(error, { sessionGeneration, profileId }) {
+  const reason = error?.status ? `HTTP ${error.status}` : error?.name === "TimeoutError" ? "no answer" : "no connection";
+  setWatchProgressPullState({ status: "failed", reason, rows: 0, kept: 0 });
+  // Another profile or account has tries of its own.
+  const scope = `${sessionGeneration}:${profileId}`;
+  if (pullRetryScope !== scope) forgetPullRetries();
+  pullRetryScope = scope;
+  if (pullRetryTimer || pullRetries >= PULL_RETRY_DELAYS_MS.length) return;
+  pullRetryTimer = setTimeout(() => {
+    pullRetryTimer = null;
+    if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) return;
+    // Together with what was finished elsewhere, or a title that another device
+    // completed would stay half watched here.
+    void WatchProgressSyncService.pull({ watchedItemsReady: WatchedItemsSyncService.pull().catch(() => null), requireFresh: true });
+  }, PULL_RETRY_DELAYS_MS[pullRetries++]);
+  pullRetryTimer?.unref?.();
+}
+
 registerAccountRuntimeResetHandler(() => {
+  forgetPullRetries();
+  setWatchProgressPullState(null);
   activePushes.clear();
   pushStates.clear();
   reconnectPullOwed = false;
@@ -496,6 +529,7 @@ export const WatchProgressSyncService = {
   // yet and hands a stale partial back. The network calls still overlap; only
   // the merge waits.
   async pull({ watchedItemsReady = null, requireFresh = false } = {}) {
+    let scope = null;
     try {
       if (!AuthManager.isAuthenticated) {
         return requireFresh ? null : [];
@@ -505,11 +539,18 @@ export const WatchProgressSyncService = {
         return requireFresh ? null : [];
       }
       const profileId = resolveProfileId();
+      scope = { sessionGeneration, profileId };
       const localItems = await watchProgressRepository.getAll();
       if (!AuthManager.isSessionCurrent(sessionGeneration) || resolveProfileId() !== profileId) {
         return requireFresh ? null : localItems;
       }
-      const rows = await SupabaseApi.rpc(PULL_RPC, { p_profile_id: profileId }, true);
+      let timer = null;
+      const rows = await Promise.race([
+        SupabaseApi.rpc(PULL_RPC, { p_profile_id: profileId }, true),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Object.assign(new Error("No answer"), { name: "TimeoutError" })), PULL_TIMEOUT_MS);
+        })
+      ]).finally(() => clearTimeout(timer));
       if (!AuthManager.isSessionCurrent(sessionGeneration) || (requireFresh && !Array.isArray(rows))) return requireFresh ? null : [];
       const filteredRows = (Array.isArray(rows) ? rows : []).filter((row) => {
         const rowProfile = row?.profile_id ?? row?.profileId ?? null;
@@ -559,8 +600,11 @@ export const WatchProgressSyncService = {
       progressPushState(sessionGeneration, profileId).lastSuccessful = buildPushSignature(
         buildRemoteProgressEntries(coalesceSyncItems(snapshotItems))
       );
+      forgetPullRetries();
+      setWatchProgressPullState({ status: "ok", reason: "", rows: Array.isArray(rows) ? rows.length : 0, kept: mergedItems.length });
       return mergedItems;
     } catch (error) {
+      if (scope && AuthManager.isSessionCurrent(scope.sessionGeneration) && resolveProfileId() === scope.profileId) notePullFailed(error, scope);
       console.warn("Watch progress sync pull failed", error);
       return requireFresh ? null : [];
     }

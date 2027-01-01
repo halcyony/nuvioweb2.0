@@ -1,3 +1,4 @@
+import { followPagePlayer } from "../streams/playbackHistory.js";
 import { PlayerSettingsStore } from "../../data/local/playerSettingsStore.js";
 import { watchProgressRepository } from "../../data/repository/watchProgressRepository.js";
 import { markPlaybackWatched } from "./markPlaybackWatched.js";
@@ -575,7 +576,10 @@ export const PlayerController = {
 
   setStartupPresentationAudioMuted(muted) {
     this.startupPresentationAudioMuted = Boolean(muted);
+    const wasPlaying = this.video?.paused === false;
     this.applyStartupAudioGateToVideo();
+    // iPhone pauses a film whose sound comes on without a tap.
+    if (wasPlaying && this.video.paused) this.resumePlaybackAfterStartupGate();
   },
 
   pausePlaybackForStartupGate() {
@@ -602,6 +606,7 @@ export const PlayerController = {
             return;
           }
           console.warn("Playback start after startup gate rejected", error);
+          this.askForTap(error);
         });
       }
       this.isPlaying = true;
@@ -611,6 +616,13 @@ export const PlayerController = {
         console.warn("Playback start after startup gate rejected", error);
       }
     }
+  },
+
+  /** The browser wants a tap before it plays with sound (iPhone). */
+  askForTap(error) {
+    if (error?.name !== "NotAllowedError") return;
+    this.isPlaying = false;
+    this.emitVideoEvent("playbackneedstap", { playbackEngine: this.playbackEngine });
   },
 
   handlePlaybackStartedUnderStartupGate(playPromise = null) {
@@ -655,10 +667,7 @@ export const PlayerController = {
       }
       this.isPlaying = false;
       console.warn(warningLabel, error);
-      if (error?.name === "NotAllowedError") {
-        // The browser wants a tap first (iPhone, after a long search for sources).
-        this.emitVideoEvent("playbackneedstap", { playbackEngine: this.playbackEngine });
-      }
+      this.askForTap(error);
       return false;
     };
 
@@ -1136,9 +1145,26 @@ export const PlayerController = {
             if (next === 2) this.emitVideoEvent("copytrouble");
             if (next > 3) failed(error);
             else this.startRemuxPlayback(url, { mimeType, playToken, startTime: time, restarts: next });
+          },
+          onStuck: () => {
+            const { track } = probe.audioTracks[state.activeIndex] || {};
+            void state.module.convertStuckSound(track).then((converts) => {
+              if (!converts || !current() || state.session !== session || this.video.paused) return;
+              console.warn("[Nuvio playback] The sound did not start; converting it", track.codec);
+              const time = this.getCurrentTimeSeconds();
+              session.destroy();
+              state.session = null;
+              this.startRemuxPlayback(url, { mimeType, playToken, startTime: time, restarts });
+            });
           }
         });
         state.session = session;
+        const stopFollowing = followPagePlayer(url, () => session.describe());
+        const destroy = session.destroy.bind(session);
+        session.destroy = () => {
+          stopFollowing();
+          destroy();
+        };
         this.emitVideoEvent("audiotrackschanged", { playbackEngine: "remux" });
         return session.start({ startTime }).then(() => {
           if (current()) this.attemptBrowserVideoPlay({ warningLabel: "Playback start rejected", playToken });

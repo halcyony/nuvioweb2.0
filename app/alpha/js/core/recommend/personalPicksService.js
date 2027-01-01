@@ -1,5 +1,6 @@
 // The "My picks" rows: gathers what this profile watched, asks TMDB what is
-// alike, and keeps the finished rows for the day. Everything stays on this device.
+// alike, and keeps the finished rows for the day. The rows stay on this device; the
+// hearts and thumbs follow the account (tasteSync.js).
 import { LocalStore } from "../storage/localStore.js";
 import { ProfileManager } from "../profile/profileManager.js";
 import { AuthManager } from "../auth/authManager.js";
@@ -7,6 +8,8 @@ import { getEffectiveTmdbApiKey, getTmdbApiBaseUrl } from "../../data/local/tmdb
 import { SavedLibraryStore } from "../../data/local/savedLibraryStore.js";
 import { watchedItemsRepository } from "../../data/repository/watchedItemsRepository.js";
 import { watchProgressRepository } from "../../data/repository/watchProgressRepository.js";
+import { changeTitles, tasteOf, titlesOf } from "./taste.js";
+import { syncTaste } from "./tasteSync.js";
 import { inferTags, pickFor, plainTitle, readPickLists, seedsFromHistory, titleKey } from "./personalPicks.js";
 
 const STORE_KEY = "personalPicks";
@@ -28,6 +31,46 @@ const save = (patch, owner = profileId()) => {
   PersonalPicks.revision += 1;
   LocalStore.set(STORE_KEY, { ...LocalStore.get(STORE_KEY, {}), [owner]: { ...mine(owner), ...patch } });
 };
+/** Stores changed hearts and thumbs with the time of each change, and sends them. */
+const saveLists = (lists, patch, owner) => {
+  const before = titlesOf(mine(owner));
+  const after = titlesOf({ ...lists, gone: {} });
+  save({ ...patch, ...tasteOf(changeTitles(before, after, Date.now())) }, owner);
+  void syncWithAccount(owner, { force: true });
+};
+
+const SYNC_PAUSE = 60000;
+// Rows do not wait for a slow account; what comes later counts the next time.
+const soon = (task) => Promise.race([task, new Promise((resolve) => setTimeout(resolve, 8000))]);
+const syncs = new Map();
+
+/** At most once a minute, except after a change on this device. */
+async function syncWithAccount(owner, { force = false } = {}) {
+  const session = AuthManager.getSessionGeneration();
+  let state = syncs.get(owner);
+  if (state?.session !== session) syncs.set(owner, (state = { session, at: 0, again: false, task: null }));
+  if (state.task) {
+    state.again ||= force;
+    return state.task;
+  }
+  if (!force && Date.now() - state.at < SYNC_PAUSE) return false;
+  state.task = (async () => {
+    let done;
+    do {
+      state.again = false;
+      done = await syncTaste(owner, {
+        local: () => titlesOf(mine(owner)),
+        keep: (titles) => save(tasteOf(titles), owner)
+      });
+    } while (state.again && session === AuthManager.getSessionGeneration());
+    return done;
+  })().finally(() => {
+    state.at = Date.now();
+    state.task = null;
+  });
+  return state.task;
+}
+
 const nameOf = (title) => title.typed || title.name;
 const kind = (type) => (String(type) === "movie" ? "movie" : "series");
 
@@ -237,10 +280,10 @@ export const PersonalPicks = {
     if (session !== AuthManager.getSessionGeneration()) return unknown;
     const keys = new Set(found.flat().map((title) => title.key));
     const others = Object.keys(RATINGS).filter((list) => list !== which);
-    save({
+    saveLists({
       ...Object.fromEntries(others.map((list) => [list, (mine(owner)[list] || []).filter((title) => !keys.has(title.key))])),
       [which]: found.flat()
-    }, owner);
+    }, {}, owner);
     return unknown;
   },
 
@@ -274,7 +317,7 @@ export const PersonalPicks = {
       ...row,
       items: next ? row.items.filter((item) => !(kind(item.type) === kind(type) && (item.id === String(id) || (name && item.name === name)))) : row.items
     }));
-    save({ ...lists, rows }, owner);
+    saveLists(lists, { rows }, owner);
     return true;
   },
 
@@ -283,14 +326,18 @@ export const PersonalPicks = {
 
   /** Works the rows out again when something changed. Resolves to true when they are new. */
   async refresh() {
-    if (!PersonalPicks.isOn()) return false;
+    if (!PersonalPicks.isOn()) {
+      // Settings lists the rated titles also without the rows.
+      await syncWithAccount(profileId());
+      return false;
+    }
     const owner = profileId();
     const session = AuthManager.getSessionGeneration();
     if (running?.owner === owner && running.session === session) return running.task;
-    const taste = mine(owner);
     const ask = tmdbForSession(session);
     const task = (async () => {
-      const history = await readHistory();
+      const [history] = await Promise.all([readHistory(), soon(syncWithAccount(owner))]);
+      const taste = mine(owner);
       if (owner !== profileId() || session !== AuthManager.getSessionGeneration()) return false;
       const signature = signatureOf(history, taste);
       if (taste.signature === signature) return false;

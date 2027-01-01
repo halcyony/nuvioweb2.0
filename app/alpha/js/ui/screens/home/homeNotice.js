@@ -63,6 +63,13 @@ export function renderHomeLine(names, { t, escapeHtml }) {
     </div>`;
 }
 
+/** Continue Watching did not arrive: say so, or it looks like lost history. */
+export function renderProgressLine({ status, reason } = {}, { t, escapeHtml }) {
+  if (status !== "failed") return "";
+  const text = t("home_line_progress", { reason }, "Continue Watching didn't load ({{reason}}). Trying again…");
+  return `<div class="home-line" role="status"><span>${escapeHtml(text)}</span></div>`;
+}
+
 // The notice sits over an empty page, outside the grid of rows and posters that
 // Home's arrows walk, so it moves between its own buttons. Returns the button
 // that now has the focus, or null when the notice is not the thing to drive.

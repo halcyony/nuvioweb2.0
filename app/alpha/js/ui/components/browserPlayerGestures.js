@@ -2,14 +2,16 @@ export const PLAYER_GESTURE_DOUBLE_ACTIVATION_MS = 320;
 export const PLAYER_GESTURE_SPATIAL_TOLERANCE_PX = 32;
 export const PLAYER_GESTURE_HOLD_MS = 550;
 export const PLAYER_GESTURE_HOLD_MOVE_TOLERANCE_PX = 12;
+const PLAYER_GESTURE_EDGE_PX = 24;
 
 export function getBrowserPlayerGestureZone(rect, clientX) {
   const width = Number(rect?.width || 0);
   if (!Number.isFinite(width) || width <= 0) return "center";
   const left = Number(rect?.left || 0);
   const ratio = Math.max(0, Math.min(1, (Number(clientX || 0) - left) / width));
-  if (ratio < 0.25) return "left";
-  if (ratio >= 0.75) return "right";
+  // The same parts of the screen as in the Nuvio app.
+  if (ratio < 0.4) return "left";
+  if (ratio > 0.6) return "right";
   return "center";
 }
 
@@ -23,13 +25,26 @@ export function isWithinGestureTolerance(start, end, tolerance = PLAYER_GESTURE_
   return Math.hypot(Number(end?.x || 0) - Number(start?.x || 0), Number(end?.y || 0) - Number(start?.y || 0)) <= tolerance;
 }
 
-export function getBrowserPlayerVideoTapAction(controlsVisible) {
-  return controlsVisible ? "toggle-playback" : "reveal-controls";
+// A finger shows and hides the controls, as in the Nuvio app. A mouse already
+// shows them by moving, so its click goes on to play and pause.
+export function getBrowserPlayerVideoTapAction(controlsVisible, pointerType = "mouse") {
+  if (!controlsVisible) return "reveal-controls";
+  return pointerType === "mouse" ? "toggle-playback" : "hide-controls";
+}
+
+// A swipe over the whole width moves this many seconds, as in the Nuvio app.
+export function getSwipeSeekSeconds(durationSeconds) {
+  if (durationSeconds >= 3600) return 120;
+  return durationSeconds >= 1800 ? 90 : 60;
 }
 
 export function bindBrowserPlayerGestures(surface, {
   isInteractiveTarget = () => false,
   onSeek = () => {},
+  onDoubleTapCenter = () => {},
+  // (fraction of the width, done): done is null while the finger moves, then
+  // true where it was lifted or false when the touch was taken away.
+  onSwipe = null,
   onHoldChange = () => {},
   getSingleTapContext = () => null,
   onSingleTap = () => {},
@@ -64,6 +79,7 @@ export function bindBrowserPlayerGestures(surface, {
     const current = active;
     active = null;
     if (current.holdActive && restoreHold) onHoldChange(false);
+    if (current.swiping) onSwipe?.(0, false);
     return current;
   };
   const cancelActive = () => {
@@ -90,7 +106,7 @@ export function bindBrowserPlayerGestures(surface, {
       moved: false,
       holdActive: false,
       holdTimer: null,
-      singleTapContext: getSingleTapContext()
+      singleTapContext: getSingleTapContext(event)
     };
     current.holdTimer = schedule(() => {
       if (active !== current || current.moved) return;
@@ -109,14 +125,32 @@ export function bindBrowserPlayerGestures(surface, {
   const onPointerMove = (event) => {
     if (!active || active.pointerId !== event.pointerId || active.holdActive) return;
     if (!isWithinGestureTolerance(active.point, pointFor(event), PLAYER_GESTURE_HOLD_MOVE_TOLERANCE_PX)) {
+      if (!active.moved) startSwipe(event);
       active.moved = true;
       cancelScheduled(active.holdTimer);
       active.holdTimer = null;
     }
+    if (active.swiping) onSwipe(swiped(active, event), null);
+  };
+  const swiped = ({ point }, event) => (pointFor(event).x - point.x) / (surface.getBoundingClientRect().width || 1);
+  const startSwipe = (event) => {
+    const { point, pointerType } = active;
+    const { x, y } = pointFor(event);
+    const { left = 0, width } = surface.getBoundingClientRect();
+    // From the edge it is the phone's own way back.
+    const fromEdge = point.x - left < PLAYER_GESTURE_EDGE_PX || left + width - point.x < PLAYER_GESTURE_EDGE_PX;
+    if (!onSwipe || pointerType !== "touch" || fromEdge || Math.abs(x - point.x) <= Math.abs(y - point.y)) return;
+    clearPendingTap();
+    active.swiping = true;
   };
 
   const finishPointer = (event, { cancelled = false } = {}) => {
     if (!active || active.pointerId !== event.pointerId) return;
+    if (active.swiping) {
+      const fraction = swiped(active, event);
+      active.swiping = false;
+      onSwipe(fraction, !cancelled);
+    }
     const current = clearActive();
     cancelScheduled(current.holdTimer);
     try {
@@ -143,6 +177,9 @@ export function bindBrowserPlayerGestures(surface, {
         ignoreDoubleClickUntil = now + 700;
         suppressClick();
         onSeek(current.zone);
+      } else if (current.pointerType !== "mouse") {
+        suppressClick();
+        onDoubleTapCenter();
       }
       return;
     }
