@@ -35,20 +35,22 @@ const APP_SHELL = `
   </div>
 `;
 
-// iPhone lets a video start with sound only right after a tap, and finding a
-// source takes longer than that. Loading the empty player during the first tap
-// is what WebKit counts as permission for the starts that follow.
-function allowPlayerAfterFirstTap() {
+// iPhone lets a video play with sound only after a tap, and finding a source
+// takes longer than a tap counts. Loading the empty player during a tap is what
+// WebKit takes as permission for the starts that follow. Any tap will do, and
+// each one counts again: the player can have been given a new video since.
+function allowPlayerWithTaps() {
   const media = globalThis.HTMLMediaElement?.prototype;
   if (!media || !("audioTracks" in media || "webkitAudioTracks" in media)) return;
-  const allow = () => {
+  let allowed = null;
+  const allow = (event) => {
+    if (!event.isTrusted) return;
     const video = document.getElementById("videoPlayer");
-    if (video && !video.currentSrc && !video.src) video.load();
-    document.removeEventListener("click", allow, true);
-    document.removeEventListener("keydown", allow, true);
+    if (!video || video === allowed || video.getAttribute("src") || video.querySelector("source")) return;
+    video.load();
+    if (event.type === "click") allowed = video;
   };
-  document.addEventListener("click", allow, true);
-  document.addEventListener("keydown", allow, true);
+  for (const type of ["touchend", "click", "keydown"]) document.addEventListener(type, allow, { capture: true, passive: true });
 }
 
 export function renderAppShell() {
@@ -58,6 +60,6 @@ export function renderAppShell() {
   document.body.insertAdjacentHTML("afterbegin", APP_SHELL);
   if (Platform.isBrowser()) {
     installOfflineNotice();
-    allowPlayerAfterFirstTap();
+    allowPlayerWithTaps();
   }
 }

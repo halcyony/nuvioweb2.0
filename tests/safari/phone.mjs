@@ -177,29 +177,23 @@ async function phoneDriver(base) {
   // A phone that has just started can keep the driver waiting.
   const { sessionId } = await open().catch(() => wait(20000).then(open)).catch(() => wait(20000).then(open));
   const at = `/session/${sessionId}`;
-  const clicks = () => call("POST", `${at}/execute/sync`, { script: "return (window.__events || []).filter((text) => / click on /.test(text)).length", args: [] });
   return {
     open: (url) => call("POST", `${at}/url`, { url }),
     run: (script) => call("POST", `${at}/execute/sync`, { script, args: [] }),
+    // One real touch, on the profile, is all the permission the film gets: the
+    // simulator often leaves out the click that follows a touch, so the rest is
+    // clicked by script, which gives the page no permission at all.
     tap: async (selector) => {
       try {
         const found = await call("POST", `${at}/element`, { using: "css selector", value: selector });
-        const before = await clicks();
-        const finger = (pause) => call("POST", `${at}/actions`, { actions: [{ type: "pointer", id: "finger", parameters: { pointerType: "touch" }, actions: [
-          { type: "pointerMove", duration: 0, origin: found, x: 0, y: 0 },
-          { type: "pointerDown", button: 0 },
-          { type: "pause", duration: pause },
-          { type: "pointerUp", button: 0 }
-        ] }] });
-        await finger(60);
-        await wait(700);
-        if ((await clicks()) > before) return true;
-        // The simulator now and then leaves out the click that follows a touch.
-        console.log(`  clicked by script: ${selector}`);
-        await call("POST", `${at}/execute/sync`, { script: "arguments[0].click()", args: [found] });
+        if (/profileSelection|tap-to-start/.test(selector)) {
+          await call("POST", `${at}/element/${Object.values(found)[0]}/click`, {});
+          await wait(700);
+        }
+        await call("POST", `${at}/execute/sync`, { script: "arguments[0].isConnected && arguments[0].click()", args: [found] });
         return true;
       } catch (error) {
-        if (!["no such element", "element not interactable", "stale element reference", "element click intercepted", "move target out of bounds"].includes(error.kind)) throw error;
+        if (!["no such element", "element not interactable", "stale element reference", "element click intercepted"].includes(error.kind)) throw error;
         return false;
       }
     },
