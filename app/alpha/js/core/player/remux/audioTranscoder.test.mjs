@@ -6,6 +6,7 @@ import { decoder as createDecoder } from "@audio/decode-eac3";
 
 import {
   canTranscodeInThisBrowser,
+  findTranscodeOutput,
   channelRoles,
   createTranscodingWriter,
   downmixToStereo,
@@ -350,6 +351,25 @@ test("conversion is offered only with Opus encoding and Opus in MSE", async () =
     }),
     false
   );
+});
+
+test("where Media Source takes no Opus, as on iPhone, the sound becomes AAC", async () => {
+  const safari = {
+    AudioData: FakeAudioData,
+    AudioEncoder: { isConfigSupported: async (config) => ({ supported: ["opus", "mp4a.40.2"].includes(config.codec) }) },
+    ManagedMediaSource: { isTypeSupported: (mime) => mime.includes("mp4a.40.2") }
+  };
+  assert.equal(await canTranscodeInThisBrowser(safari), true);
+  const format = await findTranscodeOutput(safari);
+  const log = { encoders: [], configs: [], inputs: [] };
+  const { demuxer, track, samples } = await openTrack("eac3-surround.mkv", "ec-3");
+  const writer = await createTranscodingWriter(track, demuxer, { AudioEncoderCtor: fakeEncoderClass(log), AudioDataCtor: FakeAudioData, format });
+  assert.equal(writer.mime, 'audio/mp4; codecs="mp4a.40.2"');
+  assert.equal(log.configs[0].codec, "mp4a.40.2");
+  const init = Buffer.from(writer.init).toString("latin1");
+  assert.ok(init.includes("mp4a") && init.includes("esds") && init.includes("\x05\x80\x80\x80\x02\x11\x90") || init.includes("\x05\x02\x11\x90"));
+  assert.ok((await writer.push(samples.slice(0, 60))).length);
+  writer.close();
 });
 
 test("describeRemuxSource marks AC-3/E-AC-3 as converted when MSE rejects them", async (t) => {
