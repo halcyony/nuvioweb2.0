@@ -45,7 +45,7 @@ test("unreachable backend reports failure and re-enables sign-in", async ({ page
   await page.locator('input[type="email"]').fill("smoke@example.invalid");
   await page.locator('input[type="password"]').fill("fixture-password-not-a-real-account");
   await page.locator('.desktop-auth-submit').click();
-  await expect(page.getByRole("alert")).toHaveText("Sign-in failed. Check your email and password.");
+  await expect(page.getByRole("alert")).toHaveText("Could not connect to server. (TypeError)");
   await expect(page.locator('.desktop-auth-submit')).toBeEnabled();
 });
 

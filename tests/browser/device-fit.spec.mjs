@@ -168,7 +168,13 @@ for (const device of matrix) test.describe(`${device.kind} ${device.width}x${dev
       await expect(page.locator(`#${screen}`)).toBeVisible();
       await expect.poll(() => page.evaluate(() => window.__NUVIO_CURRENT_ROUTE__)).toBe(screen);
       await page.evaluate(() => document.fonts.ready);
-      const layout = await inspect(page, screen, device.touch, safe);
+      // A text can count as cut off for the moment its picture or font arrives:
+      // only what stays wrong is a fault.
+      let layout = await inspect(page, screen, device.touch, safe);
+      for (let attempt = 0; layout.length && attempt < 5; attempt += 1) {
+        await page.waitForTimeout(400);
+        layout = await inspect(page, screen, device.touch, safe);
+      }
       const focus = await keyCheck(page, screen, device.kind === "TV");
       await page.screenshot({ path: info.outputPath(`${screen}.png`) });
       expect.soft(layout, `${screen}: geometry`).toEqual([]);

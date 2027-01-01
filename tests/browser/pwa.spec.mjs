@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { installFakeAccount, openSignedInHome } from "./fakeAccount.mjs";
 
 test.beforeEach(async ({ context, request }) => {
   await request.post("/__test/build?revision=0");
@@ -166,4 +167,34 @@ test("without an answer from the server the saved files are left alone", async (
   await page.reload();
   await expect(page.getByText("Code: BOOT-ASSET")).toBeVisible({ timeout: 20000 });
   expect(await page.evaluate(async () => (await caches.keys()).filter((key) => key.startsWith("nuvio-app-shell-")).length)).toBe(1);
+});
+
+test("Home without a connection shows the saved tiles and their pictures", async ({ page, context }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  const host = "https://tiles.example.invalid";
+  let signal = true;
+  await installFakeAccount(context);
+  await context.route(`${host}/**`, (route) => signal
+    ? route.fulfill({ headers: { "access-control-allow-origin": "*" }, contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>' })
+    : route.abort("internetdisconnected"));
+  await context.route("**/rest/v1/rpc/sync_pull_collections", (route) => route.fulfill({ json: [{ collections_json: [{ id: "c", title: "Tiles", folders: [{ id: "f", title: "Deep Space", hideTitle: true, tileShape: "LANDSCAPE", coverImageUrl: `${host}/tile.svg`, sources: [{ provider: "tmdb", tmdbSourceType: "DISCOVER", title: "Films", mediaType: "MOVIE" }] }] }] }] }));
+  await openSignedInHome(page, { expect });
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.reload();
+  const picture = page.locator("#home .home-collection-card .content-poster");
+  await expect(picture).toBeVisible({ timeout: 15000 });
+  await expect.poll(() => page.evaluate(async () => (await (await caches.open("nuvio-pictures-v1")).keys()).length)).toBe(1);
+
+  signal = false;
+  await context.setOffline(true);
+  await page.reload();
+  await expect(picture).toBeVisible({ timeout: 20000 });
+  await expect.poll(() => picture.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator(".app-offline-notice")).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: "/tmp/offline.png" });
+  await context.setOffline(false);
 });
