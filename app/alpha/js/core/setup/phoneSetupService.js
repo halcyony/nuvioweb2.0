@@ -90,7 +90,7 @@ function readSettings(profileId) {
 
 /** The add-ons a link could carry, for the list shown before sharing. */
 export async function listShareableAddons() {
-  const loaded = await addonRepository.getInstalledAddons({ includeDisabled: true }).catch(() => []);
+  const loaded = await addonRepository.getInstalledAddons({ includeDisabled: true, patient: true }).catch(() => []);
   const byUrl = new Map(loaded.map((addon) => [addon.baseUrl, addon]));
   return addonRepository.getInstalledAddonUrls().map((url) => {
     const addon = byUrl.get(url);
@@ -123,7 +123,7 @@ export async function collectSetup({ includedUrls }) {
   const collections = CollectionsStore.getForProfile(profileId);
   const collectionsUrl = await findPublishedCollections(collections);
 
-  const loadedAddons = await addonRepository.getInstalledAddons({ includeDisabled: true }).catch(() => []);
+  const loadedAddons = await addonRepository.getInstalledAddons({ includeDisabled: true, patient: true }).catch(() => []);
   const prefs = HomeCatalogStore.getForProfile(profileId);
   const rows = buildOrderedHomeCatalogItems(
     loadedAddons,
