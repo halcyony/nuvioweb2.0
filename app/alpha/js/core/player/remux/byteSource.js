@@ -23,6 +23,9 @@ export const DELIVERY_NOTICES = new Set([
 // A phone changes networks and a Usenet read can stall: a film should wait a
 // moment and go on, not stop. About 15 s in all before giving up.
 const RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000];
+// A read that brings nothing for this long is dropped and asked again: a server
+// that went silent never says so.
+const SILENCE_MS = 30000;
 
 function pause(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -48,7 +51,7 @@ function stopIfAborted(signal) {
   if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
 }
 
-async function readRangeBody(response, limit, onSpeed) {
+async function readRangeBody(response, limit, onSpeed, onBytes) {
   const reader = response.body?.getReader?.();
   if (!reader) return new Uint8Array(await response.arrayBuffer()).subarray(0, limit);
   const bytes = new Uint8Array(limit);
@@ -58,6 +61,7 @@ async function readRangeBody(response, limit, onSpeed) {
   try {
     while (received < limit) {
       const { done, value } = await reader.read();
+      onBytes?.();
       if (!firstAt && value) {
         firstAt = Date.now();
         firstLength = value.length;
@@ -104,7 +108,7 @@ function parseTotalSize(contentRange) {
  */
 export async function openHttpSource(
   url,
-  { fetchImpl = globalThis.fetch, headers = {}, retryDelaysMs = RETRY_DELAYS_MS, signal: sourceSignal, onRetry } = {}
+  { fetchImpl = globalThis.fetch, headers = {}, retryDelaysMs = RETRY_DELAYS_MS, silenceMs = SILENCE_MS, signal: sourceSignal, onRetry } = {}
 ) {
   if (typeof fetchImpl !== "function") {
     throw new RemuxUnavailableError("no-fetch");
@@ -233,18 +237,32 @@ export async function openHttpSource(
         let bytes;
         let readAddress;
         for (let attempt = 0; ; attempt += 1) {
+          const silence = new AbortController();
+          const both = combineAbortSignals(signal, silence.signal);
+          let timer;
+          const heard = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => silence.abort(), silenceMs);
+          };
           try {
-            readAddress = address;
-            result = await request(from, to - 1, signal, "GET", readAddress);
+            // Where the link led may be gone for good, while the link itself
+            // leads somewhere else by now.
+            readAddress = attempt >= 2 ? url : address;
+            heard();
+            result = await request(from, to - 1, both.signal, "GET", readAddress);
+            heard();
             if (result.status >= 500 || result.status === 429) throw new Error(`Range read failed with HTTP ${result.status}`);
-            bytes = result.status === 206 ? await readRangeBody(result, to - from, (bytesPerMs) => { stats.bytesPerMs = bytesPerMs; }) : null;
+            bytes = result.status === 206 ? await readRangeBody(result, to - from, (bytesPerMs) => { stats.bytesPerMs = bytesPerMs; }, heard) : null;
             if (bytes && bytes.length < to - from) throw new Error("Range read ended early");
             break;
           } catch (error) {
-            if (signal?.aborted || error?.name === "AbortError" || error instanceof RemuxUnavailableError || attempt >= retryDelaysMs.length) throw error;
+            if (signal?.aborted || (error?.name === "AbortError" && !silence.signal.aborted) || error instanceof RemuxUnavailableError || attempt >= retryDelaysMs.length) throw error;
             stats.retries += 1;
             if (attempt === 0) finishRetry = onRetry?.();
             await pause(retryDelaysMs[attempt], signal);
+          } finally {
+            clearTimeout(timer);
+            both.dispose();
           }
         }
         if (readAddress !== url && [401, 403, 404, 410].includes(result.status)) {
@@ -255,6 +273,10 @@ export async function openHttpSource(
           throw new Error(`Range read failed with HTTP ${result.status}`);
         }
         bytes ||= await readRangeBody(result, to - from);
+        // The link may lead to another copy by now. Parts of two films make no
+        // film: a new start opens the new one.
+        const total = parseTotalSize(result.headers.get("content-range"));
+        if (Number.isFinite(total) && total !== size) throw new Error("The file behind the link has changed");
         if (bytes.length < to - from) throw new Error("Range read ended early");
         if (to - from <= 256 * 1024) remember(from, bytes);
         succeeded = true;
