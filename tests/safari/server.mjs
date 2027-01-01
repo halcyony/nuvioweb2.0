@@ -10,6 +10,7 @@ const app = path.join(root, "app/alpha");
 const TYPES = { ".js": "text/javascript", ".mjs": "text/javascript", ".html": "text/html" };
 const clips = {
   "/film.mkv": gunzipSync(await readFile(path.join(root, "tests/fixtures/media/breaks/film.mkv.gz"))),
+  "/large-eac3.mkv": await readFile(path.join(root, "tests/safari/clips/large-eac3.mkv")),
   "/multi.mkv": await readFile(path.join(root, "tests/fixtures/media/multi-audio/multi-audio.mkv"))
 };
 const waiting = new Set((process.argv[2] || "ios").split(","));

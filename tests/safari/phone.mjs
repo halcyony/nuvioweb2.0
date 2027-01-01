@@ -18,13 +18,16 @@ const media = (name) => readFile(path.join(root, "tests/fixtures/media", name));
 const clips = {
   "/film.mkv": gunzipSync(await media("breaks/film.mkv.gz")),
   "/subtitles.mkv": await media("multi-audio/subtitles.mkv"),
+  "/large-eac3.mkv": await readFile(path.join(root, "tests/safari/clips/large-eac3.mkv")),
+  "/large-aac.mkv": await readFile(path.join(root, "tests/safari/clips/large-aac.mkv")),
   "/ac3.mkv": await media("multi-audio/ac3-only.mkv")
 };
 export const cases = [
-  { name: "film", clip: "/film.mkv" },
-  { name: "film after a search of 12 s", clip: "/film.mkv", after: 12 },
-  { name: "saved place after 12 s", clip: "/film.mkv", after: 12, saved: 12 },
-  { name: "AC-3 after 12 s", clip: "/ac3.mkv", after: 12, least: 0.7 }
+  { name: "warm up", clip: "/film.mkv" },
+  { name: "1080p AAC with subtitles", clip: "/large-aac.mkv", after: 12 },
+  { name: "1080p E-AC-3 with subtitles", clip: "/large-eac3.mkv", after: 12 },
+  { name: "louder", clip: "/large-aac.mkv", after: 12, louder: true },
+  { name: "louder E-AC-3", clip: "/large-eac3.mkv", after: 12, louder: true }
 ];
 let now = cases[0];
 
@@ -64,6 +67,19 @@ function inPage(site) {
   for (const type of ["touchend", "click"]) {
     document.addEventListener(type, (event) => note(`${type}${event.isTrusted ? "" : " by script"} on ${event.target.className || event.target.id || event.target.tagName}`), true);
   }
+  const Context = window.AudioContext;
+  window.AudioContext = class extends Context {
+    constructor(...all) {
+      super(...all);
+      note(`audio context ${this.state}`);
+      this.addEventListener("statechange", () => note(`audio context ${this.state}`));
+    }
+  };
+  const warn = console.warn;
+  console.warn = (...all) => {
+    if (/playback|sound/i.test(String(all[0]))) note(all.map(String).join(" ").slice(0, 120));
+    warn(...all);
+  };
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
     const answer = play.call(this);
@@ -108,7 +124,7 @@ const server = createServer(async (request, response) => {
     if (!file.startsWith(dist) || url.pathname === "/sw.js") throw new Error("not served");
     let content = await readFile(file);
     if (url.pathname === "/") {
-      content = content.toString().replace("<head>", () => `<head><script>if (localStorage.getItem("lastCase") !== "${now.name}") { localStorage.clear(); sessionStorage.clear(); localStorage.setItem("lastCase", "${now.name}"); }(${inPage})("${SITE}");${scripts.join("")}</script>`);
+      content = content.toString().replace("<head>", () => `<head><script>if (localStorage.getItem("lastCase") !== "${now.name}") { localStorage.clear(); sessionStorage.clear(); localStorage.setItem("lastCase", "${now.name}"); }(${inPage})("${SITE}");${now.louder ? `localStorage.setItem("playerSettings", JSON.stringify({ __profileScoped: true, version: 1, profiles: { 1: { audioAmplificationDb: 6, persistAudioAmplification: true } } }));` : ""}${scripts.join("")}</script>`);
     }
     response.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" });
     response.end(content);

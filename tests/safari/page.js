@@ -42,7 +42,9 @@ async function main() {
     name: "browser",
     agent: navigator.userAgent,
     mediaSource: typeof MediaSource,
-    managed: typeof ManagedMediaSource
+    managed: typeof ManagedMediaSource,
+    plays: Object.fromEntries(["mp4a.40.2", "opus", "ac-3", "ec-3", "flac"].map((codec) => [codec, (globalThis.ManagedMediaSource || MediaSource).isTypeSupported(`audio/mp4; codecs="${codec}"`)])),
+    encodes: Object.fromEntries(await Promise.all(["mp4a.40.2", "opus", "flac"].map(async (codec) => [codec, await globalThis.AudioEncoder?.isConfigSupported({ codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 }).then((answer) => answer.supported, String)])))
   });
   const { openForPlayback, RemuxSession } = await import("/js/core/player/remux/remuxAudio.js");
   const { createTrackWriter } = await import("/js/core/player/remux/trackWriter.js");
@@ -146,6 +148,7 @@ async function main() {
     ["app, film from 12 s", () => session("app, film from 12 s", "/film.mkv", 12)],
     ["app, film moved to 12 s", () => session("app, film moved to 12 s", "/film.mkv", 0, 12)],
     ["app, multi", () => session("app, multi", "/multi.mkv")],
+    ["app, 1080p E-AC-3", () => session("app, 1080p E-AC-3", "/large-eac3.mkv")],
     ["by hand", () => byHand("by hand", "/film.mkv")],
     ["picture only", () => byHand("picture only", "/film.mkv", { kinds: ["video"] })],
     ["sound only", () => byHand("sound only", "/film.mkv", { kinds: ["audio"] })],
