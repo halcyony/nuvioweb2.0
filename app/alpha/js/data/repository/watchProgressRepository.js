@@ -620,16 +620,6 @@ class WatchProgressRepository {
     queueWatchProgressCloudSync();
   }
 
-  /** Whether this film or episode was watched on after `since`, on any device known here. */
-  hasProgressSince({ itemId, videoId = null }, since) {
-    return WatchProgressStore.listForProfile(activeProfileId()).some(
-      (item) =>
-        item.contentId === String(itemId || "").trim() &&
-        (videoId == null || String(item.videoId || "") === String(videoId)) &&
-        Number(item.updatedAt || 0) > since
-    );
-  }
-
   async getProgressByContentId(contentId) {
     return WatchProgressStore.findByContentId(contentId, activeProfileId());
   }

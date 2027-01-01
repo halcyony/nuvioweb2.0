@@ -1,3 +1,4 @@
+import { lateReportStoppedAt } from "./lateReturnReport.js";
 import { followPagePlayer } from "../streams/playbackHistory.js";
 import { PlayerSettingsStore } from "../../data/local/playerSettingsStore.js";
 import { watchProgressRepository } from "../../data/repository/watchProgressRepository.js";
@@ -2711,10 +2712,8 @@ export const PlayerController = {
     if (durationMs > 0 && reportedPositionMs > durationMs * 1.1 + 60000) {
       return false;
     }
-    // Fetched long after the player stopped: what was watched since then, here or
-    // on another device, is the newer place.
-    const stoppedAt = Number(ageSeconds) > 60 ? Date.now() - Number(ageSeconds) * 1000 : 0;
-    if (stoppedAt && watchProgressRepository.hasProgressSince?.(context, stoppedAt)) return true;
+    // Fetched long after the player stopped: saved with the time it stopped.
+    const stoppedAt = lateReportStoppedAt(ageSeconds);
     if (outcome === "finished") {
       return PlayerController.completePlayback.call(this, context, { externalAuthoritative: true });
     }

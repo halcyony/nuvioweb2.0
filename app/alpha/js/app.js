@@ -28,6 +28,7 @@ import { LocalStore } from "./core/storage/localStore.js";
 import { I18n } from "./i18n/index.js";
 import { resolveExperienceRoute } from "./core/profile/experienceModeRouting.js";
 import { initializeBrowserOfflineDownloadQueue } from "./core/offline/browserOfflineDownloadQueue.js";
+import { isReportOutdated } from "./core/player/lateReturnReport.js";
 import { installExternalPlaybackReturnCoordinator } from "./ui/components/browserExternalPlaybackHandoff.js";
 import { markContinueWatchingStale } from "./ui/screens/home/continueWatchingStaleSignal.js";
 import { watchBrowserInstallAvailability } from "./ui/components/browserInstallPrompt.js";
@@ -505,6 +506,10 @@ function canBorrowKnownDuration(report, knownDurationSeconds) {
 }
 
 async function applyExternalPlaybackReportForProvider(report) {
+  if (await isReportOutdated(report, {
+    profileId: ProfileManager.getActiveProfileId(),
+    signedIn: AuthManager.isAuthenticated
+  })) return true;
   const provider = report.handoff?.playerMode;
   const knownDurationSeconds = Number(report.handoff?.knownDurationMs || 0) / 1000;
   const outplayerFinish = await dispatchOutplayerExplicitFinish({

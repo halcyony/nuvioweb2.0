@@ -10,6 +10,8 @@ const TOKEN_BYTES = 16;
 // asked for -- which is why a short watch saved its progress and a long one
 // silently did not. Six hours outlasts anything worth sitting through.
 const HANDOFF_TTL_MS = 30 * 60 * 60 * 1000;
+// Nobody remembers the next morning where a film was: no question after this.
+const MANUAL_PROMPT_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 // A report is written by a callback page in a separate browser context. Give
 // that page a small, bounded window to finish before asking the user instead.
 const FOREGROUND_RETRY_DELAYS_MS = [0, 500, 1000, 2000];
@@ -299,6 +301,7 @@ export function installExternalPlaybackReturnCoordinator({
   let collecting = false;
   const promptManually = (handoff) => {
     if (!handoff?.manualPromptEligible) return;
+    if (Date.now() - Number(handoff.launchedAt || 0) > MANUAL_PROMPT_MAX_AGE_MS) return;
     if (!handoff || (handoff.state === "manual-required" && handoff.manualPromptedAt)) return;
     const pending = updatePendingHandoff(
       handoff,
