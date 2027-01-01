@@ -99,13 +99,18 @@ export function sourceResolution(stream) {
  * for. Indexers answer with loose matches, and those must not start by themselves.
  */
 export function isAnotherTitle(stream, { itemType = "", season = null, episode = null } = {}) {
-  const named = /\bS(\d{1,2})[ ._-]?E(\d{1,3})(?:[ ._-]?E?(\d{1,3}))?\b/i.exec(sourceText(stream));
+  const named = /\bS(\d{1,2})[ ._-]?E(\d{1,4})((?:[ ._+-]*(?:S\d{1,2}[ ._-]?)?E\d{1,4}|-\d{1,3}(?!\d*p\b))*)\b/i.exec(sourceText(stream));
   if (!named) return false;
   if (String(itemType).toLowerCase() === "movie") return true;
   if (season == null || episode == null) return false;
+  const wanted = Number(episode);
   const first = Number(named[2]);
-  const last = Math.max(first, Number(named[3] || 0));
-  return Number(named[1]) !== Number(season) || Number(episode) < first || Number(episode) > last;
+  // "E04-05", "E04E05", "S05E04 - S05E05". A number after a dot is no episode
+  // ("E04.51" is a size or a year).
+  const last = Math.max(first, ...[...named[3].matchAll(/(?:E|-)(\d{1,4})/gi)].map((match) => Number(match[1])));
+  // Long anime are counted through, under whatever season the name gives.
+  if (first > 99 && first === wanted) return false;
+  return Number(named[1]) !== Number(season) || wanted < first || wanted > last;
 }
 
 /** The other sources worth trying, best first: same picture size, playable sound. */
