@@ -216,12 +216,15 @@ for (const device of matrix) test.describe(`${device.kind} ${device.width}x${dev
     await page.evaluate(() => {
       window.__presses = [];
       for (const type of ["pointerdown", "pointerup", "click"]) {
-        window.addEventListener(type, (event) => window.__presses.push(`${type} ${event.target.className || event.target.id}`), true);
+        window.addEventListener(type, (event) => {
+          window.__presses.push(`${type} ${event.target.className || event.target.id} ${Math.round(event.timeStamp)}`);
+          if (type === "pointerdown") window.__pressedCard = event.target.closest(".seeall-card");
+        }, true);
       }
     });
     await activate(page.locator('#folderDetail .seeall-card[data-action="openDetail"]').first(), "folderDetail");
     await expect(page.locator('#detail [data-action="playDefault"]')).toBeVisible().catch(async (error) => {
-      const seen = await page.evaluate(() => JSON.stringify([window.__NUVIO_CURRENT_ROUTE__, window.__presses, document.querySelector("#detail")?.innerText.slice(0, 200)]));
+      const seen = await page.evaluate(() => JSON.stringify([window.__NUVIO_CURRENT_ROUTE__, window.__presses, document.querySelector("#detail")?.innerText.slice(0, 200), [...document.querySelectorAll('[role="dialog"], dialog')].map((node) => node.className), window.__pressedCard?.isConnected]));
       throw new Error(`The title did not open: ${seen}`, { cause: error });
     });
     await check("detail");
