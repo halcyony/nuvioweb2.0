@@ -65,7 +65,7 @@ export function renderHomeLine(names, { t, escapeHtml }) {
 
 /** The rows on Home are not the account's own: say so, or it looks like another app. */
 export function renderAccountLine({ t, escapeHtml }) {
-  const text = t("home_line_account", {}, "Your account didn't load, so this isn't your own Home yet. Trying again…");
+  const text = t("home_line_account", {}, "Your account hasn't loaded, so this isn't your own Home yet. Trying again…");
   return `<div class="home-line is-account" role="status"><span>${escapeHtml(text)}</span></div>`;
 }
 

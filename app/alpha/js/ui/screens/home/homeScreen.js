@@ -2224,8 +2224,9 @@ function resolveContinueWatchingBlurNextUp(layoutPrefs) {
 function renderContinueWatchingCard(item, index, options = {}) {
   const normalized = normalizeContinueWatchingItem(item);
   const subtitle = normalized.episodeTitle || "";
-  // A number such as tt1483013 says nothing: no name until one is known.
-  const title = isRawContinueWatchingTitle(normalized) && !normalized.continueWatchingMetaResolved ? "" : normalized.title;
+  // A number such as tt1483013 says nothing: no name until one is known, also
+  // when the first try to find it ran out of time.
+  const title = isRawContinueWatchingTitle(normalized) && (/^(?:tt)?\d+$/.test(normalized.title) || !normalized.continueWatchingMetaResolved) ? "" : normalized.title;
   const browserTextActions = Platform.isBrowser();
   const isNextUp = Boolean(normalized?.isNextUp);
   const hasAired = normalized?.hasAired !== false;

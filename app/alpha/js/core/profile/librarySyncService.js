@@ -1,6 +1,7 @@
 import { AuthManager } from "../auth/authManager.js";
 import { registerAccountRuntimeResetHandler } from "../auth/accountLocalDataReset.js";
 import { addonRepository } from "../../data/repository/addonRepository.js";
+import { LocalStore } from "../storage/localStore.js";
 import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
 import { ProfileManager } from "./profileManager.js";
 import { SyncHydrationState, SyncPullResult } from "./syncHydrationState.js";
@@ -15,6 +16,11 @@ const pendingLocalSnapshots = new Map();
 
 const pullStatusListeners = new Set();
 
+// Accounts whose add-ons this device has read before: for those the standard
+// ones are no stand-in but the real list.
+const READ_KEY = "accountAddonsRead";
+const accountKey = () => `${AuthManager.cachedEffectiveUserId || ""}:${ProfileManager.getActiveProfileId() || "1"}`;
+
 function recordPullStatus(state, { count = 0, error = null } = {}) {
   lastPullStatus = {
     state,
@@ -22,6 +28,7 @@ function recordPullStatus(state, { count = 0, error = null } = {}) {
     error: error ? String(error.message || error) : null,
     at: Date.now()
   };
+  if (state === "ok") LocalStore.set(READ_KEY, { ...LocalStore.get(READ_KEY, {}), [accountKey()]: true });
   pullStatusListeners.forEach((listener) => listener(lastPullStatus));
 }
 
@@ -203,6 +210,7 @@ export const LibrarySyncService = {
     return (
       AuthManager.isAuthenticated &&
       lastPullStatus.state !== "ok" &&
+      LocalStore.get(READ_KEY, null)?.[accountKey()] !== true &&
       addonRepository.hasOnlyStandardAddons()
     );
   },
