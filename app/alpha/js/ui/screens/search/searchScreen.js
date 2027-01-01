@@ -866,8 +866,8 @@ export const SearchScreen = {
         );
         return `
       <section class="search-results-row" data-row-key="${escapeHtml(rowKey)}">
-        <h3 class="search-results-title">${row.title}</h3>
-        ${row.subtitle ? `<div class="search-results-subtitle">${row.subtitle}</div>` : ""}
+        <h3 class="search-results-title">${escapeHtml(row.title)}</h3>
+        ${row.subtitle ? `<div class="search-results-subtitle">${escapeHtml(row.subtitle)}</div>` : ""}
         <div class="search-results-track">
           ${(row.items || [])
             .map((item) => {
@@ -885,9 +885,9 @@ export const SearchScreen = {
               return `
             <article class="search-result-card focusable${landscape ? " is-landscape" : ""}"
                      data-action="openDetail"
-                     data-item-id="${item.id || ""}"
-                     data-item-type="${item.type || row.type || "movie"}"
-                     data-item-title="${item.name || "Untitled"}"
+                     data-item-id="${escapeHtml(item.id || "")}"
+                     data-item-type="${escapeHtml(item.type || row.type || "movie")}"
+                     data-item-title="${escapeHtml(item.name || "Untitled")}"
                      data-poster-src="${escapeHtml(item.poster || "")}"
                      data-backdrop-src="${escapeHtml(item.background || item.backdrop || item.landscapePoster || "")}"
                      data-addon-base-url="${escapeHtml(row.addonBaseUrl || item.addonBaseUrl || "")}"
@@ -896,10 +896,10 @@ export const SearchScreen = {
                      data-catalog-type="${escapeHtml(row.type || item.catalogType || "")}"
                      data-row-key="${escapeHtml(rowKey)}">
               <div class="search-result-poster-wrap">
-                ${art ? `<img class="search-result-poster" src="${art}" alt="${item.name || "content"}" loading="lazy" decoding="async"${landscape && item.poster && art !== item.poster ? ` data-fallback-src="${escapeHtml(item.poster)}"${imageFallbackAttribute("swap-src")}` : ""} />` : `<div class="search-result-poster placeholder"></div>`}
+                ${art ? `<img class="search-result-poster" src="${escapeHtml(art)}" alt="${escapeHtml(item.name || "content")}" loading="lazy" decoding="async"${landscape && item.poster && art !== item.poster ? ` data-fallback-src="${escapeHtml(item.poster)}"${imageFallbackAttribute("swap-src")}` : ""} />` : `<div class="search-result-poster placeholder"></div>`}
                 ${isTitleItemWatched(item, this.watchedTitleIds) ? renderTitleWatchedBadge() : ""}
               </div>
-              <div class="search-result-name">${item.name || "Untitled"}</div>
+              <div class="search-result-name">${escapeHtml(item.name || "Untitled")}</div>
               <div class="search-result-date">${formatReleaseYear(item)}</div>
             </article>
           `;
@@ -2016,9 +2016,9 @@ export const SearchScreen = {
 
   activateActionNode(node) {
     if (!node) return;
-    if (Date.now() < Number(this.activationGuardUntil || 0)) return;
     const action = String(node.dataset.action || "");
     if (!action) return;
+    if (action !== "openDiscover" && Date.now() < Number(this.activationGuardUntil || 0)) return;
 
     if (action === "openDetail") this.openDetailFromNode(node);
     if (action === "openCatalogSeeAll") this.openCatalogSeeAllFromNode(node);
@@ -2168,6 +2168,12 @@ export const SearchScreen = {
       return;
     }
     const code = Number(event?.keyCode || 0);
+    const discoverButton = event?.target?.closest?.('[data-action="openDiscover"]');
+    if (code === 13 && discoverButton) {
+      event.preventDefault?.();
+      this.activateActionNode(discoverButton);
+      return;
+    }
     if (this.suppressHoldMenuEnterUntilKeyUp && code === 13) {
       event.preventDefault?.();
       return;

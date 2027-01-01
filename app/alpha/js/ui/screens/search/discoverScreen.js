@@ -339,7 +339,7 @@ export const DiscoverScreen = {
     this.sidebarFocusIndex = 0;
     this.pillIconOnly = false;
     this.discoverRouteEnterPending = true;
-    this.suppressInitialLoadingRenders = true;
+    this.suppressInitialLoadingRenders = !Platform.isBrowser();
     this.loadToken = (this.loadToken || 0) + 1;
 
     this.typeOptions = [];
@@ -467,6 +467,7 @@ export const DiscoverScreen = {
   },
 
   renderDiscoverCards(selectedCatalog = null) {
+    if (this.loading && !this.items.length) return "";
     return this.items.length
       ? this.items
           .map(
