@@ -368,7 +368,12 @@ test("where Media Source takes no Opus, as on iPhone, the sound becomes AAC", as
   assert.equal(log.configs[0].codec, "mp4a.40.2");
   const init = Buffer.from(writer.init).toString("latin1");
   assert.ok(init.includes("mp4a") && init.includes("esds") && init.includes("\x05\x80\x80\x80\x02\x11\x90") || init.includes("\x05\x02\x11\x90"));
-  assert.ok((await writer.push(samples.slice(0, 60))).length);
+  const later = samples.filter((sample) => sample.pts / track.timescale >= 3);
+  const [segment] = await writer.push(later.slice(0, 60));
+  // Apple's encoder is 2112 samples late: the packets start that much earlier.
+  const begins = Math.round((later[0].pts / track.timescale) * 48000);
+  assert.ok(Math.abs(segment.firstDts - (begins - 2112)) <= 1);
+  assert.equal((segment.lastDts - segment.firstDts) % 1024, 0);
   writer.close();
 });
 

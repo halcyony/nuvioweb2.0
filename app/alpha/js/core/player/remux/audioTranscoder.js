@@ -12,11 +12,14 @@ import { dOpsFromOpusHead, parseAc3Frame, parseEac3Frame } from "./codecs.js";
 import { audioSampleEntry, createInitSegment, createMediaSegment, esdsBox } from "./fmp4.js";
 
 export const TRANSCODE_SAMPLE_RATE = 48000;
-const output = (mime, config, frameUnits, sampleEntry) => ({
+const output = (mime, config, frameUnits, sampleEntry, lateUnits = null) => ({
   mime,
   config: { sampleRate: TRANSCODE_SAMPLE_RATE, numberOfChannels: 2, ...config },
   frameUnits,
-  sampleEntry
+  sampleEntry,
+  // Where the encoder puts silence in front without saying so, and gives its
+  // packets the times of what went in: the packets are counted instead.
+  lateUnits
 });
 const OUTPUTS = [
   output('audio/mp4; codecs="opus"', { codec: "opus", bitrate: 160000 }, 960, () =>
@@ -24,7 +27,9 @@ const OUTPUTS = [
   ),
   output('audio/mp4; codecs="mp4a.40.2"', { codec: "mp4a.40.2", bitrate: 192000, aac: { format: "aac" } }, 1024, () =>
     // AudioSpecificConfig: AAC-LC, 48 kHz, stereo.
-    audioSampleEntry("mp4a", 2, TRANSCODE_SAMPLE_RATE, esdsBox(0x40, new Uint8Array([0x11, 0x90])))
+    audioSampleEntry("mp4a", 2, TRANSCODE_SAMPLE_RATE, esdsBox(0x40, new Uint8Array([0x11, 0x90]))),
+    // Apple's encoder: 44 ms, measured on a Mac and a simulated iPhone.
+    2112
   )
 ];
 const FRAGMENT_UNITS = TRANSCODE_SAMPLE_RATE; // about 1 s of audio per segment
@@ -255,12 +260,21 @@ export async function createTranscodingWriter(
   let anchorMicros = null;
   let sentFrames = 0;
   let lastEnd = 0;
+  let packets = 0;
   let closed = false;
 
   const handleChunk = (chunkEpoch) => (chunk) => {
     if (chunkEpoch !== epoch || closed) return;
     const data = new Uint8Array(chunk.byteLength);
     chunk.copyTo(data);
+    if (target.lateUnits !== null) {
+      const dts = Math.round(((anchorMicros || 0) * TRANSCODE_SAMPLE_RATE) / 1e6) - target.lateUnits + packets * target.frameUnits;
+      packets += 1;
+      if (dts < 0) return;
+      ready.push({ data, dts, duration: target.frameUnits, compositionOffset: 0, sync: true });
+      readyDuration += target.frameUnits;
+      return;
+    }
     let dts = Math.round((chunk.timestamp * TRANSCODE_SAMPLE_RATE) / 1e6);
     const duration =
       chunk.duration > 0
@@ -378,6 +392,7 @@ export async function createTranscodingWriter(
       anchorMicros = null;
       sentFrames = 0;
       lastEnd = 0;
+      packets = 0;
       failure = null;
       freshDecoderNeeded = true;
       if (closed) return;
