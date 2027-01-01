@@ -56,7 +56,8 @@ import { setBrowserMediaTitle } from "../../navigation/browserDocumentTitle.js";
 import { renderLoadingIndicator } from "../../components/loadingIndicator.js";
 import {
   bindBrowserPlayerGestures,
-  getBrowserPlayerVideoTapAction
+  getBrowserPlayerVideoTapAction,
+  getSwipeSeekSeconds
 } from "../../components/browserPlayerGestures.js";
 import {
   BROWSER_PICTURE_IN_PICTURE_STANDARD,
@@ -5025,7 +5026,8 @@ export const PlayerScreen = {
         return;
       }
 
-      this.revealDesktopPlayerControls();
+      // A finger shows and hides them with a tap.
+      if (event.pointerType !== "touch") this.revealDesktopPlayerControls();
     };
 
     this.boundDesktopPlayerPointerDownHandler = (event) => {
@@ -5190,9 +5192,11 @@ export const PlayerScreen = {
       isInteractiveTarget: (target) => !this.isDesktopVideoAreaClick(target),
       onSeek: (zone) => this.seekBrowserPlayerGesture(zone),
       onHoldChange: (active) => this.setBrowserPlayerGestureHold(active),
-      getSingleTapContext: () => ({ controlsWereVisible: this.controlsVisible }),
-      onSingleTap: ({ controlsWereVisible } = {}) =>
-        this.handleBrowserVideoAreaTap(Boolean(controlsWereVisible))
+      onDoubleTapCenter: () => this.togglePause({ focusControls: false }),
+      onSwipe: (fraction, done) => this.swipeBrowserPlayer(fraction, done),
+      getSingleTapContext: ({ pointerType }) => ({ controlsWereVisible: this.controlsVisible, pointerType }),
+      onSingleTap: ({ controlsWereVisible, pointerType } = {}) =>
+        this.handleBrowserVideoAreaTap(Boolean(controlsWereVisible), pointerType)
     });
   },
 
@@ -5278,9 +5282,14 @@ export const PlayerScreen = {
     this.setControlsVisible(true, { focus: false });
   },
 
-  handleBrowserVideoAreaTap(controlsWereVisible = this.controlsVisible) {
-    if (getBrowserPlayerVideoTapAction(controlsWereVisible) === "reveal-controls") {
+  handleBrowserVideoAreaTap(controlsWereVisible = this.controlsVisible, pointerType = "mouse") {
+    const action = getBrowserPlayerVideoTapAction(controlsWereVisible, pointerType);
+    if (action === "reveal-controls") {
       this.revealDesktopPlayerControls();
+      return true;
+    }
+    if (action === "hide-controls") {
+      this.setControlsVisible(false);
       return true;
     }
     this.togglePause({ focusControls: false });
@@ -5326,6 +5335,26 @@ export const PlayerScreen = {
     const didSeek = this.seekPlaybackSeconds(target);
     if (didSeek) this.showBrowserPlayerGestureFeedback(direction < 0 ? "−10s" : "+10s", zone);
     return didSeek;
+  },
+
+  swipeBrowserPlayer(fraction, done) {
+    if (done === false) {
+      this.browserSwipeFrom = null;
+      this.hideBrowserPlayerGestureFeedback();
+      return;
+    }
+    const duration = Number(this.getPlaybackDurationSeconds() || 0);
+    if (!(duration > 0)) return;
+    this.browserSwipeFrom ??= Number(this.getPlaybackCurrentSeconds() || 0);
+    const from = this.browserSwipeFrom;
+    const target = Math.min(duration, Math.max(0, from + fraction * getSwipeSeekSeconds(duration)));
+    const moved = Math.round(target - from);
+    const label = `${formatTime(target)} (${moved < 0 ? "−" : "+"}${formatTime(Math.abs(moved))})`;
+    this.showBrowserPlayerGestureFeedback(label, "center", { persistent: done === null });
+    if (done) {
+      this.browserSwipeFrom = null;
+      this.seekPlaybackSeconds(target);
+    }
   },
 
   setBrowserPlayerGestureHold(active) {

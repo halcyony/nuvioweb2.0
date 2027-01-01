@@ -19123,3 +19123,9 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
     bottom: 0;
   }
 }
+
+/* Own addition: a swipe on the picture belongs to the player, not to the page. */
+.desktop-browser #player,
+.desktop-browser #player #videoPlayer {
+  touch-action: none;
+}

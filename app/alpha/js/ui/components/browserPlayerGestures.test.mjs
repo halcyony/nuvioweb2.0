@@ -8,7 +8,8 @@ import {
   getBrowserPlayerVideoTapAction,
   getBrowserPlayerGestureZone,
   isBrowserPlayerGesturePointer,
-  isWithinGestureTolerance
+  isWithinGestureTolerance,
+  getSwipeSeekSeconds
 } from "./browserPlayerGestures.js";
 
 const surface = { left: 100, width: 400 };
@@ -138,12 +139,12 @@ function dispatchTap(surfaceNode, pointerId, clientX = 200) {
   return click;
 }
 
-test("player gesture zones use the current surface quarters", () => {
+test("player gesture zones are those of the Nuvio app", () => {
   assert.equal(getBrowserPlayerGestureZone(surface, 100), "left");
-  assert.equal(getBrowserPlayerGestureZone(surface, 199), "left");
-  assert.equal(getBrowserPlayerGestureZone(surface, 200), "center");
-  assert.equal(getBrowserPlayerGestureZone(surface, 399), "center");
-  assert.equal(getBrowserPlayerGestureZone(surface, 400), "right");
+  assert.equal(getBrowserPlayerGestureZone(surface, 259), "left");
+  assert.equal(getBrowserPlayerGestureZone(surface, 260), "center");
+  assert.equal(getBrowserPlayerGestureZone(surface, 340), "center");
+  assert.equal(getBrowserPlayerGestureZone(surface, 341), "right");
 });
 
 test("gesture timing constants keep touch interaction deliberate", () => {
@@ -163,9 +164,49 @@ test("only touch, pen, and primary mouse input are gesture candidates", () => {
   assert.equal(isBrowserPlayerGesturePointer({ pointerType: "mouse", button: 2 }), false);
 });
 
-test("single video taps reveal hidden controls before toggling playback", () => {
+test("a finger shows and hides the controls, a mouse click plays and pauses", () => {
   assert.equal(getBrowserPlayerVideoTapAction(false), "reveal-controls");
   assert.equal(getBrowserPlayerVideoTapAction(true), "toggle-playback");
+  assert.equal(getBrowserPlayerVideoTapAction(false, "touch"), "reveal-controls");
+  assert.equal(getBrowserPlayerVideoTapAction(true, "touch"), "hide-controls");
+});
+
+test("a double tap in the middle and a sideways swipe are told apart from taps", async () => {
+  await withGestureDom(async () => {
+    const node = new GestureTestElement();
+    const timers = createFakeTimers();
+    const told = [];
+    const cleanup = bindBrowserPlayerGestures(node, {
+      onSeek: (zone) => told.push(zone),
+      onSingleTap: () => told.push("single"),
+      onDoubleTapCenter: () => told.push("double"),
+      onHoldChange: () => told.push("hold"),
+      onSwipe: (fraction, done) => told.push([fraction, done]),
+      schedule: timers.schedule,
+      cancelScheduled: timers.cancel,
+      getNow: timers.now
+    });
+    const swipe = (id, xs, end = "pointerup") => {
+      dispatchPointer(node, "pointerdown", id, xs[0]);
+      for (const x of xs.slice(1)) dispatchPointer(node, "pointermove", id, x);
+      dispatchPointer(node, end, id, xs.at(-1));
+      timers.advance(1000);
+      return told.splice(0);
+    };
+    dispatchTap(node, 1);
+    dispatchTap(node, 2);
+    timers.advance(1000);
+    assert.deepEqual(told.splice(0), ["double"]);
+    assert.deepEqual(swipe(3, [100, 200, 300]), [[0.25, null], [0.5, null], [0.5, true]]);
+    assert.deepEqual(swipe(4, [200, 100], "pointercancel"), [[-0.25, null], [-0.25, false]]);
+    // The phone's own way back starts at the edge.
+    assert.deepEqual(swipe(5, [10, 200]), []);
+    cleanup();
+  });
+});
+
+test("a swipe reaches as far as in the Nuvio app", () => {
+  assert.deepEqual([600, 1800, 7200].map(getSwipeSeekSeconds), [60, 90, 120]);
 });
 
 test("gesture binder defers single taps and cancels them for double seek, hold, and controls", async () => {
