@@ -52,5 +52,8 @@ test("Continue Watching shows at once, while add-ons are still looking up names"
   await expect(page.locator("#settings")).toBeVisible();
   await page.goBack();
   await expect(cards).toHaveCount(2, { timeout: 1000 });
+  // A name that comes after four seconds still finds its card.
+  await page.waitForTimeout(4000);
   answer();
+  await expect(cards.first()).toContainText("A Film");
 });

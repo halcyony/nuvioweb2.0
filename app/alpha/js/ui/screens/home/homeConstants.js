@@ -29,6 +29,8 @@ export const CW_PROGRESS_END_THRESHOLD = WATCH_PROGRESS_COMPLETED_THRESHOLD;
 export const CW_ENTER_DELAY_MS = 320;
 export const CW_HOLD_DELAY_MS = 650;
 export const CW_META_TIMEOUT_MS = 1800;
+// The card already stands there, so a slow add-on gets time to name it.
+export const CW_SHOWN_CARD_META_TIMEOUT_MS = 8000;
 export const CW_NEXT_UP_META_TIMEOUT_MS = 2200;
 export const CW_ENRICHMENT_CACHE_KEY = "homeContinueWatchingEnrichmentCache";
 // Must stay identical to the copy in watchProgressRepository.js, which patches

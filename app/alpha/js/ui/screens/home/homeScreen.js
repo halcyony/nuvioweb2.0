@@ -135,6 +135,7 @@ import {
   CW_MAX_NEXT_UP_LOOKUPS,
   CW_MAX_VISIBLE_ITEMS,
   CW_META_TIMEOUT_MS,
+  CW_SHOWN_CARD_META_TIMEOUT_MS,
   CW_NEXT_UP_META_TIMEOUT_MS,
   CW_NEXT_UP_NEW_SEASON_UNAIRED_WINDOW_DAYS,
   CW_PROGRESS_END_THRESHOLD,
@@ -9648,7 +9649,8 @@ export const HomeScreen = {
         allProgress: this.allProgress,
         watchedItems: this.getContinueWatchingWatchedItems(),
         nextUpProgressCandidates: this.nextUpProgressCandidates,
-        onInProgressItemReady: (item) => {
+        metaTimeoutMs: CW_SHOWN_CARD_META_TIMEOUT_MS,
+            onInProgressItemReady: (item) => {
           if (isCurrent()) this.showProgressCard(item);
         }
       });
@@ -10185,6 +10187,7 @@ export const HomeScreen = {
             allProgress: this.allProgress,
             watchedItems: this.getContinueWatchingWatchedItems(),
             nextUpProgressCandidates: this.nextUpProgressCandidates,
+            metaTimeoutMs: CW_SHOWN_CARD_META_TIMEOUT_MS,
             onInProgressItemReady: (item) => {
               if (token === this.homeLoadToken && Router.getCurrent() === "home") this.showProgressCard(item);
             }
