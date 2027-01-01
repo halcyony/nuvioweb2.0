@@ -2842,6 +2842,10 @@ const CONTINUE_WATCHING_ACTION_ICONS = {
   remove: "delete_outline"
 };
 
+// Tiles and their pictures are kept on the device, so Home has something to show
+// without a connection.
+const hasSavedTiles = () => CollectionsStore.get().some((collection) => collection.folders?.length);
+
 export const HomeScreen = {
   getRouteStateKey() {
     return "home";
@@ -8788,7 +8792,8 @@ export const HomeScreen = {
     if (!Platform.isBrowser() || this.browserOfflineHomeEventsBound) return;
     this.browserOfflineHomeEventsBound = true;
     this.browserOfflineHomeOfflineHandler = () => {
-      if (Router.getCurrent() !== "home") return;
+      // What is on screen stays; a notice at the top says there is no connection.
+      if (Router.getCurrent() !== "home" || this.rows?.length || hasSavedTiles()) return;
       this.browserOfflineHome = true;
       this.browserOfflineHomeRecoverable = false;
       this.render();
@@ -9089,7 +9094,7 @@ export const HomeScreen = {
     ScreenUtils.show(this.container);
     this.ensureDelegatedEventsBound();
     this.bindBrowserOfflineHomeEvents();
-    if (isBrowserOfflineNow()) {
+    if (isBrowserOfflineNow() && !hasSavedTiles()) {
       this.browserOfflineHome = true;
       this.browserOfflineHomeRecoverable = false;
     }
@@ -9684,7 +9689,7 @@ export const HomeScreen = {
   },
 
   async loadData({ background = false, preserveReturnState = false } = {}) {
-    if (isBrowserOfflineNow()) {
+    if (isBrowserOfflineNow() && !hasSavedTiles()) {
       this.browserOfflineHome = true;
       this.browserOfflineHomeRecoverable = false;
       this.render();
@@ -10339,7 +10344,7 @@ export const HomeScreen = {
   },
 
   async reloadHomeContent({ reason = "refresh" } = {}) {
-    if (isBrowserOfflineNow()) {
+    if (isBrowserOfflineNow() && !hasSavedTiles()) {
       this.browserOfflineHome = true;
       this.browserOfflineHomeRecoverable = false;
       this.render();
@@ -10622,7 +10627,7 @@ export const HomeScreen = {
 
   /** Works the rows for this profile out in the background, at most once a day. */
   refreshPersonalPicks() {
-    if (!Platform.isBrowser() || !PersonalPicks.isOn()) return;
+    if (!Platform.isBrowser()) return;
     PersonalPicks.refresh()
       .then((changed) => {
         if (!changed || Router.getCurrent() !== "home" || this.isInitialHomeLoading) return;

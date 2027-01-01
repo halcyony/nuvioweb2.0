@@ -1,3 +1,4 @@
+import { describeSignInFailure } from "./signInFailure.js";
 import { AuthState } from "./authState.js";
 import { clearAccountLocalData, resetAccountRuntimeState } from "./accountLocalDataReset.js";
 import { SessionStore } from "../storage/sessionStore.js";
@@ -195,7 +196,7 @@ class AuthManagerClass {
     if (authAttempt !== this.authAttemptSequence || sessionGeneration !== this.sessionGeneration) {
       throw new Error("Session changed during sign-in");
     }
-    if (!res.ok) throw new Error("Login failed");
+    if (!res.ok) throw await describeSignInFailure(res);
 
     const data = await res.json();
     if (authAttempt !== this.authAttemptSequence || sessionGeneration !== this.sessionGeneration) {

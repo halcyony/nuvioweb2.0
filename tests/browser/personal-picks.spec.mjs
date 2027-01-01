@@ -8,8 +8,8 @@ const cors = { "access-control-allow-origin": "*" };
 const { titles } = JSON.parse(readFileSync(new URL("../../app/alpha/assets/data/pick-lists.json", import.meta.url), "utf8"));
 test.use({ viewport: { width: 428, height: 730 }, hasTouch: true, isMobile: true, serviceWorkers: "block" });
 
-test("my picks: fed with titles, shown at the top and switched off again", async ({ page, context }) => {
-  const account = await installFakeAccount(context, { addons: [ADDON] });
+async function device(context, shared) {
+  const account = await installFakeAccount(context, { addons: [ADDON], shared });
   await context.route("**/nuvio.env.js", async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, body: `${await response.text()}\n;globalThis.__NUVIO_ENV__.TMDB_ON_SERVER = "true";` });
@@ -32,6 +32,11 @@ test("my picks: fed with titles, shown at the top and switched off again", async
     const entry = titles.find((title) => title[0] === (kind === "movie" ? 0 : 1) && title[1] === Number(id));
     return route.fulfill({ json: { id: Number(id), name: entry[2], title: entry[2], poster_path: "/p.jpg", backdrop_path: "/b.jpg", overview: "About.", external_ids: { imdb_id: `tt${id}` } } });
   });
+  return account;
+}
+
+test("my picks: fed with titles, shown at the top and switched off again", async ({ page, context }) => {
+  const account = await device(context);
   const openLayout = async () => {
     await page.locator("#home").getByText("Settings", { exact: true }).first().click();
     await page.locator("#settings").getByText("Layout", { exact: true }).first().click();
@@ -51,7 +56,7 @@ test("my picks: fed with titles, shown at the top and switched off again", async
   await expect(page.locator("#home section[data-row-key*=ai]:not([data-row-key^=personal])")).toHaveCount(0);
   await expect(page.locator('#home [data-item-title="Monk"]').first()).toBeAttached();
   expect(await page.locator("#home section[data-row-key]").first().getAttribute("data-row-key")).toBe("personal-picks:because");
-  // Nothing about it leaves the device.
+  // The rows never leave the device; the titles somebody rated do.
   expect(JSON.stringify([...account.store])).not.toContain("personal-picks");
   expect(account.unexpected).toEqual([]);
   // A thumb down on a pick takes it off Home and lands in the box.
@@ -74,4 +79,47 @@ test("my picks: fed with titles, shown at the top and switched off again", async
   await goHome();
   await expect(page.locator("#home section[data-row-key^=personal-picks]")).toHaveCount(0, { timeout: 15000 });
   await expect(page.locator("#home")).toContainText("Films picked for you");
+});
+
+test("a heart follows the account to another device, and so does taking it away", async ({ context, browser, baseURL }) => {
+  test.setTimeout(60000);
+  const account = await device(context);
+  const other = await browser.newContext({ baseURL, viewport: { width: 1366, height: 768 }, serviceWorkers: "block" });
+  await device(other, account);
+  const lovedOn = async (page) => {
+    await page.goto("/");
+    await openSignedInHome(page, { expect });
+    await page.waitForTimeout(1500);
+    await page.locator("#home").getByText("Settings", { exact: true }).filter({ visible: true }).first().click();
+    await page.locator("#settings").getByText("Layout", { exact: true }).first().click();
+    await page.getByText("Titles you loved").click();
+    return page.locator("[data-text-dialog-role=field]");
+  };
+  const save = async (page) => {
+    await page.locator("[data-text-dialog-action=save]").click();
+    await expect(page.locator("[data-text-dialog-role=field]")).toHaveCount(0);
+    await page.waitForTimeout(500);
+  };
+  const phone = await context.newPage();
+  await (await lovedOn(phone)).fill("Elsbeth, High Potential");
+  await save(phone);
+  const record = () => account.store.get("web_taste:1")?.[0].settings_json;
+  await expect.poll(() => record()?.titles.map(({ name }) => name)).toEqual(["Elsbeth", "High Potential"]);
+
+  const pc = await other.newPage();
+  const field = await lovedOn(pc);
+  await expect(field).toHaveValue("Elsbeth, High Potential");
+  await field.fill("High Potential");
+  await save(pc);
+  await expect.poll(() => record().titles.filter(({ which }) => which).length).toBe(1);
+
+  // Also with the rows switched off.
+  await phone.getByText("My picks", { exact: true }).click();
+  await expect(phone.getByText("Titles you loved")).toHaveCount(0);
+  await phone.close();
+  const again = await context.newPage();
+  await openSignedInHome(again, { expect });
+  await expect.poll(() => again.evaluate(() => JSON.parse(localStorage.getItem("personalPicks"))["1"].loved.map(({ name }) => name))).toEqual(["High Potential"]);
+  expect(account.unexpected).toEqual([]);
+  await other.close();
 });

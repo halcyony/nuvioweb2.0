@@ -21,10 +21,11 @@ test("a tile whose picture fails shows its name, and the picture once there is a
   const picture = page.locator("#home .home-collection-card .content-poster");
   await expect(picture).toHaveClass(/image-failed/);
   const name = () => page.locator("#home .home-collection-card .home-poster-frame").evaluate((node) => getComputedStyle(node, "::after").content);
-  expect(await name()).toBe('"Deep Space"');
+  // Home may draw the row again just then, with a picture that has yet to fail.
+  await expect.poll(name).toBe('"Deep Space"');
   if (process.env.SHOT) await page.screenshot({ path: "/tmp/failed.png" });
   signal = true;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(picture).not.toHaveClass(/image-failed/);
-  expect(await name()).not.toBe('"Deep Space"');
+  await expect.poll(name).not.toBe('"Deep Space"');
 });

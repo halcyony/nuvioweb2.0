@@ -168,7 +168,13 @@ for (const device of matrix) test.describe(`${device.kind} ${device.width}x${dev
       await expect(page.locator(`#${screen}`)).toBeVisible();
       await expect.poll(() => page.evaluate(() => window.__NUVIO_CURRENT_ROUTE__)).toBe(screen);
       await page.evaluate(() => document.fonts.ready);
-      const layout = await inspect(page, screen, device.touch, safe);
+      // A text can count as cut off for the moment its picture or font arrives:
+      // only what stays wrong is a fault.
+      let layout = await inspect(page, screen, device.touch, safe);
+      for (let attempt = 0; layout.length && attempt < 5; attempt += 1) {
+        await page.waitForTimeout(400);
+        layout = await inspect(page, screen, device.touch, safe);
+      }
       const focus = await keyCheck(page, screen, device.kind === "TV");
       await page.screenshot({ path: info.outputPath(`${screen}.png`) });
       expect.soft(layout, `${screen}: geometry`).toEqual([]);
@@ -206,8 +212,18 @@ for (const device of matrix) test.describe(`${device.kind} ${device.width}x${dev
     await activate(page.locator("#home .home-collection-card").first(), "home");
     await expect(page.locator('#folderDetail .seeall-card[data-action="openDetail"]').first()).toBeVisible();
     await check("folderDetail");
+    // Failed twice on GitHub and never here: say what happened to the press.
+    await page.evaluate(() => {
+      window.__presses = [];
+      for (const type of ["pointerdown", "pointerup", "click"]) {
+        window.addEventListener(type, (event) => window.__presses.push(`${type} ${event.target.className || event.target.id}`), true);
+      }
+    });
     await activate(page.locator('#folderDetail .seeall-card[data-action="openDetail"]').first(), "folderDetail");
-    await expect(page.locator('#detail [data-action="playDefault"]')).toBeVisible();
+    await expect(page.locator('#detail [data-action="playDefault"]')).toBeVisible().catch(async (error) => {
+      const seen = await page.evaluate(() => JSON.stringify([window.__NUVIO_CURRENT_ROUTE__, window.__presses, document.querySelector("#detail")?.innerText.slice(0, 200)]));
+      throw new Error(`The title did not open: ${seen}`, { cause: error });
+    });
     await check("detail");
     await activate(page.locator('#detail [data-action="playDefault"]'), "detail");
     await expect(page.locator('#stream [data-action="playStream"]').first()).toBeVisible();
