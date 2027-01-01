@@ -88,6 +88,20 @@ export function captureFailedPlaybackReport(url, wasPlaying = false) {
   };
 }
 
+/** What is playing, for people. `track` is the sound track in use, if known:
+ *  the report itself only says what the first look at the file found. */
+export function describePlayback(url, track = null) {
+  const report = reports.get(url);
+  const plain = (value) => String(value || "").replace(/ \([^)]*\)/g, "").split(", ").filter((part) => part && !["Unknown", "None"].includes(part));
+  const sound = track?.codec
+    ? CODECS.find(([pattern]) => pattern.test(track.codec))?.[1] || ""
+    : [...new Set(plain(report?.audio))].join(", ");
+  return {
+    parts: [plain(report?.container)[0], plain(report?.video)[0], sound].filter(Boolean),
+    soundConverted: Boolean(track?.converted)
+  };
+}
+
 function reportFields(report, defaultResult) {
   return [
     "Container: " + (report?.container || "Unknown"),

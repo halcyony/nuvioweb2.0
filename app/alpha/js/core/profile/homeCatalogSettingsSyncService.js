@@ -257,8 +257,9 @@ function buildCollectionEntries(collections = []) {
   }));
 }
 
-function buildLocalPayload(profileId = null, retainedItems = []) {
-  return addonRepository.getInstalledAddons().then((addons) => {
+// `patient` is for sending: a slow add-on must not be missing from the account.
+function buildLocalPayload(profileId = null, retainedItems = [], { patient = false } = {}) {
+  return addonRepository.getInstalledAddons({ patient }).then((addons) => {
     const resolvedProfileId = resolveProfileId(profileId);
     const collections = CollectionsStore.getForProfile(resolvedProfileId);
     const prefs = HomeCatalogStore.getForProfile(resolvedProfileId);
@@ -690,9 +691,9 @@ export const HomeCatalogSettingsSyncService = {
       if (!context || context.profileId !== context.activeProfileId ||
           !(await SyncHydrationState.allowsAutomaticPush(context, "homeCatalog"))) return false;
       const remoteBlob = await fetchRemoteBlob(resolvedProfileId, HOME_CATALOG_SHARED_SYNC_PLATFORM);
-      const current = await buildLocalPayload(resolvedProfileId);
+      const current = await buildLocalPayload(resolvedProfileId, [], { patient: true });
       const remotePayload = decodePayload(remoteBlob?.settingsJson || {}, current);
-      const localPayload = await buildLocalPayload(resolvedProfileId, remotePayload.items);
+      const localPayload = await buildLocalPayload(resolvedProfileId, remotePayload.items, { patient: true });
       const payload = mergedSharedPayload(remoteBlob, remotePayload, localPayload);
       if (!(await SyncHydrationState.allowsAutomaticPush(context, "homeCatalog"))) return false;
       await SupabaseApi.rpc(

@@ -125,6 +125,8 @@ test("a missing add-on is named after a second try, and Close is remembered", as
 });
 
 test("a missing subtitle add-on gets one line, which a swipe removes until it has answered again", async ({ page, context }) => {
+  // Three visits that each wait for the second try.
+  test.setTimeout(90000);
   await installFakeAccount(context, { addons: [ADDON, "https://opensubtitles-v3.strem.io"] });
   await rows(context);
   let up = false;

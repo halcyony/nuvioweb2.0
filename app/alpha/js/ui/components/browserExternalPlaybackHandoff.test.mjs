@@ -101,6 +101,7 @@ test("Outplayer collector leaves a report handoff available until its domain upd
     positionSeconds: 42,
     durationSeconds: 100,
     progressFraction: null,
+    ageSeconds: 0,
     parameterNames: []
   });
   assert.equal(
@@ -644,7 +645,10 @@ test("a handoff outlives the film it was launched for", () => {
       readPendingExternalPlaybackHandoff({ runtime, profileId: "1" })?.token,
       handoff.token
     );
-    Date.now = () => realNow.call(Date) + 7 * 60 * 60 * 1000;
+    // Stopped before going to bed, opened again the next morning.
+    Date.now = () => realNow.call(Date) + 12 * 60 * 60 * 1000;
+    assert.ok(readPendingExternalPlaybackHandoff({ runtime, profileId: "1" }));
+    Date.now = () => realNow.call(Date) + 31 * 60 * 60 * 1000;
     assert.equal(readPendingExternalPlaybackHandoff({ runtime, profileId: "1" }), null);
   } finally {
     Date.now = realNow;

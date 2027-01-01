@@ -216,11 +216,13 @@ test.describe("TV browser that will not start by itself", () => {
 
   for (const late of [false, true]) test(late ? "an OK in the moment the film starts by itself does not pause it" : "says Press OK to play, and OK plays", async ({ page, context }) => {
     await context.addInitScript(() => {
+      // Like a real browser: nothing starts until somebody has pressed a key
+      // on the player, however often the page asks.
       const play = HTMLMediaElement.prototype.play;
-      let refused = false;
+      window.__mayPlay = false;
+      addEventListener("keydown", () => { if (document.querySelector(".player-tap-to-start")) window.__mayPlay = true; }, true);
       HTMLMediaElement.prototype.play = function () {
-        if (!refused && this.id === "videoPlayer") {
-          refused = true;
+        if (!window.__mayPlay && this.id === "videoPlayer") {
           return Promise.reject(new DOMException("needs a gesture", "NotAllowedError"));
         }
         return play.call(this);
@@ -233,7 +235,7 @@ test.describe("TV browser that will not start by itself", () => {
     const button = page.locator(".player-tap-to-start");
     await expect(button).toContainText("Press OK to play", { timeout: 20000 });
     if (late) {
-      await page.locator("#videoPlayer").evaluate((node) => node.play());
+      await page.locator("#videoPlayer").evaluate((node) => { window.__mayPlay = true; return node.play(); });
       await expect(button).toHaveCount(0);
     }
     await remote(page, "Enter");
@@ -244,5 +246,82 @@ test.describe("TV browser that will not start by itself", () => {
       await remote(page, "Enter");
       await expect.poll(async () => (await video(page)).paused).toBe(true);
     }
+  });
+});
+
+test.describe("Sleep timer", () => {
+  const withClock = (context) => context.addInitScript(() => {
+    const now = Date.now.bind(Date);
+    window.__ahead = 0;
+    Date.now = () => now() + window.__ahead;
+  });
+  const ahead = (page, minutes) => page.evaluate((value) => { window.__ahead += value * 60000; }, minutes);
+  const notice = (page) => page.locator(".player-sleep-notice");
+
+  test.describe("on a TV", () => {
+    test.use({ userAgent: LG, viewport: { width: 1920, height: 1080 } });
+    test("any key keeps the film going, and without one it pauses", async ({ page, context }) => {
+      test.setTimeout(60000);
+      await withClock(context);
+      await playEpisode(page, context);
+      const paused = () => page.locator("#videoPlayer").evaluate((node) => node.paused);
+      await remote(page, "Back");
+      await expectPutAway(page);
+      await remote(page, "ArrowUp");
+      expect(await focused(page)).toBe("playPause");
+      for (let step = 0; step < 12 && (await focused(page)) !== "more"; step += 1) await remote(page, "ArrowRight");
+      await remote(page, "Enter");
+      await remote(page, "ArrowRight");
+      expect(await focused(page)).toBe("sleepTimer");
+      await remote(page, "Enter");
+      await expect(page.locator('#player [data-action="sleepTimer"]').first()).toHaveText(/15 min/);
+      expect(await focused(page)).toBe("sleepTimer");
+
+      await ahead(page, 14.7);
+      await expect(notice(page)).toBeVisible();
+      await remote(page, "Enter");
+      await expect(notice(page)).toHaveCount(0);
+      expect(await paused()).toBe(false);
+
+      await ahead(page, 15.1);
+      await expect.poll(paused).toBe(true);
+      await expect(notice(page)).toHaveCount(0);
+    });
+  });
+
+  test.describe("on a phone", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    test("it can be set from the more menu", async ({ page, context }) => {
+      test.setTimeout(60000);
+      await withClock(context);
+      await playEpisode(page, context);
+      const open = async (selector) => expect(async () => {
+        if (!(await page.locator(selector).first().isVisible())) await page.locator("#player").tap({ position: { x: 190, y: 200 }, timeout: 1000 });
+        await expect(page.locator(selector).first()).toBeVisible({ timeout: 500 });
+      }).toPass({ timeout: 10000 });
+      await open('#player [data-action="more"]');
+      await page.locator('#player [data-action="more"]').first().tap();
+      const sleep = page.locator('.player-mobile-more-action[data-action="sleepTimer"]');
+      await sleep.tap();
+      await expect(sleep).toHaveText(/15 min/);
+      for (let step = 0; step < 5; step += 1) await sleep.tap();
+      await expect(sleep).toHaveText("Sleep after episode");
+      if (process.env.SHOT) await page.screenshot({ path: "/tmp/sleep.png" });
+      await sleep.tap();
+      await expect(sleep).toHaveText("Sleep");
+
+      // A tap on the picture in the last half minute only says "still awake".
+      await sleep.tap();
+      await ahead(page, 14.7);
+      await expect(notice(page)).toBeVisible();
+      await expect(sleep).toHaveText("Sleep 1 min");
+      await expect(sleep).toHaveAccessibleName("Sleep timer: Sleep 1 min");
+      const { x, y, width, height } = await sleep.boundingBox();
+      await page.touchscreen.tap(190, 420);
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await expect(notice(page)).toHaveCount(0);
+      await expect(sleep).toHaveText(/30 min/);
+      expect((await video(page)).paused).toBe(false);
+    });
   });
 });
