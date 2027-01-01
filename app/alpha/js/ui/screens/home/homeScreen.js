@@ -1898,6 +1898,9 @@ function writeContinueWatchingDisplaySnapshot(scopeKey, items = []) {
   LocalStore.set(CW_DISPLAY_SNAPSHOT_KEY, Object.fromEntries(entries));
 }
 
+const continueWatchingCardKey = (item = {}) =>
+  [item.contentId, item.season ?? "", item.episode ?? ""].map((part) => String(part || "")).join(":");
+
 function buildContinueWatchingSignature(items = []) {
   return (items || [])
     .map((item) => {
@@ -2219,6 +2222,8 @@ function resolveContinueWatchingBlurNextUp(layoutPrefs) {
 function renderContinueWatchingCard(item, index, options = {}) {
   const normalized = normalizeContinueWatchingItem(item);
   const subtitle = normalized.episodeTitle || "";
+  // A number such as tt1483013 says nothing: no name until one is known.
+  const title = isRawContinueWatchingTitle(normalized) && !normalized.continueWatchingMetaResolved ? "" : normalized.title;
   const browserTextActions = Platform.isBrowser();
   const isNextUp = Boolean(normalized?.isNextUp);
   const hasAired = normalized?.hasAired !== false;
@@ -2285,8 +2290,8 @@ function renderContinueWatchingCard(item, index, options = {}) {
           ${normalized.episodeCode ? `<div class="home-continue-kicker">${escapeHtml(normalized.episodeCode)}</div>` : ""}
           ${
             browserTextActions
-              ? `<button class="home-continue-title home-continue-text-action" type="button" data-cw-text-action="detail" aria-label="${escapeAttribute(`Open ${normalized.title} details`)}">${escapeHtml(normalized.title)}</button>`
-              : `<div class="home-continue-title">${escapeHtml(normalized.title)}</div>`
+              ? `<button class="home-continue-title home-continue-text-action" type="button" data-cw-text-action="detail" aria-label="${escapeAttribute(`Open ${normalized.title} details`)}">${escapeHtml(title)}</button>`
+              : `<div class="home-continue-title">${escapeHtml(title)}</div>`
           }
           ${
             subtitle
@@ -9593,7 +9598,7 @@ export const HomeScreen = {
     try {
       const [allProgress, continueWatching, watchedItems] = await Promise.all([
         watchProgressRepository.getAllForContinueWatching(),
-        watchProgressRepository.getRecent(CW_MAX_VISIBLE_ITEMS),
+        watchProgressRepository.getRecent(CW_MAX_VISIBLE_ITEMS, { enrichMetadata: false }),
         watchedItemsRepository.getAll()
       ]);
       if (!isCurrent()) {
@@ -9637,28 +9642,15 @@ export const HomeScreen = {
       }
 
       // The positions are already in hand: they came out of the store above.
-      // Only artwork and Next-Up resolution need the network, and waiting for
-      // that whole pipeline before painting anything is why a card sat on its
-      // old position for about five seconds after a pull-to-refresh -- a
-      // each item's metadata lookup is allowed CW_META_TIMEOUT_MS and each
-      // Next-Up candidate CW_NEXT_UP_META_TIMEOUT_MS, and they add up.
-      //
-      // Patching only touches position and duration on a card that is already
-      // resolved and showing, so it cannot reorder the row, invent a card, or
-      // guess a Next-Up episode. The full pass below still decides all of that.
-      const patchedDisplay = this.continueWatching.reduce(
-        (display, item) => patchContinueWatchingDisplayProgress(display, item) || display,
-        this.continueWatchingDisplay
-      );
-      if (patchedDisplay !== this.continueWatchingDisplay) {
-        this.continueWatchingDisplay = patchedDisplay;
-        this.requestBackgroundRender();
-      }
+      this.showProgressNow();
 
       const enriched = await this.enrichContinueWatching(this.continueWatching, {
         allProgress: this.allProgress,
         watchedItems: this.getContinueWatchingWatchedItems(),
-        nextUpProgressCandidates: this.nextUpProgressCandidates
+        nextUpProgressCandidates: this.nextUpProgressCandidates,
+        onInProgressItemReady: (item) => {
+          if (isCurrent()) this.showProgressCard(item);
+        }
       });
       if (!isCurrent()) {
         return;
@@ -9677,10 +9669,13 @@ export const HomeScreen = {
         nextDisplay
       );
       this.continueWatchingRefreshReason = "";
+      const shownBefore = buildContinueWatchingSignature(this.continueWatchingDisplay);
+      // Grey cards still up go away too when nothing came of it.
+      const wasLoading = this.continueWatchingLoading;
       this.continueWatchingLoading = false;
       this.continueWatchingDisplay = nextDisplay;
       this.persistContinueWatchingSnapshot();
-      if (previousDisplaySignature !== buildContinueWatchingSignature(nextDisplay)) {
+      if (wasLoading || shownBefore !== buildContinueWatchingSignature(nextDisplay)) {
         this.requestBackgroundRender();
       }
     } catch (error) {
@@ -9769,7 +9764,7 @@ export const HomeScreen = {
         return [];
       });
     const recentProgressPromise = watchProgressRepository
-      .getRecent(CW_MAX_VISIBLE_ITEMS)
+      .getRecent(CW_MAX_VISIBLE_ITEMS, { enrichMetadata: false })
       .catch((error) => {
         recentProgressError = error;
         return [];
@@ -10104,7 +10099,7 @@ export const HomeScreen = {
           }
           const [recheckedAllProgress, recheckedContinueWatching] = await Promise.all([
             watchProgressRepository.getAllForContinueWatching().catch(() => []),
-            watchProgressRepository.getRecent(CW_MAX_VISIBLE_ITEMS).catch(() => [])
+            watchProgressRepository.getRecent(CW_MAX_VISIBLE_ITEMS, { enrichMetadata: false }).catch(() => [])
           ]);
           if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
             return;
@@ -10141,6 +10136,7 @@ export const HomeScreen = {
         // refresh (which reads the store fresh) settle the final state.
         const deferToPendingStoreRefresh =
           !shouldShowLoading && Boolean(this.continueWatchingStoreRefreshPending);
+        const displayBefore = this.continueWatchingDisplay;
         if (!suppressContinueWatchingLoading && !deferToPendingStoreRefresh) {
           this.continueWatchingLoading = shouldShowLoading;
           this.continueWatchingDisplay = [];
@@ -10183,59 +10179,15 @@ export const HomeScreen = {
         }
 
         try {
-          // The snapshot painted a moment ago carries the positions it was
-          // saved with, and the fresh ones are already in hand from the store
-          // read above. Only artwork and Next-Up resolution need the network,
-          // so waiting for that whole pipeline before correcting a number we
-          // already know is what left the row showing the previous session's
-          // position for several seconds after opening the app.
-          //
-          // The same patch the store refresh does, on the path that actually
-          // runs at startup. It touches only position and duration on a card
-          // already resolved and showing, so it cannot reorder the row, invent
-          // a card, or guess a Next-Up episode; the full pass below still
-          // decides all of that. On a cold start the display is empty and this
-          // is a no-op, which is what the progressive reveal below is for.
-          const patchedFromStore = (this.continueWatching || []).reduce(
-            (display, item) => patchContinueWatchingDisplayProgress(display, item) || display,
-            this.continueWatchingDisplay
-          );
-          if (patchedFromStore !== this.continueWatchingDisplay) {
-            this.continueWatchingDisplay = patchedFromStore;
-            this.requestBackgroundRender();
-          }
+          this.showProgressNow(displayBefore);
 
-          // On a true cold start (no snapshot to paint from), reveal each
-          // in-progress card as its own enrichment resolves instead of
-          // waiting for the whole batch (which can legitimately take several
-          // seconds of addon/TMDB lookups). Next-Up candidates still wait for
-          // the full pipeline below, since resolving "what's next" is the
-          // part that must not show a provisional/wrong guess.
-          const progressiveInProgressItems = [];
           const enriched = await this.enrichContinueWatching(this.continueWatching, {
             allProgress: this.allProgress,
             watchedItems: this.getContinueWatchingWatchedItems(),
             nextUpProgressCandidates: this.nextUpProgressCandidates,
-            onInProgressItemReady: waitForInitialContinueWatching
-              ? (item) => {
-                  if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
-                    return;
-                  }
-                  progressiveInProgressItems.push(item);
-                  const partialDisplay = buildVisibleContinueWatchingItems(
-                    sortContinueWatchingItemsForDisplay(
-                      progressiveInProgressItems,
-                      this.layoutPrefs?.continueWatchingSortMode
-                    ),
-                    { requireArtwork: false }
-                  );
-                  if (!partialDisplay.length) {
-                    return;
-                  }
-                  this.continueWatchingDisplay = partialDisplay;
-                  this.requestBackgroundRender();
-                }
-              : undefined
+            onInProgressItemReady: (item) => {
+              if (token === this.homeLoadToken && Router.getCurrent() === "home") this.showProgressCard(item);
+            }
           });
           if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
             return;
@@ -10256,12 +10208,14 @@ export const HomeScreen = {
           const nextSignature = preserveContinueWatching
             ? buildContinueWatchingSignature(nextDisplay)
             : "";
-          if (preserveContinueWatching && nextSignature === previousContinueWatchingSignature) {
-            this.continueWatchingLoading = false;
-            return;
-          }
+          const shownBefore = buildContinueWatchingSignature(this.continueWatchingDisplay);
+          const wasLoading = this.continueWatchingLoading;
           this.continueWatchingDisplay = nextDisplay;
           this.continueWatchingLoading = false;
+          if (preserveContinueWatching && nextSignature === previousContinueWatchingSignature) {
+            if (wasLoading || shownBefore !== nextSignature) this.requestBackgroundRender();
+            return;
+          }
           this.traceContinueWatching(background ? "load:background" : "load", nextDisplay);
           this.persistContinueWatchingSnapshot();
           if (this.layoutMode === "modern" && this.continueWatchingDisplay.length) {
@@ -10279,8 +10233,8 @@ export const HomeScreen = {
           const nextDisplaySignature = buildContinueWatchingSignature(this.continueWatchingDisplay);
           const nextHeroIdentity = buildHeroIdentity(this.heroItem);
           if (
-            previousLoadingState !== this.continueWatchingLoading ||
-            previousDisplaySignature !== nextDisplaySignature ||
+            wasLoading ||
+            shownBefore !== nextDisplaySignature ||
             (!preserveHomeReturnState && previousHeroIdentity !== nextHeroIdentity)
           ) {
             this.requestBackgroundRender();
@@ -12189,6 +12143,41 @@ export const HomeScreen = {
       console.warn("Continue watching TMDB enrichment failed", error);
       return meta;
     }
+  },
+
+  // What was being watched is known from this device at once. Names, pictures
+  // and next episodes need the add-ons, and with a slow one the whole row used
+  // to wait for the last answer, or start over and never show.
+  showProgressNow(previous = this.continueWatchingDisplay) {
+    const items = this.continueWatching || [];
+    if (!items.length) return;
+    const shown = new Map((previous || []).filter((item) => !item.isNextUp).map((item) => [continueWatchingCardKey(item), item]));
+    const ids = new Set(items.map((item) => String(item.contentId || "")));
+    const cards = items.map((item) => {
+      const card = shown.get(continueWatchingCardKey(item));
+      return card
+        ? { ...card, positionMs: item.positionMs, durationMs: item.durationMs || card.durationMs, updatedAt: item.updatedAt }
+        : applyCachedContinueWatchingEnrichment(item);
+    });
+    const nextUp = (previous || []).filter((item) => item.isNextUp && !ids.has(String(item.contentId || "")));
+    this.putContinueWatching(cards.concat(nextUp));
+  },
+
+  showProgressCard(card) {
+    const key = continueWatchingCardKey(card);
+    const display = this.continueWatchingDisplay || [];
+    if (!display.some((item) => !item.isNextUp && continueWatchingCardKey(item) === key)) return;
+    this.putContinueWatching(display.map((item) => (!item.isNextUp && continueWatchingCardKey(item) === key ? card : item)));
+  },
+
+  putContinueWatching(items) {
+    const before = buildContinueWatchingSignature(this.continueWatchingDisplay);
+    const wasLoading = this.continueWatchingLoading;
+    this.continueWatchingDisplay = buildCompleteContinueWatchingDisplay(
+      sortContinueWatchingItemsForDisplay(items, this.layoutPrefs?.continueWatchingSortMode).slice(0, CW_MAX_VISIBLE_ITEMS)
+    );
+    this.continueWatchingLoading = false;
+    if (wasLoading || before !== buildContinueWatchingSignature(this.continueWatchingDisplay)) this.requestBackgroundRender();
   },
 
   async enrichContinueWatching(items = [], options = {}) {
