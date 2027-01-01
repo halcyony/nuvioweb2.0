@@ -1,3 +1,4 @@
+import { signInFailureText } from "../../../core/auth/signInFailure.js";
 import { Router } from "../../navigation/router.js";
 import { ScreenUtils } from "../../navigation/screen.js";
 import { AuthManager } from "../../../core/auth/authManager.js";
@@ -252,7 +253,8 @@ export const AuthSignInScreen = {
       await AuthManager.signInWithEmail(email, password);
     } catch (error) {
       console.error("SignIn failed", error);
-      this.desktopError = "Sign-in failed. Check your email and password.";
+      const reason = signInFailureText(error, { online: globalThis.navigator?.onLine !== false });
+      this.desktopError = `${t(reason.key, reason.fallback)}${reason.detail ? ` (${reason.detail})` : ""}`;
     } finally {
       this.isDesktopSubmitting = false;
       if (Router.getCurrent() === "authSignIn") {
