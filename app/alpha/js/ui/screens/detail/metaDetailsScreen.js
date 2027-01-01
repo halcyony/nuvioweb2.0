@@ -4560,6 +4560,17 @@ export const MetaDetailsScreen = {
       secondaryParts.push(`<span>${escapeHtml(value)}</span>`);
     });
 
+    // One line for what it is, one for the facts. Mixed, a phone broke the line
+    // after a divider and left the length alone on a third one.
+    if (Platform.isBrowser() && genresText) {
+      const [genres, ...facts] = primaryParts;
+      const badges = secondaryParts.filter((part) => part.includes("detail-meta-badge"));
+      const rest = secondaryParts.filter((part) => !part.includes("detail-meta-badge"));
+      const year = yearText ? facts.splice(0, 1) : [];
+      primaryParts.splice(0, primaryParts.length, genres);
+      secondaryParts.splice(0, secondaryParts.length, ...year, ...rest, ...facts, ...badges);
+    }
+
     return `
       <div class="detail-meta-stack">
         ${primaryParts.length ? `<div class="detail-meta-row">${primaryParts.join('<span class="detail-meta-dot"></span>')}</div>` : ""}

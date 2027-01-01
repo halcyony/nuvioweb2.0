@@ -19206,3 +19206,38 @@ html.desktop-browser:not(.nuvio-keyboard-nav) .focused:not(.selected) :is(.home-
   from { opacity: 0; visibility: hidden; }
   to { opacity: 1; visibility: visible; }
 }
+
+/* ---------------------------------------------------------------------------
+   Film page and Home on a phone.
+   --------------------------------------------------------------------------- */
+
+/* The clamp cut the tails of g, j and y off. */
+.desktop-browser .home-screen-shell.desktop-navigation-enabled .home-hero-copy .home-hero-title-text {
+  padding-bottom: 0.18em;
+  margin-bottom: -0.1em;
+}
+
+/* Play on a line of its own, everything else beside each other under it. */
+@media (any-pointer: coarse) and (max-width: 600px) and (orientation: portrait) {
+  .desktop-browser #detail .series-detail-actions .series-primary-btn {
+    flex: 0 0 min(100%, 340px);
+    justify-content: center;
+  }
+}
+
+/* Held sideways, the title and the navigation left no room for Play. */
+@media (any-pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  .desktop-browser #detail .series-detail-title {
+    font-size: 28px;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  .desktop-browser #detail .series-detail-logo {
+    max-height: 64px;
+  }
+
+  .desktop-browser #detail .series-detail-content .detail-hero-section {
+    padding-bottom: 84px;
+  }
+}
