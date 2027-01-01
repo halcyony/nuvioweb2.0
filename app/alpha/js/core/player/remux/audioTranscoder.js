@@ -343,7 +343,7 @@ export async function createTranscodingWriter(
       anchorMicros = Math.max(0, Math.round(time * 1e6));
       sentFrames = 0;
     }
-    const roles = AC3_CODECS.has(track.codec) ? channelRoles(frames) : null;
+    const roles = AC3_CODECS.has(track.codec) ? channelRoles(frames) : decoded.roles;
     if (heldRate !== decoded.sampleRate) {
       encodeHeld();
       heldRate = decoded.sampleRate;

@@ -16,7 +16,7 @@ import {
 } from "./audioTranscoder.js";
 import { createMemorySource } from "./byteSource.js";
 import { fourcc, readU32 } from "./bytes.js";
-import { splitAccessUnits } from "./ffmpegDecoders.js";
+import { dtsSpeakers, splitAccessUnits, trueHdSpeakers } from "./ffmpegDecoders.js";
 import { openMatroska } from "./mkvDemuxer.js";
 import { openMp4 } from "./mp4Demuxer.js";
 import { describeRemuxSource } from "./remuxAudio.js";
@@ -519,4 +519,26 @@ test("44.1 kHz sound in tiny pieces keeps its length, so it stays with the pictu
   const frames = log.inputs.reduce((sum, input) => sum + input.frames, 0);
   assert.equal(frames, 4 * 48000);
   writer.close();
+});
+
+test("DTS and TrueHD say which speaker each channel is, so 3.1 is not taken for surround", async () => {
+  const sixth = ["L", "R", "C", "LFE", "SL", "SR"];
+  const dts = await openTrack("dts-truehd.mkv", "dtsc");
+  assert.deepEqual(dtsSpeakers(dts.samples[0].data), sixth);
+  const truehd = await openTrack("dts-truehd.mkv", "mlpa");
+  assert.deepEqual(trueHdSpeakers(truehd.samples[0].data, 6), sixth);
+  assert.equal(trueHdSpeakers(truehd.samples[1].data, 6), null);
+
+  const bits = (length, ...fields) => {
+    const bytes = new Uint8Array(length);
+    for (const [at, count, value] of fields) {
+      for (let bit = 0; bit < count; bit += 1) if (Math.floor(value / 2 ** (count - 1 - bit)) % 2) bytes[(at + bit) >> 3] |= 128 >> ((at + bit) & 7);
+    }
+    return bytes;
+  };
+  assert.deepEqual(trueHdSpeakers(bits(16, [32, 32, 0xf8726fba], [83, 13, 0b111]), 4), ["L", "R", "C", "LFE"]);
+  assert.deepEqual(trueHdSpeakers(bits(16, [32, 32, 0xf8726fba], [83, 13, 0b1001111]), 8), [...sixth, "SL", "SR"]);
+  assert.deepEqual(dtsSpeakers(bits(16, [0, 32, 0x7ffe8001], [60, 6, 5], [85, 2, 2])), ["L", "R", "C", "LFE"]);
+  const [left, right] = downmixToStereo([0, 0, 1, 1].map((value) => new Float32Array(4).fill(value)), ["L", "R", "C", "LFE"]);
+  assert.ok(Math.abs(left[0] - Math.SQRT1_2) < 1e-6 && left[0] === right[0]);
 });

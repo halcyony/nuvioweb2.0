@@ -62,6 +62,43 @@ export function splitAccessUnits(data) {
   return units.length && position === data.length ? units : [data];
 }
 
+const bitsAt = (bytes, from, count) => {
+  let value = 0;
+  for (let bit = from; bit < from + count; bit += 1) value = value * 2 + ((bytes[bit >> 3] >> (7 - (bit & 7))) & 1);
+  return value;
+};
+
+// Which speaker each decoded channel is, in FFmpeg's order. The number alone
+// doesn't say: four channels are front, centre and bass, or front and back.
+const DTS_ARRANGEMENTS = [["C"], ["L", "R"], ["L", "R"], ["L", "R"], ["L", "R"], ["L", "R", "C"], ["L", "R", "S"], ["L", "R", "C", "S"], ["L", "R", "SL", "SR"], ["L", "R", "C", "SL", "SR"]];
+
+/** Speakers of a DTS core frame, or null. */
+export function dtsSpeakers(frame) {
+  if (frame.length < 12 || bitsAt(frame, 0, 32) !== 0x7ffe8001) return null;
+  const roles = DTS_ARRANGEMENTS[bitsAt(frame, 60, 6)];
+  if (!roles) return null;
+  const bass = bitsAt(frame, 85, 2);
+  if (!bass) return roles;
+  const front = roles.includes("C") ? (roles.length === 1 ? 1 : 3) : 2;
+  return [...roles.slice(0, front), "LFE", ...roles.slice(front)];
+}
+
+// Bit by bit: [place in FFmpeg's order, role], one or two speakers each.
+const TRUEHD_SPEAKERS = [
+  [[0, "L"], [1, "R"]], [[2, "C"]], [[3, "LFE"]], [[9, "SL"], [10, "SR"]], [[12, "SL"], [14, "SR"]], [[6, "L"], [7, "R"]],
+  [[4, "SL"], [5, "SR"]], [[8, "S"]], [[11, "S"]], [[33, "SL"], [34, "SR"]], [[31, "L"], [32, "R"]], [[13, "S"]], [[35, "LFE"]]
+];
+
+/** Speakers of the TrueHD stream whose header opens this unit, when it has `channels` of them, or null. */
+export function trueHdSpeakers(unit, channels) {
+  if (unit.length < 12 || bitsAt(unit, 32, 32) !== 0xf8726fba) return null;
+  for (const mask of [bitsAt(unit, 64 + 19, 13), bitsAt(unit, 64 + 12, 5)]) {
+    const speakers = TRUEHD_SPEAKERS.filter((_, bit) => (mask >> bit) & 1).flat();
+    if (speakers.length === channels) return speakers.sort((a, b) => a[0] - b[0]).map(([, role]) => role);
+  }
+  return null;
+}
+
 function readFrame(api, ctx) {
   const format = FORMATS[api.format(ctx)];
   if (!format) throw new Error(`Unknown sample format ${api.format(ctx)}`);
@@ -107,13 +144,15 @@ export async function openFfmpegDecoder(name) {
   if (!ctx) throw new Error(`The ${name} decoder did not open`);
   let errors = 0;
   let open = true;
+  let roles = null;
   return {
     get errors() {
       return errors;
     },
     decode(data) {
       const frames = [];
-      for (const unit of name === "truehd" ? splitAccessUnits(data) : [data]) {
+      const units = name === "truehd" ? splitAccessUnits(data) : [data];
+      for (const unit of units) {
         const at = api.packet(ctx, unit.length);
         if (!at) throw new Error("Out of memory");
         api.memory().set(unit, at);
@@ -128,7 +167,12 @@ export async function openFfmpegDecoder(name) {
         }
         while (api.receive(ctx) > 0) frames.push(readFrame(api, ctx));
       }
-      return frames.length ? joinFrames(frames) : { channelData: [], sampleRate: 0 };
+      if (!frames.length) return { channelData: [], sampleRate: 0 };
+      const sound = joinFrames(frames);
+      const channels = sound.channelData.length;
+      // Only some TrueHD units open with a header; it holds until the next one.
+      for (const unit of units) roles = (name === "dts" ? dtsSpeakers(unit) : trueHdSpeakers(unit, channels)) || roles;
+      return { ...sound, roles: roles?.length === channels ? roles : null };
     },
     free() {
       if (open) api.close(ctx);
