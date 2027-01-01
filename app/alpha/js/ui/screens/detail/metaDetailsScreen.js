@@ -2193,7 +2193,7 @@ export const MetaDetailsScreen = {
     ]);
     const shownEarly = await this.showKnownMeta({ itemId, sourceItemId, itemType, metaPromise, ownPromise, token });
     const metaResult = await metaPromise;
-    const [
+    let [
       isSaved,
       initialProgress,
       watchedItem,
@@ -2201,6 +2201,17 @@ export const MetaDetailsScreen = {
       allWatchedItems,
       offlineDownloads
     ] = await ownPromise;
+    if (shownEarly) {
+      // The buttons worked meanwhile: what was pressed counts, not what was
+      // read before.
+      [initialProgress, watchedItem, allProgressItems, allWatchedItems] = await Promise.all([
+        watchProgressRepository.getResumeByContentId(itemId),
+        watchedItemsRepository.isWatched(itemId),
+        watchProgressRepository.getAll(),
+        watchedItemsRepository.getAll()
+      ]);
+      if (token !== this.detailLoadToken) return;
+    }
     let meta =
       metaResult.status === "success"
         ? metaResult.data

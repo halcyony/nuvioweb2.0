@@ -35,9 +35,14 @@ for (const width of [390, 1440]) {
     await expect(detail).toContainText("What the list says.", { timeout: 1500 });
     await expect(detail.locator('button[data-action="playDefault"]')).toBeVisible();
     await page.screenshot({ path: `/tmp/early-film-${width}.png` });
+    // Marked as watched meanwhile: it stays so.
+    const watched = detail.locator('button[data-action="toggleWatched"]');
+    await watched.click();
+    await expect(watched).toHaveClass(/is-selected/);
     answer();
     await expect(detail).toContainText("All of it.");
     await expect(detail).toContainText("Somebody");
+    await expect(watched).toHaveClass(/is-selected/);
   });
 }
 
