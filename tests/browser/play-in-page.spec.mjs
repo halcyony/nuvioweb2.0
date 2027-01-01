@@ -457,3 +457,21 @@ test("fingers work the picture as in the Nuvio app", async ({ page, context }) =
   await expect.poll(async () => before - (await film()).time).toBeGreaterThan(Math.min(12, before - 4));
   expect((await film()).paused).toBe(false);
 });
+
+test("a film that takes long offers its report right on the waiting picture", async ({ page, context }) => {
+  // The look at the source gives up after 20 seconds, then the player waits.
+  test.setTimeout(70000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  // No answer at all: left open on purpose.
+  await context.route("https://slow.example/**", () => {});
+  await start(page, context, [{ name: "1080p (nzb)", title: "Film 1080p WEB-DL AAC", url: "https://slow.example/film.mkv" }]);
+  await expect(page.locator("#player")).toBeVisible({ timeout: 30000 });
+  const report = page.locator("[data-copy-loading-report]");
+  await expect(report).toBeHidden();
+  await expect(report).toBeVisible({ timeout: 15000 });
+  await page.screenshot({ path: "/tmp/loading-report.png" });
+  await report.tap();
+  await expect(report).toHaveText("Playback report copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Nuvio");
+  await context.unrouteAll({ behavior: "ignoreErrors" });
+});

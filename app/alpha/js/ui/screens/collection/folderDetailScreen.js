@@ -1,3 +1,4 @@
+import { mergeTileTabs } from "./tileTabs.js";
 import { isPressing } from "../../../core/input/pressGuard.js";
 import { Router } from "../../navigation/router.js";
 import { ScreenUtils } from "../../navigation/screen.js";
@@ -958,6 +959,8 @@ export const FolderDetailScreen = {
             hasMore: Boolean(restored.hasMore),
             page: Math.max(1, Number(restored.page || 1)),
             received: Number(restored.received || 0),
+            step: Number(restored.step || 0),
+            startsNext: Boolean(restored.startsNext),
             loading: false,
             error: String(restored.error || ""),
             restoreNeedsReload: Boolean(restored.restoreNeedsReload)
@@ -1051,7 +1054,7 @@ export const FolderDetailScreen = {
       Array.isArray(this.folder.sources) && this.folder.sources.length
         ? this.folder.sources
         : buildFallbackStreamingSources(this.folder);
-    const sourceTabs = folderSources.map((source, index) => ({
+    let sourceTabs = folderSources.map((source, index) => ({
       key: buildFolderSourceKey(source, index),
       label:
         source.provider === "tmdb"
@@ -1066,6 +1069,13 @@ export const FolderDetailScreen = {
       loading: false,
       error: ""
     }));
+    if (this.isDesktopBrowser && this.isTabbedGrid()) {
+      sourceTabs = mergeTileTabs(sourceTabs, {
+        typeOf: sourceType,
+        tileTitle: String(this.folder.title || ""),
+        labels: { movie: listText("tile_tab_films", "Films"), series: listText("tile_tab_series", "Series") }
+      });
+    }
     if (this.isDesktopBrowser) {
       sourceTabs.forEach((tab) => {
         tab.label = String(tab.label || "Catalog")
@@ -1155,8 +1165,24 @@ export const FolderDetailScreen = {
       this.render();
     }
     try {
-      const nextPage = append ? Math.max(1, Number(tab.page || 1) + 1) : 1;
-      const result = await fetchSourceItems(tab.source, nextPage, Number(tab.received || 0));
+      // A tab may hold several lists, one after the other (see tileTabs.js).
+      const sources = tab.sources || [tab.source];
+      let step = append ? Number(tab.step || 0) + (tab.startsNext ? 1 : 0) : 0;
+      let first = !append || Boolean(tab.startsNext);
+      let nextPage;
+      let result;
+      for (;;) {
+        nextPage = first ? 1 : Math.max(1, Number(tab.page || 1) + 1);
+        result = await fetchSourceItems(sources[step], nextPage, first ? 0 : Number(tab.received || 0)).catch((error) => {
+          // The next list of this tab may well answer.
+          if (step + 1 >= sources.length) throw error;
+          return { items: [] };
+        });
+        if (this.folder !== folder) return;
+        if (result.items?.length || step + 1 >= sources.length) break;
+        step += 1;
+        first = true;
+      }
       if (this.folder !== folder) return;
       const existing = append ? this.tabs[tabIndex].items || [] : [];
       const seen = new Set(existing.map((item) => `${item.type}:${item.id}`));
@@ -1168,12 +1194,18 @@ export const FolderDetailScreen = {
         seen.add(key);
         return true;
       });
+      // A page of the wider list can be all titles the picks already had.
+      const emptyPages = incoming.length ? 0 : Number(tab.emptyPages || 0) + 1;
+      const goesOn = Boolean(result.hasMore && (incoming.length || (step > 0 && emptyPages < 4)));
       this.tabs[tabIndex] = {
         ...this.tabs[tabIndex],
         items: append ? [...existing, ...incoming] : incoming,
-        hasMore: Boolean(result.hasMore && incoming.length),
+        step,
+        emptyPages,
+        startsNext: !goesOn && step + 1 < sources.length,
+        hasMore: goesOn || step + 1 < sources.length,
         page: Number(result.page || nextPage),
-        received: (append ? Number(tab.received || 0) : 0) + Number(result.received || 0),
+        received: (first ? 0 : Number(tab.received || 0)) + Number(result.received || 0),
         loading: false,
         error: ""
       };

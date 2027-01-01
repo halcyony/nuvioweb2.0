@@ -4497,6 +4497,7 @@ export const PlayerScreen = {
             <div class="player-loading-subtitle${loadingMeta.subtitle ? "" : " hidden"}">${escapeHtml(loadingMeta.subtitle || "")}</div>
             <div class="player-loading-status hidden"></div>
           </div>
+          ${Environment.isBrowser() ? `<button type="button" class="player-loading-report" data-copy-loading-report>${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button>` : ""}
         </div>
 
         <div id="playerBufferingSpinner" class="player-loading-spinner hidden" aria-hidden="true">
@@ -5767,6 +5768,7 @@ export const PlayerScreen = {
       ? {
           root: uiRoot,
           loadingOverlay: uiRoot.querySelector("#playerLoadingOverlay"),
+          loadingReport: uiRoot.querySelector("[data-copy-loading-report]"),
           bufferingSpinner: uiRoot.querySelector("#playerBufferingSpinner"),
           startupErrorOverlay: uiRoot.querySelector("#playerStartupErrorOverlay"),
           torrentOverlay: uiRoot.querySelector("#playerTorrentOverlay"),
@@ -5816,6 +5818,13 @@ export const PlayerScreen = {
           )
         }
       : null;
+    if (this.uiRefs?.loadingReport) {
+      this.uiRefs.loadingReport.onclick = async (event) => {
+        const button = event.currentTarget;
+        const copied = await this.copyCurrentPlaybackReport(event);
+        button.textContent = copied ? t("playback_report_copied", {}, "Playback report copied") : t("playback_report_copy_failed", {}, "Could not copy the playback report");
+      };
+    }
     this.lastUiTickState = {
       bufferedVisible: false,
       bufferedWidth: "",
@@ -9030,7 +9039,7 @@ export const PlayerScreen = {
       ["hlstrackschanged", onTrackListChanged],
       ["dashtrackschanged", onTrackListChanged],
       ["audiotrackschanged", onTrackListChanged],
-      ["embeddedsubtitleschanged", () => this.mergeEmbeddedSubtitleCandidates()]
+      ["embeddedsubtitleschanged", () => this.onEmbeddedSubtitlesChanged()]
     ];
 
     bindings.forEach(([eventName, handler]) => {
@@ -15390,8 +15399,10 @@ export const PlayerScreen = {
     try {
       await copyPlaybackReport(this.activePlaybackUrl, this.failedPlaybackReports);
       this.showAspectToast(t("playback_report_copied", {}, "Playback report copied"));
+      return true;
     } catch (_) {
       this.showAspectToast(t("playback_report_copy_failed", {}, "Could not copy the playback report"));
+      return false;
     }
   },
 
@@ -16760,7 +16771,15 @@ export const PlayerScreen = {
     if (refresh) this.refreshTrackDialogs();
   },
 
+  onEmbeddedSubtitlesChanged() {
+    this.mergeEmbeddedSubtitleCandidates();
+    // The player started the file anew: the reader behind the old feed is shut.
+    const feed = this.embeddedSubtitleFeed;
+    if (feed) this.startEmbeddedSubtitleFeed(feed.trackNode, feed.subtitle);
+  },
+
   startEmbeddedSubtitleFeed(trackNode, subtitle) {
+    const shown = this.embeddedSubtitleFeed?.trackNode === trackNode ? this.embeddedSubtitleFeed.shown : new Set();
     this.stopEmbeddedSubtitleFeed();
     const video = PlayerController.video;
     const loader =
@@ -16770,36 +16789,62 @@ export const PlayerScreen = {
     if (!video || !loader) return;
     const BEHIND_SECONDS = 5;
     const AHEAD_SECONDS = 120;
-    const feed = { loader, trackNode, from: Infinity, until: -Infinity, busy: false, controller: new AbortController() };
+    // A read without an answer must not end the subtitles for good.
+    const GIVE_UP_AFTER_MS = 30000;
+    const TRY_AGAIN_AFTER_MS = 3000;
+    const feed = { loader, demuxer: loader.demuxer, trackNode, subtitle, shown, from: Infinity, until: -Infinity, load: null, notBefore: 0 };
+    const addLines = (lines) => {
+      const textTrack = trackNode.track;
+      const Cue = globalThis.VTTCue || globalThis.TextTrackCue;
+      for (const line of lines) {
+        const key = `${line.start}|${line.end}|${line.text}`;
+        if (shown.has(key)) continue;
+        try {
+          textTrack?.addCue(new Cue(line.start, line.end, line.text));
+          shown.add(key);
+        } catch (_) {
+          // A malformed line is skipped, not fatal.
+        }
+      }
+      if (lines.length) this.refreshSubtitleCueStyles();
+    };
     const pump = async () => {
-      if (feed.busy || this.embeddedSubtitleFeed !== feed) return;
+      if (this.embeddedSubtitleFeed !== feed) return;
       // Loading the (empty) track's src clears its cues, so add none before it.
       if (trackNode.readyState !== 2) return;
       const time = Number(video.currentTime || 0);
-      if (time - BEHIND_SECONDS >= feed.from && time + 30 <= feed.until) return;
+      if (feed.load) {
+        // Still reading, but for a place the film has left.
+        if (time >= feed.load.from && time < feed.load.until) return;
+        feed.load.controller.abort();
+      } else if (Date.now() < feed.notBefore) return;
+      if (time - BEHIND_SECONDS >= feed.from && time + 30 <= feed.until) {
+        feed.load = null;
+        return;
+      }
       const from = Math.max(0, time - BEHIND_SECONDS);
       const until = time + AHEAD_SECONDS;
-      feed.busy = true;
+      const load = { from, until, controller: new AbortController() };
+      feed.load = load;
+      const timer = setTimeout(() => load.controller.abort(), GIVE_UP_AFTER_MS);
       try {
-        const lines = await loader.load(from, until, { signal: feed.controller.signal });
-        if (this.embeddedSubtitleFeed !== feed) return;
-        const textTrack = trackNode.track;
-        const Cue = globalThis.VTTCue || globalThis.TextTrackCue;
-        lines.forEach((line) => {
-          try {
-            textTrack?.addCue(new Cue(line.start, line.end, line.text));
-          } catch (_) {
-            // A malformed line is skipped, not fatal.
+        await loader.load(from, until, {
+          near: time,
+          signal: load.controller.signal,
+          onLines: (lines) => {
+            if (this.embeddedSubtitleFeed === feed) addLines(lines);
           }
         });
+        if (this.embeddedSubtitleFeed !== feed || feed.load !== load) return;
         const joins = from <= feed.until && until >= feed.from;
         feed.from = joins ? Math.min(feed.from, from) : from;
         feed.until = joins ? Math.max(feed.until, until) : until;
-        if (lines.length) this.refreshSubtitleCueStyles();
       } catch (error) {
-        if (!feed.controller.signal.aborted) console.warn("Embedded subtitle lines failed to load", error);
+        if (feed.load === load) feed.notBefore = Date.now() + TRY_AGAIN_AFTER_MS;
+        if (!load.controller.signal.aborted) console.warn("Embedded subtitle lines failed to load", error);
       } finally {
-        feed.busy = false;
+        clearTimeout(timer);
+        if (feed.load === load) feed.load = null;
       }
     };
     feed.onTime = () => void pump();
@@ -16815,7 +16860,7 @@ export const PlayerScreen = {
     const feed = this.embeddedSubtitleFeed;
     this.embeddedSubtitleFeed = null;
     if (!feed) return;
-    feed.controller.abort();
+    feed.load?.controller.abort();
     feed.video?.removeEventListener("timeupdate", feed.onTime);
     feed.video?.removeEventListener("seeked", feed.onTime);
   },

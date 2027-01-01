@@ -1,3 +1,4 @@
+import { rememberMetas } from "./knownMetas.js";
 import { safeApiCall } from "../../core/network/safeApiCall.js";
 import { CatalogApi } from "../remote/api/catalogApi.js";
 import { addonRepository } from "./addonRepository.js";
@@ -78,6 +79,8 @@ class CatalogRepository {
             addonName,
             catalogType: type
           }));
+
+        rememberMetas(items);
 
         const row = {
           addonId,

@@ -457,6 +457,9 @@ export const PlayerController = {
       const failedAt = this.getCurrentTimeSeconds();
       state.session.destroy();
       state.session = null;
+      // The one that could not be switched to is not tried again.
+      state.activeIndex = null;
+      state.wantedIndex = null;
       if (error) {
         this.startRemuxPlayback(state.url, { mimeType: state.mimeType, startTime: failedAt, restarts: 1 });
       }
@@ -1088,8 +1091,12 @@ export const PlayerController = {
 
   /** Plays an MKV inside the page: read, repackaged and fed to the browser. */
   startRemuxPlayback(url, { mimeType = null, playToken = null, startTime = 0, restarts = 0, waits = 0 } = {}) {
+    // A new start of the same file keeps the sound that was picked. After two
+    // that failed it is left out, in case the sound is the trouble.
+    const before = this.remuxAudio?.fromStart && this.remuxAudio.url === url && restarts < 3 ? this.remuxAudio : null;
+    const wantedIndex = before?.activeIndex ?? before?.wantedIndex ?? null;
     this.teardownRemuxAudio();
-    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, fromStart: true, startTime, abortController: new AbortController() };
+    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, wantedIndex, fromStart: true, startTime, abortController: new AbortController() };
     this.remuxAudio = state;
     this.playbackEngine = "remux";
     const current = () => this.remuxAudio === state && (playToken === null || this.isPlaybackRequestActive(playToken, url));
@@ -1126,12 +1133,12 @@ export const PlayerController = {
         this.noteEmbeddedSubtitles(state, probe.demuxer);
         state.probe = probe;
         state.status = "ready";
-        state.activeIndex = probe.startIndex;
+        state.activeIndex = probe.audioTracks[wantedIndex]?.playable ? wantedIndex : probe.startIndex;
         const session = new state.module.RemuxSession({
           video: this.video,
           demuxer: probe.demuxer,
           videoTrack: probe.videoTrack,
-          audioTrack: probe.audioTracks[probe.startIndex].track,
+          audioTrack: probe.audioTracks[state.activeIndex].track,
           onFatal: (error) => {
             if (!current() || state.session !== session) return;
             if (this.beginPlaybackRecovery()?.aborted) return;

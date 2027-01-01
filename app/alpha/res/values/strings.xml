@@ -1804,6 +1804,8 @@
     <string name="stream_last_used">Last used</string>
     <string name="list_order_label">Order of titles</string>
     <string name="list_order_suggested">Suggested</string>
+    <string name="tile_tab_films">Films</string>
+    <string name="tile_tab_series">Series</string>
     <string name="list_order_rating">Top rated</string>
     <string name="list_order_newest">Newest</string>
     <string name="list_order_title">A–Z</string>
