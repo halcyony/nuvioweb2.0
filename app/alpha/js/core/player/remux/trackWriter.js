@@ -61,7 +61,11 @@ export function createTrackWriter(track, { container }) {
       bytes: createMediaSegment({ sequenceNumber: sequence++, baseMediaDecodeTime: samples[0].dts, samples }),
       firstDts: samples[0].dts,
       lastDts: samples[samples.length - 1].dts,
-      timescale
+      timescale,
+      // When the pictures are shown that decoding can start from, in seconds.
+      keyTimes: track.kind === "video"
+        ? samples.filter((sample) => sample.sync).map((sample) => (sample.dts + (sample.compositionOffset || 0) - (shiftUnits || 0)) / timescale)
+        : []
     });
     return segments;
   };

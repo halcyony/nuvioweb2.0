@@ -12,6 +12,7 @@ These are short (6 s, 320x180, 10 fps) files with one video track and one or mor
 | `ac3-only.mkv` | H.264 High, B-frames | AC-3 660 Hz `deu` "Deutsch AC-3" only |
 | `dts-truehd.mkv` | the picture of `ac3-only.mkv` | TrueHD 5.1 `eng` with a 550 Hz tone in the centre channel only (first, default); DTS 5.1 `fra` with 770 Hz in the centre channel only |
 | `truehd-first.mkv` | the picture of `ac3-only.mkv` | TrueHD 5.1 `eng`, 550 Hz in the centre (first, default); AAC stereo `eng` 770 Hz |
+| `long-gaps.mkv` | H.264 High 160x90, 12 fps, 60 s, a key picture only at 0, 1.25, 11.5, 13, 24, 34.5, 45 and 55 s, as re-encoded films have them | AAC 440 Hz `eng`; AAC 880 Hz `fra` |
 | `subtitles.mkv` | H.264 High, B-frames | AAC 440 Hz `eng` "English"; subtitles: SRT `eng` "English" ("English line 0" to "English line 5") and ASS `spa` "Español" ("Línea N en español", in italics), one line per second, indexed in the Cues by FFmpeg |
 
 These files are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). No third-party film, music, artwork or stream is used. Generator source follows the repository license.
@@ -31,5 +32,7 @@ ffmpeg -i ac3-only.mkv -f lavfi -i "sine=f=550:d=6:r=48000,volume=3.2" -f lavfi 
   -filter_complex "[1:a]pan=5.1(side)|FC=c0,aformat=sample_fmts=s32[a];[2:a]pan=5.1(side)|FC=c0,aformat=sample_fmts=s32[b]" \
   -map 0:v -map "[a]" -map "[b]" -c:v copy -c:a:0 truehd -c:a:1 dca -b:a:1 768k -strict -2 dts-truehd.mkv
 ```
+
+`long-gaps.mkv` comes from the ffmpeg command line too: `testsrc2=s=160x90:r=12:d=60` with two `sine` sources, `-c:v libx264 -profile:v high -pix_fmt yuv420p -preset veryfast -crf 40 -g 1000 -sc_threshold 0 -force_key_frames "0,1.25,11.5,13,24,34.5,45,55" -c:a aac -b:a 48k`.
 
 Encoder output differs between FFmpeg builds, and Matroska files get a new random segment UID on every run, so CI uses the committed files. When adding a file, generate only that file by name, so the existing ones and their provenance entries stay as committed. [provenance.json](provenance.json) records the PyAV/libavformat versions, sizes and SHA-256 hashes.

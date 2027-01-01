@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -39,7 +43,16 @@ async function loadStreamScreen() {
       }
     ]
   });
-  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString("base64")}`);
+  // A file, not a data: address: every line of a stack trace would repeat the
+  // whole bundle, megabytes each, and GitHub's log took minutes for it.
+  const folder = await mkdtemp(join(tmpdir(), "stream-screen-"));
+  const file = join(folder, "bundle.mjs");
+  await writeFile(file, result.outputFiles[0].contents);
+  try {
+    return await import(pathToFileURL(file).href);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 }
 
 test("StreamScreen mounts its browser route before loading sources", async () => {

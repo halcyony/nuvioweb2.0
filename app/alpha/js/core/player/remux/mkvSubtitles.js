@@ -22,6 +22,7 @@ const BLOCK_READ_BYTES = 4096;
 // Blocks closer than this inside one cluster come in one read.
 const MERGE_GAP_BYTES = 64 * 1024;
 const DEFAULT_LINE_SECONDS = 4;
+const READS_AT_ONCE = 3;
 
 /** Subtitle tracks this module can show: text codecs with indexed blocks. */
 export function listTextSubtitleTracks(demuxer) {
@@ -125,7 +126,8 @@ function readBlockElement(bytes, at) {
 
 /**
  * Loads one embedded text track's lines lazily. `load(from, to)` resolves the
- * lines that start in [from, to) and weren't returned before.
+ * lines that start in [from, to) and weren't returned before. `onLines` gets
+ * them as they come, the nearest to `near` first.
  */
 export function createEmbeddedSubtitleLoader(demuxer, trackNumber) {
   const track = demuxer.tracks.find((candidate) => candidate.number === trackNumber);
@@ -185,10 +187,11 @@ export function createEmbeddedSubtitleLoader(demuxer, trackNumber) {
   }
 
   return {
+    demuxer,
     trackNumber,
     codec,
     lineCount: index.length,
-    async load(fromSeconds, toSeconds, { signal } = {}) {
+    async load(fromSeconds, toSeconds, { signal, near = fromSeconds, onLines = () => {} } = {}) {
       const wanted = index.filter(
         (entry) =>
           entry.start + (entry.duration || DEFAULT_LINE_SECONDS) >= fromSeconds &&
@@ -207,11 +210,24 @@ export function createEmbeddedSubtitleLoader(demuxer, trackNumber) {
         }
       }
       const lines = [];
-      for (const group of groups) {
-        signal?.throwIfAborted?.();
-        lines.push(...(await readGroup(group, signal)));
-        group.forEach((entry) => done.add(`${entry.cluster}:${entry.relative}`));
-      }
+      // What is on screen now, then what comes, then what was.
+      const place = (group) => {
+        const last = group[group.length - 1];
+        const over = last.start + (last.duration || DEFAULT_LINE_SECONDS) < near;
+        return over ? 1e9 - last.start : group[0].start;
+      };
+      groups.sort((a, b) => place(a) - place(b));
+      const next = async () => {
+        for (let group = groups.shift(); group; group = groups.shift()) {
+          signal?.throwIfAborted?.();
+          const read = await readGroup(group, signal);
+          signal?.throwIfAborted?.();
+          group.forEach((entry) => done.add(`${entry.cluster}:${entry.relative}`));
+          lines.push(...read);
+          if (read.length) onLines(read);
+        }
+      };
+      await Promise.all(Array.from({ length: READS_AT_ONCE }, next));
       return lines.sort((a, b) => a.start - b.start);
     }
   };
