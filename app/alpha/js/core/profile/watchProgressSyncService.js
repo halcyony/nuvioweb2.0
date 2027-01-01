@@ -60,6 +60,7 @@ const PULL_TIMEOUT_MS = 20000;
 const PULL_RETRY_DELAYS_MS = [5000, 20000, 60000, 180000];
 let pullRetries = 0;
 let pullRetryTimer = null;
+let pullRetryScope = "";
 
 function forgetPullRetries() {
   clearTimeout(pullRetryTimer);
@@ -70,6 +71,10 @@ function forgetPullRetries() {
 function notePullFailed(error, { sessionGeneration, profileId }) {
   const reason = error?.status ? `HTTP ${error.status}` : error?.name === "TimeoutError" ? "no answer" : "no connection";
   setWatchProgressPullState({ status: "failed", reason, rows: 0, kept: 0 });
+  // Another profile or account has tries of its own.
+  const scope = `${sessionGeneration}:${profileId}`;
+  if (pullRetryScope !== scope) forgetPullRetries();
+  pullRetryScope = scope;
   if (pullRetryTimer || pullRetries >= PULL_RETRY_DELAYS_MS.length) return;
   pullRetryTimer = setTimeout(() => {
     pullRetryTimer = null;
