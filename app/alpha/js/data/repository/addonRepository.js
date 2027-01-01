@@ -14,7 +14,20 @@ const PROFILE_SCOPED_VERSION = 1;
 const MANIFEST_SUFFIX = "/manifest.json";
 export const DEFAULT_ADDON_URLS = ["https://v3-cinemeta.strem.io", "https://opensubtitles-v3.strem.io"];
 
-export class AddonRepository {
+export // How long the list of add-ons waits for one of them, and when a single
+// question counts as unanswered.
+const ADDON_WAIT_MS = 5000;
+const ADDON_GIVE_UP_MS = 20000;
+
+function answerWithin(ms, answer) {
+  let timer;
+  const silence = new Promise((resolve) => {
+    timer = setTimeout(resolve, ms, { status: "error", message: "timeout", code: null });
+  });
+  return Promise.race([answer, silence]).finally(() => clearTimeout(timer));
+}
+
+class AddonRepository {
   constructor() {
     this.manifestCache = new Map();
     this.manifestErrorCache = new Map();
@@ -367,7 +380,7 @@ export class AddonRepository {
     }
 
     const request = (async () => {
-      const result = await safeApiCall(() => AddonApi.getManifest(manifestUrl));
+      const result = await answerWithin(ADDON_GIVE_UP_MS, safeApiCall(() => AddonApi.getManifest(manifestUrl)));
       if (result.status === "success") {
         let addon;
         try {
@@ -483,10 +496,12 @@ export class AddonRepository {
     const request = (async () => {
       const fetched = await Promise.all(
         urls.map((url) =>
-          this.fetchAddon(url, {
+          // One that stays silent must not hold up the others, and with them
+          // the whole app. Home asks it again and takes it in when it answers.
+          answerWithin(ADDON_WAIT_MS, this.fetchAddon(url, {
             force,
             preferCache: !force
-          })
+          }))
         )
       );
 
