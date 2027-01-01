@@ -330,9 +330,11 @@ test("a copy that breaks halfway gives way to the next one at the same place, an
   broken = true;
   await expect.poll(() => asked.includes("second"), { timeout: 40000 }).toBe(true);
   // Moving again: the first moment that counts is already past where it stopped.
-  const resumedAt = await page.locator("#videoPlayer").evaluate((video) => new Promise((resolve) => {
+  // Another copy can come with a new video element, so it is looked up each time.
+  const resumedAt = await page.evaluate(() => new Promise((resolve) => {
     let last = -1;
     const timer = setInterval(() => {
+      const video = document.getElementById("videoPlayer");
       if (!video.paused && video.readyState >= 3 && last > 0.2 && video.currentTime > last) { clearInterval(timer); resolve(video.currentTime); }
       last = video.currentTime;
     }, 100);
