@@ -1097,19 +1097,19 @@ export const PlayerController = {
     const before = this.remuxAudio?.fromStart && this.remuxAudio.url === url && restarts < 3 ? this.remuxAudio : null;
     const wantedIndex = before?.activeIndex ?? before?.wantedIndex ?? null;
     this.teardownRemuxAudio();
-    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, wantedIndex, fromStart: true, startTime, abortController: new AbortController() };
+    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, wantedIndex, fromStart: true, startTime, held, abortController: new AbortController() };
     this.remuxAudio = state;
     this.playbackEngine = "remux";
     // While a new start waits for the connection, the film in hand still plays:
     // the viewer may jump or pause in it. Once the picture is handed to the new
-    // start, the browser sets it to the beginning and to paused by itself.
-    let handed = held !== null;
-    const isHeld = () => handed ? Boolean(held) : restarts > 0 && Number(this.video?.readyState || 0) > 0 && Boolean(this.video.paused);
+    // start, the browser sets it to the beginning and to paused by itself: from
+    // then until it runs, `held` says what the viewer wants.
+    const isHeld = () => state.held !== null ? state.held : restarts > 0 && Number(this.video?.readyState || 0) > 0 && Boolean(this.video.paused);
     const place = () => {
       const shown = Number(this.video?.readyState || 0) > 0 ? this.getCurrentTimeSeconds() : 0;
-      return restarts > 0 && (shown > 0 || (!handed && Number(this.video?.readyState || 0) > 0)) ? shown : state.startTime;
+      return restarts > 0 && (shown > 0 || (state.held === null && Number(this.video?.readyState || 0) > 0)) ? shown : state.startTime;
     };
-    const again = (options) => this.startRemuxPlayback(url, { mimeType, playToken, startTime: place(), held: handed ? held : null, ...options });
+    const again = (options) => this.startRemuxPlayback(url, { mimeType, playToken, startTime: place(), held: state.held, ...options });
     const current = () => this.remuxAudio === state && (playToken === null || this.isPlaybackRequestActive(playToken, url));
     const plainFile = () => {
       this.remuxAudio = null;
@@ -1184,16 +1184,15 @@ export const PlayerController = {
           destroy();
         };
         this.emitVideoEvent("audiotrackschanged", { playbackEngine: "remux" });
-        held = isHeld();
+        const wantsPause = isHeld();
         state.startTime = place();
-        handed = true;
+        state.held = wantsPause;
         // The picture starts by itself otherwise, as it does for a new film.
-        if (held) this.video.autoplay = false;
+        if (state.held) this.video.autoplay = false;
         return session.start({ startTime: state.startTime }).then(() => {
           if (!current()) return;
-          const wasHeld = held;
-          handed = false;
-          held = null;
+          const wasHeld = state.held;
+          state.held = null;
           if (wasHeld) this.finishPlaybackRecovery();
           else this.attemptBrowserVideoPlay({ warningLabel: "Playback start rejected", playToken });
         });
@@ -2349,6 +2348,7 @@ export const PlayerController = {
     this.setPlaybackRecoveryPaused(true);
     // Paused before the film was let go: the opening gate must not start it.
     if (this.startupAudioGateActive) this.playbackStartPaused = true;
+    if (typeof this.remuxAudio?.held === "boolean") this.remuxAudio.held = true;
     this.video.pause();
     this.stopProgressSaveTimer();
     this.flushCurrentProgress({ forceCloudSync: true });
@@ -2358,6 +2358,8 @@ export const PlayerController = {
 
   resume() {
     if (!this.video) return;
+
+    if (typeof this.remuxAudio?.held === "boolean") this.remuxAudio.held = false;
 
     const startWasHeld = this.playbackStartPaused;
     this.playbackStartPaused = false;
