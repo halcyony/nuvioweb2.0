@@ -250,6 +250,11 @@ export async function openHttpSource(
             readAddress = attempt >= 2 ? url : address;
             heard();
             result = await request(from, to - 1, both.signal, "GET", readAddress);
+            if (readAddress !== url && [401, 403, 404, 410].includes(result.status)) {
+              // The redirect target has expired: ask the original link again.
+              heard();
+              result = await request(from, to - 1, both.signal, "GET", address === readAddress ? url : address);
+            }
             heard();
             if (result.status >= 500 || result.status === 429) throw new Error(`Range read failed with HTTP ${result.status}`);
             bytes = result.status === 206 ? await readRangeBody(result, to - from, (bytesPerMs) => { stats.bytesPerMs = bytesPerMs; }, heard) : null;
@@ -269,14 +274,9 @@ export async function openHttpSource(
             both.dispose();
           }
         }
-        if (readAddress !== url && [401, 403, 404, 410].includes(result.status)) {
-          // The redirect target has expired: ask the original link again.
-          result = await request(from, to - 1, signal, "GET", address === readAddress ? url : address);
-        }
         if (result.status !== 206) {
           throw new Error(`Range read failed with HTTP ${result.status}`);
         }
-        bytes ||= await readRangeBody(result, to - from);
         // The link may lead to another copy by now. Parts of two films make no
         // film: a new start opens the new one.
         const total = parseTotalSize(result.headers.get("content-range"));

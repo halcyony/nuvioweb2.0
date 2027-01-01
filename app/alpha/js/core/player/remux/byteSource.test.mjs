@@ -305,3 +305,19 @@ test("silence to the end is a failure, not a cancellation", async () => {
   });
   await assert.rejects(source.read(150000, 150010), (error) => error.name !== "AbortError" && /does not answer/.test(error.message));
 });
+
+test("a link that goes silent after its target has expired is asked again", async () => {
+  const direct = "https://b.example/f.mkv";
+  let expired = false;
+  let silent = 1;
+  const { fetchImpl } = server({ redirectTo: direct, fail: (_, url) => (expired && url === direct ? 403 : null) });
+  const source = await openHttpSource("https://a.example/play", {
+    retryDelaysMs: quick,
+    silenceMs: 20,
+    fetchImpl: (url, init) => expired && url !== direct && silent-- > 0
+      ? new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }))
+      : fetchImpl(url, init)
+  });
+  expired = true;
+  assert.deepEqual(await source.read(150000, 150010), FILE.slice(150000, 150010));
+});
