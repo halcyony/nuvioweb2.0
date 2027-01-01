@@ -71,6 +71,8 @@ test.describe("on a phone", () => {
     // Opening a title and coming back keeps the order.
     await cards(page).nth(1).tap();
     await expect(page.locator("#detail")).toBeVisible();
+    // Visible comes a moment before the page counts as opened.
+    await expect.poll(() => page.evaluate(() => window.__NUVIO_CURRENT_ROUTE__ === "detail" && history.state?.route === "detail")).toBe(true);
     await page.goBack();
     await expect(page.locator("#folderDetail")).toBeVisible();
     await expect.poll(async () => (await names(page))[0]).toBe(films.at(-1).name);

@@ -1355,7 +1355,7 @@ export const FolderDetailScreen = {
     }
     const scrolled = (this.container?.scrollTop || 0) + (this.container?.querySelector(".seeall-shell")?.scrollTop || 0);
     // Someone already reading down the list keeps what is in front of them.
-    if (this.folder === folder && scrolled < 80 && this.getSelectedTab()?.items?.length !== before) this.render();
+    if (this.folder === folder && scrolled < 80 && this.getSelectedTab()?.items?.length !== before) this.scheduleRender();
   },
 
   getSelectedTab() {
