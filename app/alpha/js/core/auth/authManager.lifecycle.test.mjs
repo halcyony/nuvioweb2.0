@@ -424,3 +424,74 @@ test("a silent refresh releases startup and a late rejection clears the cached a
     assert.equal(globalThis.localStorage.getItem("savedLibraryItems"), null);
   });
 });
+
+test("startup immediately retries the owner lookup after another tab rotates the token", async () => {
+  const original = token("account-a");
+  const rotated = token("account-a", 7200);
+  const requests = [];
+  await withSession({ access_token: original, nuvioAccountOwnerMarker: "owner-a" }, async (_url, options) => {
+    requests.push(options.headers.Authorization);
+    SessionStore.accessToken = rotated;
+    return json("owner-a");
+  }, async () => {
+    await AuthManager.bootstrap();
+    assert.deepEqual(requests, [`Bearer ${original}`, `Bearer ${rotated}`]);
+    assert.equal(AuthManager.getAuthState(), AuthState.AUTHENTICATED);
+    assert.equal(AuthManager.isUsingCachedOwner, false);
+  });
+});
+
+for (const [name, reply] of [
+  ["HTTP 404", () => json({ message: "missing endpoint" }, 404)],
+  ["HTML with HTTP 200", () => new Response("<html>Sign in to Wi-Fi</html>", { headers: { "Content-Type": "text/html" } })]
+]) {
+  test(`a late ${name} owner reply does not erase the session`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const response = deferred();
+    const access = token("account-a");
+    const library = '[{"contentId":"private-a"}]';
+    await withSession({
+      access_token: access, refresh_token: "refresh-a", nuvioAccountOwnerMarker: "owner-a", savedLibraryItems: library
+    }, () => response.promise, async () => {
+      const bootstrap = AuthManager.bootstrap();
+      t.mock.timers.tick(5000);
+      await bootstrap;
+      assert.equal(AuthManager.getAuthState(), AuthState.AUTHENTICATED);
+
+      response.resolve(reply());
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(SessionStore.accessToken, access);
+      assert.equal(SessionStore.refreshToken, "refresh-a");
+      assert.equal(globalThis.localStorage.getItem("savedLibraryItems"), library);
+      assert.equal(AuthManager.getAuthState(), AuthState.AUTHENTICATED);
+      assert.ok(AuthManager.sessionRetryTimer);
+    });
+  });
+}
+
+test("a running cached account is reset when another tab already stored the new owner marker", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const response = deferred();
+  const accepted = deferred();
+  await withSession({
+    access_token: token("account-a"), nuvioAccountOwnerMarker: "owner-a",
+    activeProfileId: '"1"', savedLibraryItems: '[{"contentId":"private-a"}]'
+  }, () => response.promise, async () => {
+    const generation = AuthManager.getSessionGeneration();
+    AuthManager.subscribe((state, detail) => {
+      if (state === AuthState.AUTHENTICATED && !AuthManager.isUsingCachedOwner) accepted.resolve(detail);
+    });
+    const bootstrap = AuthManager.bootstrap();
+    t.mock.timers.tick(5000);
+    await bootstrap;
+    assert.equal(AuthManager.isUsingCachedOwner, true);
+
+    globalThis.localStorage.setItem("nuvioAccountOwnerMarker", "owner-b");
+    response.resolve(json("owner-b"));
+    await accepted.promise;
+    assert.equal(await AuthManager.getEffectiveUserId(), "owner-b");
+    assert.equal(AuthManager.getSessionGeneration(), generation + 1);
+    assert.equal(globalThis.localStorage.getItem("activeProfileId"), null);
+    assert.equal(globalThis.localStorage.getItem("savedLibraryItems"), null);
+  });
+});

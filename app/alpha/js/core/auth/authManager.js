@@ -27,14 +27,6 @@ function isTransientNetworkError(error) {
   );
 }
 
-// The server could not answer (outage, rate limit or no network). That says
-// nothing about whether the session is still valid.
-function isServerUnavailable(error) {
-  const status = Number(error?.status || 0);
-  if (status > 0) return status >= 500 || status === 429;
-  return isTransientNetworkError(error);
-}
-
 function getStoredAccountOwnerMarker() {
   try {
     return String(globalThis.localStorage?.getItem(ACCOUNT_OWNER_MARKER_KEY) || "").trim();
@@ -133,16 +125,16 @@ class AuthManagerClass {
     } catch (error) {
       if (!isCurrent()) return;
       console.warn(`[Auth] bootstrap could not confirm the account (${error?.status || "no status"})`);
-      if (error.code === "STALE_OWNER_RESPONSE") {
-        this.scheduleSessionRetry();
+      if (error?.status === 403 && !this.isUsingCachedOwner) {
+        this.setState(AuthState.SIGNED_OUT);
         return;
       }
-      if (isServerUnavailable(error)) {
-        this.scheduleSessionRetry();
-        if (resume()) return;
+      // An absent endpoint or a captive portal can answer without verifying
+      // the session. Keep the existing data and try again.
+      this.scheduleSessionRetry();
+      if (!resume() && !this.isUsingCachedOwner && this.state !== AuthState.SIGNED_OUT) {
+        this.setState(AuthState.SIGNED_OUT);
       }
-      if (this.isUsingCachedOwner) await this.signOut();
-      else if (this.state !== AuthState.SIGNED_OUT) this.setState(AuthState.SIGNED_OUT);
     }
   }
 
@@ -340,7 +332,17 @@ class AuthManagerClass {
     if (!this.isUsingCachedOwner) this.cachedEffectiveUserId = null;
     const lookup = (signal) =>
       this.getEffectiveUserId({ assertCurrent: checkAuthAttempt, cacheResult: false, signal });
-    const ownerId = verifyOwner ? await withRequestTimeout(lookup) : await lookup(signal);
+    const ownerId = verifyOwner ? await withRequestTimeout(async (signal) => {
+      try {
+        return await lookup(signal);
+      } catch (error) {
+        if (error?.code !== "STALE_OWNER_RESPONSE") throw error;
+        // A concurrent token rotation supersedes the reply, so use the new
+        // token within the same verification deadline.
+        checkAuthAttempt();
+        return lookup(signal);
+      }
+    }) : await lookup(signal);
     checkAuthAttempt();
     if (!ownerId) {
       throw new Error("Missing valid sync owner");
@@ -352,7 +354,7 @@ class AuthManagerClass {
     // A missing marker is treated conservatively during migration: account
     // state is cleared once, then rehydrated from the authenticated owner.
     let sessionGeneration = this.sessionGeneration;
-    if (!previousOwner || previousOwner !== ownerId) {
+    if (previousOwner !== ownerId || (resumedOwner && resumedOwner !== ownerId)) {
       this.sessionGeneration += 1;
       sessionGeneration = this.sessionGeneration;
       checkAuthAttempt();

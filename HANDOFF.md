@@ -1,3 +1,5 @@
 - `gpt/silent-account` bounds owner, profile, PIN, and add-on startup reads. Cached Home stays local until owner verification succeeds.
 - Next, review the auth and PIN boundaries and check the PR's required CI before merging into `custom/setup`.
 - Live account-server timing and behavior on physical devices are still unverified.
+- PR #68 review follow-up keeps legacy PIN lists usable, handles rotated tokens and ambiguous owner replies, resets an already-open old account, and flushes progress and refreshes PINs after verification.
+- Base merged at `aef8f20f`. Next, verify the PR's signed-in browser and CI results. Live account behavior remains unverified.

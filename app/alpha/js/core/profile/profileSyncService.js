@@ -16,6 +16,7 @@ const DELETE_PROFILE_DATA_RPC = "sync_delete_profile_data";
 const PROFILE_LOCK_STATE_KEY = "profileLockStates";
 let profilesReadGeneration = null;
 let profileLockReadVersion = 0;
+let lastVerifiedPin;
 
 function shouldTryLegacyTable(error) {
   if (!error) {
@@ -257,9 +258,14 @@ export const ProfileSyncService = {
   // The last answer is kept, so a failed pull leaves the locks standing. A
   // locked profile still cannot be entered offline, because verification needs
   // the server -- it now says so instead of letting the profile through.
-  readCachedProfileLockStates() {
+  readCachedProfileLockStates({ fallback = {} } = {}) {
     const cached = LocalStore.get(PROFILE_LOCK_STATE_KEY, null);
-    return cached && typeof cached === "object" && !Array.isArray(cached) ? cached : {};
+    return cached && typeof cached === "object" && !Array.isArray(cached) ? cached : fallback;
+  },
+
+  hasVerifiedProfilePin(profileId) {
+    return lastVerifiedPin?.profileId === String(profileId) &&
+      AuthManager.isSessionCurrent(lastVerifiedPin.generation);
   },
 
   // Set and cleared locks have to reach the cache as well, or a PIN added and
@@ -374,8 +380,10 @@ export const ProfileSyncService = {
       );
       if (!AuthManager.isSessionCurrent(generation)) return null;
       const payload = Array.isArray(response) ? response[0] || {} : response || {};
+      const unlocked = Boolean(payload?.unlocked);
+      if (unlocked) lastVerifiedPin = { profileId: String(profileId), generation };
       return {
-        unlocked: Boolean(payload?.unlocked),
+        unlocked,
         retryAfterSeconds: Math.max(
           0,
           Number(payload?.retry_after_seconds ?? payload?.retryAfterSeconds ?? 0) || 0

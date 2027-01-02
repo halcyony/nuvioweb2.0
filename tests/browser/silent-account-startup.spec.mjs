@@ -114,3 +114,33 @@ test("a new device shows its account rows within 40s after a silent add-on read"
   await expect(ownRow(page)).toBeVisible({ timeout: 40000 });
   expect(reads).toBeGreaterThan(1);
 });
+
+for (const [label, cachedLocks] of [["empty", {}], ["partial", { 2: true }]]) {
+  test(`a returning device can open an unlocked profile with a legacy PIN list that is ${label}`, async ({ context, page }) => {
+    await installAccount(context);
+    await visitHome(page);
+    await page.evaluate((locks) => localStorage.setItem("profileLockStates", JSON.stringify(locks)), cachedLocks);
+    await context.route(rpc("sync_pull_profile_locks"), (route) => route.abort("internetdisconnected"));
+    await page.reload({ waitUntil: "commit" });
+    await expect(ownRow(page)).toBeVisible({ timeout: 8000 });
+  });
+}
+
+test("late owner verification checks PINs and locks a profile opened with stale PIN information", async ({ context, page }) => {
+  const account = await installAccount(context);
+  await visitHome(page);
+  account.store.set("profile-locks", [{ profile_index: 1, pin_enabled: true }]);
+  const { promise: answer, resolve: release } = Promise.withResolvers();
+  await context.route(rpc("get_sync_owner"), async (route) => {
+    await answer;
+    await route.fallback();
+  });
+  try {
+    await page.reload({ waitUntil: "commit" });
+    await expect(ownRow(page)).toBeVisible({ timeout: 12000 });
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("textbox", { name: "4-digit PIN" })).toBeVisible();
+  await expect(ownRow(page)).toBeHidden();
+});

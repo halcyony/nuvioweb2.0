@@ -431,9 +431,8 @@ export const ProfileSelectionScreen = {
       ? null
       : (await Promise.all([ProfileSyncService.pull(), ProfileSyncService.pullProfileLockStates({ requireFresh: true })]))[1];
     this.profilePinEnabled = freshPins ?? (skipInitialProfileSync
-      ? params?.profilePinEnabled || {}
-      : ProfileSyncService.readCachedProfileLockStates());
-    this.pinListFresh = freshPins !== null || Boolean(params?.pinListFresh);
+      ? params?.profilePinEnabled ?? null
+      : ProfileSyncService.readCachedProfileLockStates({ fallback: null }));
     // A phone that was used before knows its profiles, also without internet.
     this.profilesUnavailable = AuthManager.isAuthenticated && !ProfileSyncService.hasReadProfiles() && !ProfileManager.hasEverSelectedProfile();
     this.profiles = this.profilesUnavailable ? [] : await ProfileManager.getProfiles();
@@ -445,8 +444,8 @@ export const ProfileSelectionScreen = {
     this.render();
     if (this.profilesUnavailable) return;
     this.warmProfileAvatars();
-    const restartProfile = this.getProfileById(params?.restartProfileId);
-    if (restartProfile && this.isProfilePinEnabled(restartProfile.id)) this.openPinOverlay("unlock", restartProfile);
+    const lockedProfile = this.getProfileById(params?.unlockProfileId ?? params?.restartProfileId);
+    if (lockedProfile && this.isProfilePinEnabled(lockedProfile.id)) this.openPinOverlay("unlock", lockedProfile);
   },
 
   warmProfileAvatars() {
@@ -482,8 +481,20 @@ export const ProfileSelectionScreen = {
     return Array.isArray(this.profiles) ? this.profiles : [];
   },
 
+  applyStartupProfileState({ profiles, pins }) {
+    if (pins) this.profilePinEnabled = pins;
+    if (this.editorState || this.isActivatingProfile) return;
+    if (profiles) {
+      this.profiles = profiles;
+      this.profilesUnavailable = false;
+      this.warmProfileAvatars();
+    }
+    if (profiles || pins) this.render();
+  },
+
   async refreshProfilePinStates() {
-    this.profilePinEnabled = await ProfileSyncService.pullProfileLockStates();
+    const fresh = await ProfileSyncService.pullProfileLockStates({ requireFresh: true });
+    this.profilePinEnabled = fresh ?? ProfileSyncService.readCachedProfileLockStates({ fallback: null });
   },
 
   isProfilePinEnabled(profileId) {
@@ -658,7 +669,7 @@ export const ProfileSelectionScreen = {
       retry.disabled = true;
       const [profiles, pins] = await Promise.all([
         ProfileSyncService.pull(),
-        ProfileSyncService.pullProfileLockStates()
+        ProfileSyncService.pullProfileLockStates({ requireFresh: true })
       ]);
       if (!retry.isConnected) return;
       if (profiles === null) {
@@ -666,7 +677,7 @@ export const ProfileSelectionScreen = {
         retry.focus();
         return;
       }
-      this.profilePinEnabled = pins;
+      this.profilePinEnabled = pins ?? ProfileSyncService.readCachedProfileLockStates({ fallback: null });
       this.profiles = await ProfileManager.getProfiles();
       if (!retry.isConnected) return;
       this.profilesUnavailable = false;
@@ -2559,8 +2570,8 @@ export const ProfileSelectionScreen = {
       return;
     }
 
-    if (AuthManager.isAuthenticated && !this.pinListFresh &&
-        !Object.hasOwn(this.profilePinEnabled, String(profile.id))) {
+    this.profilePinEnabled = ProfileSyncService.readCachedProfileLockStates({ fallback: this.profilePinEnabled });
+    if (AuthManager.isAuthenticated && this.profilePinEnabled == null) {
       const generation = AuthManager.getSessionGeneration();
       const pins = await ProfileSyncService.pullProfileLockStates({ requireFresh: true, timeoutMs: 4000 });
       if (!AuthManager.isSessionCurrent(generation) || Router.getCurrentScreen() !== this) return;
@@ -2569,7 +2580,6 @@ export const ProfileSelectionScreen = {
         return;
       }
       this.profilePinEnabled = pins;
-      this.pinListFresh = true;
     }
     if (this.isProfilePinEnabled(profile.id)) {
       this.openPinOverlay("unlock", profile);
@@ -2585,6 +2595,7 @@ export const ProfileSelectionScreen = {
     }
     consumePlaybackRestartPin();
     this.isActivatingProfile = true;
+    const generation = AuthManager.getSessionGeneration();
     const activationStartedAt = profileSelectionNow();
     logProfileSelectionTiming("profile-activation-start", activationStartedAt);
     this.activatingProfileId = String(profileId);
@@ -2605,6 +2616,13 @@ export const ProfileSelectionScreen = {
       });
     }
     try {
+      if (generation !== AuthManager.getSessionGeneration()) return;
+      const cachedPins = ProfileSyncService.readCachedProfileLockStates();
+      if (cachedPins[String(profileId)] === true && !ProfileSyncService.hasVerifiedProfilePin(profileId)) {
+        const profile = this.getProfileById(profileId);
+        if (profile) this.openPinOverlay("unlock", profile);
+        return;
+      }
       // A layer suspended under a previous profile's navigation (e.g. Home
       // suspended under Detail) must never survive into the next profile --
       // its DOM belongs to data that no longer applies.

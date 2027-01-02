@@ -77,6 +77,8 @@ async function fixture(t, { current = true } = {}) {
   const dependencies = {
     Router: { releaseAllSuspendedLayers: () => {}, navigate: async () => { calls.push("navigate"); } },
     MAX_PROFILES: 6,
+    AuthManager: { getSessionGeneration: () => 1 },
+    ProfileSyncService: { readCachedProfileLockStates: () => ({}) },
     ProfileManager: { setActiveProfile: async () => {} },
     StartupSyncService: {
       enableProfileScopedSync: () => {},
