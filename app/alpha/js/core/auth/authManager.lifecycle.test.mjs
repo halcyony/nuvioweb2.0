@@ -394,3 +394,33 @@ test("obsolete bootstrap waiting for A refresh cannot sign out a completed B ses
     assert.equal(AuthManager.getAuthState(), AuthState.AUTHENTICATED);
   });
 });
+
+
+test("a silent refresh releases startup and a late rejection clears the cached account", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const response = deferred();
+  const signedOut = deferred();
+  await withSession({
+    access_token: token("account-a", -60), refresh_token: "fixture-refresh-a",
+    nuvioAccountOwnerMarker: "owner-a", savedLibraryItems: '[{"contentId":"private-a"}]'
+  }, () => response.promise, async () => {
+    const bootstrap = AuthManager.bootstrap();
+    AuthManager.subscribe((state) => {
+      if (state === AuthState.SIGNED_OUT) signedOut.resolve();
+    });
+    t.mock.timers.tick(5000);
+    // Yield once to the verification and startup promises after the deadline.
+    await new Promise((resolve) => setImmediate(resolve));
+    try {
+      assert.equal(AuthManager.getAuthState(), AuthState.AUTHENTICATED);
+      assert.equal(await AuthManager.getEffectiveUserId(), "owner-a");
+      await bootstrap;
+    } finally {
+      response.resolve(json({ error: "invalid_grant" }, 401));
+      await bootstrap;
+      await signedOut.promise;
+    }
+    assert.equal(SessionStore.accessToken, null);
+    assert.equal(globalThis.localStorage.getItem("savedLibraryItems"), null);
+  });
+});

@@ -1,3 +1,4 @@
+import { withRequestTimeout } from "../network/withRequestTimeout.js";
 import { retryRead } from "../network/retryRead.js";
 import { AuthManager } from "../auth/authManager.js";
 import { registerAccountRuntimeResetHandler } from "../auth/accountLocalDataReset.js";
@@ -250,13 +251,10 @@ export const CollectionSyncService = {
       if (!(await SyncHydrationState.beginPull(syncContext, "collections"))) {
         return { result: SyncPullResult.FAILED, items: CollectionsStore.getForProfile(resolvedProfileId) };
       }
-      const rows = await retryRead(() => SupabaseApi.rpc(
-        PULL_RPC,
-        {
-          p_profile_id: resolvedProfileId
-        },
-        true
-      ));
+      const rows = await withRequestTimeout((signal) => retryRead(() => SupabaseApi.rpc(
+        PULL_RPC, { p_profile_id: resolvedProfileId }, true,
+        { signal, expectedSessionGeneration: syncContext.sessionGeneration }
+      )));
       if (!(await SyncHydrationState.isCurrent(syncContext))) {
         return { result: SyncPullResult.FAILED, items: CollectionsStore.getForProfile(resolvedProfileId) };
       }

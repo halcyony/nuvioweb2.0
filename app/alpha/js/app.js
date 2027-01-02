@@ -63,6 +63,7 @@ const LEGACY_GUEST_BYPASS_KEY = "skipAuthQrGate";
 const SIGNED_OUT_ROUTES = new Set(["authSignIn", "authQrSignIn"]);
 let hasSelectedProfileThisSession = false;
 let appShellRendered = false;
+const STARTUP_PROFILE_WAIT_MS = 4000;
 const STARTUP_PERF_DEBUG = Boolean(globalThis.__NUVIO_DEBUG_STARTUP_PERF__);
 
 if (
@@ -203,20 +204,24 @@ function isAddonRemoteMode() {
 async function shouldShowProfileSelection(restart) {
   const startedAt = startupNow();
   const generation = AuthManager.getSessionGeneration();
-  const [remoteProfiles, freshPins, userId] = await Promise.all([
-    ProfileSyncService.pull(),
-    ProfileSyncService.pullProfileLockStates({ requireFresh: Boolean(restart) }),
+  const localOnly = AuthManager.isUsingCachedOwner;
+  const selectedBefore = ProfileManager.hasEverSelectedProfile();
+  const timeoutMs = selectedBefore && !restart ? STARTUP_PROFILE_WAIT_MS : undefined;
+  const [remoteProfiles, freshPins, userId] = localOnly ? [null, null, ""] : await Promise.all([
+    ProfileSyncService.pull({ timeoutMs }),
+    ProfileSyncService.pullProfileLockStates({ requireFresh: true, timeoutMs }),
     restart ? AuthManager.getEffectiveUserId().catch(() => "") : ""
   ]);
   const pinStates = freshPins ?? ProfileSyncService.readCachedProfileLockStates();
   const profiles = await ProfileManager.getProfiles();
   const activeProfileId = ProfileManager.getActiveProfileId();
-  const activeProfileHasPin = Boolean(
-    pinStates?.[String(activeProfileId)] || pinStates?.[Number(activeProfileId)]
-  );
+  const activePin = pinStates[String(activeProfileId)];
+  const activeProfileHasPin = activePin === true;
+  const activeProfilePinUnknown = activePin === undefined && freshPins === null;
 
+  const activeProfileMissing = selectedBefore && !profiles.some((profile) => String(profile.id) === String(activeProfileId));
   const result = {
-    show: (remoteProfiles === null && !ProfileManager.hasEverSelectedProfile()) ||
+    show: activeProfilePinUnknown || activeProfileMissing || (remoteProfiles === null && !selectedBefore) ||
       shouldShowProfileSelectionAtStartup({
         profiles,
         activeProfileHasPin,
@@ -225,6 +230,7 @@ async function shouldShowProfileSelection(restart) {
         hasEverSelectedProfile: ProfileManager.hasEverSelectedProfile()
       }),
     pinStates,
+    pinListFresh: freshPins !== null,
     restartAction: AuthManager.isSessionCurrent(generation) ? restartProfileAction(restart, {
       userId, accountId: playbackRestartAccountId(), activeProfileId, profiles: remoteProfiles ?? [], pins: freshPins
     }) : null
@@ -233,11 +239,12 @@ async function shouldShowProfileSelection(restart) {
   return result;
 }
 
-async function enterWithLastProfile() {
+async function enterWithLastProfile(generation) {
   const startedAt = startupNow();
   logStartupTiming("enter-last-profile-activation-start", startedAt);
   hasSelectedProfileThisSession = true;
   const profiles = await ProfileManager.getProfiles();
+  if (!AuthManager.isSessionCurrent(generation)) return;
   const activeProfileId = ProfileManager.getActiveProfileId();
   const activeProfile =
     profiles.find((profile) => String(profile.id) === String(activeProfileId)) ||
@@ -251,6 +258,7 @@ async function enterWithLastProfile() {
   let criticalHydrationPromise = null;
   if (activeProfile) {
     await ProfileManager.setActiveProfile(activeProfile.id);
+    if (!AuthManager.isSessionCurrent(generation)) return;
     StartupSyncService.enableProfileScopedSync();
     criticalHydrationPromise = StartupSyncService.hydrateCriticalHome(activeProfile.id);
     detailWatchedEnrichmentService.invalidateAllCache();
@@ -266,6 +274,7 @@ async function enterWithLastProfile() {
         pullRemoteSettings: !Platform.isBrowser()
       })
     : "home";
+  if (!AuthManager.isSessionCurrent(generation)) return;
   if (experienceRoute !== "home") {
     await Router.navigate(experienceRoute, {}, { replaceHistory: true, skipStackPush: true });
   } else {
@@ -303,13 +312,14 @@ async function routeAfterAuthentication() {
     await Router.navigate("profileSelection", {
       skipInitialProfileSync: true,
       profilePinEnabled: profileRoute.pinStates,
+      pinListFresh: profileRoute.pinListFresh,
       restartProfileId
     });
     logStartupTiming("route-profile-selection-mounted", startedAt);
     return;
   }
 
-  await enterWithLastProfile();
+  await enterWithLastProfile(generation);
 }
 
 function setupProviderCredentialForegroundLifecycle() {
@@ -393,8 +403,15 @@ async function bootstrapApp() {
 
   markBootStage("Restoring session");
   DeviceSessionRegistration.start();
+  let concealedAccountScreen;
   AuthManager.subscribe((state, detail) => {
     if (state === AuthState.LOADING) {
+      if (detail?.ownerChanged) {
+        hasSelectedProfileThisSession = false;
+        concealedAccountScreen = Router.getCurrentScreen()?.container;
+        if (concealedAccountScreen) concealedAccountScreen.style.visibility = "hidden";
+        Router.resetForSignOut();
+      }
       StartupSyncService.stop();
       ProviderCredentialSyncService.cancelForegroundPull();
       return;
@@ -432,11 +449,21 @@ async function bootstrapApp() {
     }
 
     if (state === AuthState.AUTHENTICATED) {
+      if (detail?.ownerVerified) {
+        if (StartupSyncService.profileScopedSyncEnabled) void StartupSyncService.requestSyncNow();
+        return;
+      }
+      const generation = AuthManager.getSessionGeneration();
       markBootStage("Loading profiles");
       StartupSyncService.start({ runInitialPull: false });
       routeAfterAuthentication().catch((error) => {
         console.warn("Failed to resolve authenticated route", error);
-        Router.navigate("profileSelection");
+        if (AuthManager.isSessionCurrent(generation)) return Router.navigate("profileSelection");
+      }).finally(() => {
+        if (concealedAccountScreen && AuthManager.isSessionCurrent(generation)) {
+          concealedAccountScreen.style.removeProperty("visibility");
+          concealedAccountScreen = null;
+        }
       });
     }
   });

@@ -1,0 +1,3 @@
+- `gpt/silent-account` bounds owner, profile, PIN, and add-on startup reads. Cached Home stays local until owner verification succeeds.
+- Next, review the auth and PIN boundaries and check the PR's required CI before merging into `custom/setup`.
+- Live account-server timing and behavior on physical devices are still unverified.

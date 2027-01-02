@@ -427,12 +427,13 @@ export const ProfileSelectionScreen = {
     this._bgTargetColor = null;
 
     const skipInitialProfileSync = Boolean(params?.skipInitialProfileSync);
-    const profilePinEnabled = skipInitialProfileSync
+    const freshPins = skipInitialProfileSync
+      ? null
+      : (await Promise.all([ProfileSyncService.pull(), ProfileSyncService.pullProfileLockStates({ requireFresh: true })]))[1];
+    this.profilePinEnabled = freshPins ?? (skipInitialProfileSync
       ? params?.profilePinEnabled || {}
-      : (
-          await Promise.all([ProfileSyncService.pull(), ProfileSyncService.pullProfileLockStates()])
-        )[1];
-    this.profilePinEnabled = profilePinEnabled;
+      : ProfileSyncService.readCachedProfileLockStates());
+    this.pinListFresh = freshPins !== null || Boolean(params?.pinListFresh);
     // A phone that was used before knows its profiles, also without internet.
     this.profilesUnavailable = AuthManager.isAuthenticated && !ProfileSyncService.hasReadProfiles() && !ProfileManager.hasEverSelectedProfile();
     this.profiles = this.profilesUnavailable ? [] : await ProfileManager.getProfiles();
@@ -2558,6 +2559,18 @@ export const ProfileSelectionScreen = {
       return;
     }
 
+    if (AuthManager.isAuthenticated && !this.pinListFresh &&
+        !Object.hasOwn(this.profilePinEnabled, String(profile.id))) {
+      const generation = AuthManager.getSessionGeneration();
+      const pins = await ProfileSyncService.pullProfileLockStates({ requireFresh: true, timeoutMs: 4000 });
+      if (!AuthManager.isSessionCurrent(generation) || Router.getCurrentScreen() !== this) return;
+      if (pins === null) {
+        this.setPinActionMessage("Could not check whether this profile has a PIN. Try again when connected.");
+        return;
+      }
+      this.profilePinEnabled = pins;
+      this.pinListFresh = true;
+    }
     if (this.isProfilePinEnabled(profile.id)) {
       this.openPinOverlay("unlock", profile);
       return;

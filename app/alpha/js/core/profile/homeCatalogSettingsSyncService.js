@@ -1,3 +1,4 @@
+import { withRequestTimeout } from "../network/withRequestTimeout.js";
 import { retryRead } from "../network/retryRead.js";
 import { AuthManager } from "../auth/authManager.js";
 import { LocalStore } from "../storage/localStore.js";
@@ -423,14 +424,14 @@ function payloadSignature(payload = {}) {
   });
 }
 
-async function fetchRemoteBlob(profileId, platform) {
+async function fetchRemoteBlob(profileId, platform, options) {
   const response = await SupabaseApi.rpc(
     PULL_RPC,
     {
       p_profile_id: resolveProfileId(profileId),
       p_platform: platform
     },
-    true
+    true, options
   );
   const settingsJson = extractSettingsJson(response);
   if (!settingsJson) {
@@ -442,8 +443,8 @@ async function fetchRemoteBlob(profileId, platform) {
   };
 }
 
-async function fetchRemotePayload(profileId, platform, localPayload) {
-  const blob = await fetchRemoteBlob(profileId, platform);
+async function fetchRemotePayload(profileId, platform, localPayload, options) {
+  const blob = await fetchRemoteBlob(profileId, platform, options);
   if (!blob) {
     return null;
   }
@@ -492,17 +493,17 @@ function withNewestStandaloneSettings(selected, rows) {
   };
 }
 
-async function fetchBestRemotePayload(profileId, localPayload) {
+async function fetchBestRemotePayload(profileId, localPayload, options) {
   const shared = await fetchRemotePayload(
     profileId,
     HOME_CATALOG_SHARED_SYNC_PLATFORM,
-    localPayload
+    localPayload, options
   );
   const hasSharedRows = Boolean(shared?.payload.items.length);
   const legacyRows = (
     await Promise.all(
       HOME_CATALOG_LEGACY_SYNC_PLATFORMS.map((platform) =>
-        fetchRemotePayload(profileId, platform, localPayload).catch((error) => {
+        fetchRemotePayload(profileId, platform, localPayload, options).catch((error) => {
           if (hasSharedRows) return null;
           throw error;
         })
@@ -622,7 +623,9 @@ export const HomeCatalogSettingsSyncService = {
     const context = await SyncHydrationState.capture(profileId);
     try {
       const localPayload = await buildLocalPayload(1);
-      const remote = await retryRead(() => fetchBestRemotePayload(1, localPayload));
+      const remote = await withRequestTimeout((signal) => retryRead(() =>
+        fetchBestRemotePayload(1, localPayload, { signal, expectedSessionGeneration: context?.sessionGeneration })
+      ));
       if (!(await SyncHydrationState.isCurrent(context)) ||
         !CollectionsStore.isHomeShared(profileId)) return false;
       if (!remote?.payload) return false;
@@ -645,7 +648,9 @@ export const HomeCatalogSettingsSyncService = {
         !(await SyncHydrationState.beginPull(context, "homeCatalog"))) return false;
     try {
       const localPayload = await buildLocalPayload(resolvedProfileId);
-      const remote = await retryRead(() => fetchBestRemotePayload(resolvedProfileId, localPayload));
+      const remote = await withRequestTimeout((signal) => retryRead(() =>
+        fetchBestRemotePayload(resolvedProfileId, localPayload, { signal, expectedSessionGeneration: context?.sessionGeneration })
+      ));
       if (!(await SyncHydrationState.isCurrent(context))) return false;
 
       const edits = readPendingPushTokens()[pullToken]?.edits || [];

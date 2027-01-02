@@ -1,3 +1,4 @@
+import { withRequestTimeout } from "../network/withRequestTimeout.js";
 import { AuthManager } from "../auth/authManager.js";
 import { LocalStore } from "../storage/localStore.js";
 import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
@@ -46,16 +47,19 @@ function rowState(rows) {
   };
 }
 
-function rpc(name, args, generation) {
+function rpc(name, args, generation, signal) {
   if (!AuthManager.isSessionCurrent(generation)) throw new Error("Session changed");
-  return SupabaseApi.rpc(name, args, true, { expectedSessionGeneration: generation });
+  return SupabaseApi.rpc(name, args, true, { expectedSessionGeneration: generation, signal });
 }
 
 async function pullChoice(id, generation) {
   const request = {};
   reads.set(id, request);
   try {
-    const entry = rowState(await rpc(PULL, { p_profile_id: id, p_platform: PLATFORM }, generation));
+    const rows = await withRequestTimeout((signal) =>
+      rpc(PULL, { p_profile_id: id, p_platform: PLATFORM }, generation, signal)
+    );
+    const entry = rowState(rows);
     if (!AuthManager.isSessionCurrent(generation) || reads.get(id) !== request) {
       return { status: "stale", generation };
     }

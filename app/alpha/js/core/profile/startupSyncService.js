@@ -91,7 +91,7 @@ let pendingCriticalHydration = null; // { profileId, generation, promise }
 async function hydrateCriticalHomeUncached(resolvedProfileId) {
   const generation = lifecycleGeneration;
   const startedAt = syncNow();
-  if (!resolvedProfileId || !isActiveProfile(resolvedProfileId)) {
+  if (!resolvedProfileId || !isActiveProfile(resolvedProfileId) || AuthManager.isUsingCachedOwner) {
     return { profileId: resolvedProfileId, current: false, addons: null };
   }
 
@@ -267,13 +267,14 @@ export const StartupSyncService = {
     ) {
       return pendingCriticalHydration.promise;
     }
+    const generation = lifecycleGeneration;
     const promise = hydrateCriticalHomeUncached(resolvedProfileId);
-    pendingCriticalHydration = { profileId: resolvedProfileId, generation: lifecycleGeneration, promise };
+    pendingCriticalHydration = { profileId: resolvedProfileId, generation, promise };
     promise.finally(() => {
       if (pendingCriticalHydration?.promise === promise) {
         pendingCriticalHydration = null;
       }
-      this.scheduleAccountRetry();
+      if (generation === lifecycleGeneration) this.scheduleAccountRetry();
     });
     return promise;
   },
@@ -299,6 +300,7 @@ export const StartupSyncService = {
   },
 
   async requestSyncNow({ pushAfterPull = false, criticalHydration = null } = {}) {
+    if (AuthManager.isUsingCachedOwner) return false;
     if (!this.started || this.inFlight) {
       if (this.started && this.inFlight) this.syncRequestedWhileInFlight = true;
       return false;

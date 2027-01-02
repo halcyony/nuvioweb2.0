@@ -128,8 +128,9 @@ export async function installFakeAccount(
     switch (operation) {
       case "get_sync_owner":
         return json(fakeAccount.owner);
-      case "get_avatar_catalog":
       case "sync_pull_profile_locks":
+        return json(store.get("profile-locks") || []);
+      case "get_avatar_catalog":
       case "sync_pull_provider_credentials":
         return json([]);
       case "sync_pull_home_catalog_settings":
