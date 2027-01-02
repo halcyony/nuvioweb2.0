@@ -307,17 +307,24 @@ test("while a film plays the next read is under way, reads grow, and nothing is 
   const demuxer = await openMatroska(createMemorySource(file));
   const start = demuxer.firstCluster;
   const clusters = file.subarray(start, demuxer.segmentEnd);
-  const copies = Math.ceil(14e6 / clusters.length);
+  const copies = Math.ceil(40e6 / clusters.length);
   const long = new Uint8Array(start + clusters.length * copies);
   long.set(file.subarray(0, start));
   for (let index = 0; index < copies; index += 1) long.set(clusters, start + index * clusters.length);
   demuxer.segmentEnd = long.length;
-  const read = async (readAhead) => {
+  const read = async (readAhead, { turnedAway = false } = {}) => {
     const asked = [];
+    let under = 0;
+    let most = 0;
     demuxer.source = {
+      stats: { retries: 0 },
       async read(from, to) {
         asked.push([from, to]);
+        under += 1;
+        most = Math.max(most, under);
+        if (turnedAway && under > 1) this.stats.retries += 1;
         await new Promise((resolve) => setTimeout(resolve, 5));
+        under -= 1;
         arrived += 1;
         return long.subarray(from, to);
       }
@@ -331,7 +338,7 @@ test("while a film plays the next read is under way, reads grow, and nothing is 
       arrivedAtFirst ||= arrived;
       samples += batch.reduce((sum, { samples: list }) => sum + list.length, 0);
     }
-    return { asked, samples, firstBatch, arrivedAtFirst };
+    return { asked, samples, firstBatch, arrivedAtFirst, most };
   };
   const plain = await read(false);
   const ahead = await read(true);
@@ -343,6 +350,35 @@ test("while a film plays the next read is under way, reads grow, and nothing is 
   assert.ok(ahead.asked.length < plain.asked.length / 2);
   assert.equal(Math.max(...ahead.asked.map(([from, to]) => to - from)), 4 * 1024 * 1024);
   ahead.asked.slice(1).forEach(([from], index) => assert.equal(from, ahead.asked[index][1]));
+  // Three at a time, so that the wait for each first byte isn't paid one by one.
+  assert.deepEqual([plain.most, ahead.most], [1, 3]);
+  const careful = await read(true, { turnedAway: true });
+  assert.equal(careful.most, 2, "a server that turns one away is asked for one at a time again");
+  assert.equal(careful.samples, plain.samples);
+});
+
+test("dragging along the bar reads only where the finger rests", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const session = new RemuxSession({ video: { currentTime: 0 }, demuxer: {}, audioTrack: {} });
+  const read = [];
+  session.resetBuffersFor = async () => {};
+  session.run = async (time) => { read.push(time); };
+  const pass = async (ms) => {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(ms);
+    await new Promise(setImmediate);
+  };
+  session.readAgainFrom(10);
+  await pass(0);
+  assert.deepEqual(read, [10], "a single jump doesn't wait");
+  for (const time of [20, 30, 40, 50]) { session.readAgainFrom(time); await pass(20); }
+  assert.deepEqual(read, [10]);
+  await pass(300);
+  assert.deepEqual(read, [10, 50]);
+  session.readAgainFrom(60);
+  session.destroyed = true;
+  await pass(300);
+  assert.deepEqual(read, [10, 50]);
 });
 
 test("sound that is accepted but never starts is reported once, and converted from then on", async (t) => {

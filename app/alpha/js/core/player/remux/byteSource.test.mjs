@@ -321,3 +321,24 @@ test("a link that goes silent after its target has expired is asked again", asyn
   expired = true;
   assert.deepEqual(await source.read(150000, 150010), FILE.slice(150000, 150010));
 });
+
+test("reads at the same time count their shared time once", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { fetchImpl } = server();
+  let answer = null;
+  const source = await openHttpSource("https://a.example/f.mkv", {
+    fetchImpl: async (url, init) => {
+      await answer;
+      return fetchImpl(url, init);
+    }
+  });
+  let release;
+  answer = new Promise((resolve) => { release = resolve; });
+  const reading = Promise.all([0, 1, 2].map((part) => source.read(100000 + part * 1000, 101000 + part * 1000)));
+  assert.equal(source.stats.waitingSince, 1000);
+  t.mock.timers.tick(60);
+  release();
+  await reading;
+  assert.equal(source.stats.busyMs, 60);
+  assert.equal(source.stats.waitingSince, 0);
+});
