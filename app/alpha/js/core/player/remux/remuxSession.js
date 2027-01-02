@@ -18,7 +18,7 @@ const STUCK_WITH_SECONDS = 3;
 const STUCK_AFTER_CHECKS = 7;
 // A hole where the film stands is read again after this many seconds.
 const HOLE_AFTER_CHECKS = 2;
-const LONGEST_SKIP_SECONDS = 10;
+const LONGEST_SKIP_SECONDS = 60;
 
 /** How many seconds to hold for a film of this weight. */
 export function bufferWindow({ bytesPerSecond = 0 } = {}) {
@@ -445,7 +445,7 @@ export class RemuxSession {
     // encode the same audio twice).
     const { videoWriter, audioWriter } = this;
     videoWriter?.reset({ skipThroughDts: skipVideoThroughDts });
-    audioWriter.reset();
+    audioWriter.reset({ startTime });
     const trackIds = [this.videoTrack?.id, this.audioTrack.id].filter((id) => id !== undefined && id !== null);
     try {
       const reader = this.demuxer.createReader({ trackIds, startTime, signal: controller.signal, readAhead: true });

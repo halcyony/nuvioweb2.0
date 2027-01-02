@@ -11,8 +11,8 @@ import {
   createTranscodingWriter,
   downmixToStereo,
   independentFrames,
-  isTranscodeCandidate,
-  resampleTo48k
+  createResampler,
+  isTranscodeCandidate
 } from "./audioTranscoder.js";
 import { createMemorySource } from "./byteSource.js";
 import { fourcc, readU32 } from "./bytes.js";
@@ -133,11 +133,42 @@ test("downmix follows the Web Audio speaker rules and never clips", () => {
   assert.ok(Math.abs(guessed[0] - 0.5 * Math.SQRT1_2) < 1e-6);
 });
 
-test("resampling to 48 kHz keeps duration and leaves 48 kHz alone", () => {
-  const input = new Float32Array(441).fill(0.5);
-  assert.equal(resampleTo48k(input, 44100).length, 480);
-  assert.ok(resampleTo48k(input, 44100).every((value) => Math.abs(value - 0.5) < 1e-6));
-  assert.equal(resampleTo48k(input, 48000), input);
+/** `signal(n)` at `rate`, resampled in pieces of uneven size. */
+function resampled(rate, seconds, signal) {
+  const resample = createResampler(rate);
+  const out = [];
+  let at = 0;
+  while (at < rate * seconds) {
+    const length = Math.min(1024 + ((at * 7) % 90), rate * seconds - at);
+    const side = Float32Array.from({ length }, (_, index) => signal(at + index));
+    out.push(...resample([side, side])[0]);
+    at += length;
+  }
+  return Float32Array.from(out);
+}
+const decibels = (ratio) => 10 * Math.log10(ratio);
+
+test("resampling to 48 kHz keeps the length, the level and the tone, and leaves 48 kHz alone", () => {
+  const input = new Float32Array(441);
+  assert.equal(createResampler(48000)([input, input])[0], input);
+  for (const rate of [32000, 44100, 88200, 96000, 192000]) {
+    const hz = 10000;
+    const out = resampled(rate, 0.5, (n) => 0.5 * Math.sin((2 * Math.PI * hz * n) / rate));
+    assert.ok(Math.abs(out.length - 24000) <= 1, `${rate}: ${out.length}`);
+    // Without the first moment, a whole number of waves long.
+    const part = out.slice(2400, 2400 + 19200);
+    const expected = 0.5 / Math.SQRT2;
+    assert.ok(Math.abs(20 * Math.log10(rms(part) / expected)) < 0.5, `${rate}: level`);
+    // What is left once the tone itself is taken out.
+    let sin = 0;
+    let cos = 0;
+    part.forEach((value, n) => { sin += value * Math.sin((2 * Math.PI * hz * n) / 48000); cos += value * Math.cos((2 * Math.PI * hz * n) / 48000); });
+    const rest = part.map((value, n) => value - (2 / part.length) * (sin * Math.sin((2 * Math.PI * hz * n) / 48000) + cos * Math.cos((2 * Math.PI * hz * n) / 48000)));
+    assert.ok(20 * Math.log10(rms(rest) / rms(part)) < -60, `${rate}: distortion`);
+  }
+  // 30 kHz nobody hears must not come back as 18 kHz.
+  const high = resampled(96000, 0.2, (n) => 0.5 * Math.sin((2 * Math.PI * 30000 * n) / 96000)).slice(480, 9000);
+  assert.ok(decibels((rms(high) ** 2) / 0.125) < -60);
 });
 
 test("the bundled decoder turns the fixtures' AC-3 and 5.1 E-AC-3 into the right tones", async () => {
@@ -517,7 +548,58 @@ test("44.1 kHz sound in tiny pieces keeps its length, so it stays with the pictu
   await writer.push(samples);
   await writer.flush();
   const frames = log.inputs.reduce((sum, input) => sum + input.frames, 0);
-  assert.equal(frames, 4 * 48000);
+  assert.ok(Math.abs(frames - 4 * 48000) <= 1);
+  writer.close();
+});
+
+/** A writer over a made-up decoder; `decode(sample data)` gives a level, or null when it can't be read. */
+async function madeUpWriter(log) {
+  const decoder = {
+    errors: 0, free() {},
+    decode: (data) => data[0] === 255 ? { channelData: [], sampleRate: 48000 } : { channelData: [new Float32Array(480).fill(data[0] / 100), new Float32Array(480).fill(data[0] / 100)], sampleRate: 48000, roles: ["L", "R"] }
+  };
+  return createTranscodingWriter({ kind: "audio", codec: "dtsc", timescale: 1000 }, { container: "matroska" }, {
+    loadDecoder: async () => ({ decoder: async () => decoder }), AudioEncoderCtor: fakeEncoderClass(log), AudioDataCtor: FakeAudioData
+  });
+}
+const piece = (ms, level = 50) => ({ pts: ms, data: Uint8Array.of(level) });
+const pieces = (from, to, level) => Array.from({ length: (to - from) / 10 }, (_, index) => piece(from + index * 10, level));
+const sentUntil = (log, from = 0) => from + log.inputs.reduce((sum, input) => sum + input.frames, 0) / 48000;
+
+test("a gap or unreadable pieces leave silence, so the sound stays with the picture", async () => {
+  for (const samples of [
+    [...pieces(0, 1000), ...pieces(4000, 5000)],
+    [...pieces(0, 1000), ...pieces(1000, 4000, 255), ...pieces(4000, 5000)],
+    // One in fifty.
+    Array.from({ length: 500 }, (_, index) => piece(index * 10, index % 50 === 7 ? 255 : 50))
+  ]) {
+    const log = { encoders: [], configs: [], inputs: [] };
+    const writer = await madeUpWriter(log);
+    await writer.push(samples);
+    await writer.flush();
+    assert.ok(Math.abs(sentUntil(log) - 5) < 0.031, String(sentUntil(log)));
+    writer.close();
+  }
+});
+
+test("sound that begins long after the picture gets silence in front", async () => {
+  const log = { encoders: [], configs: [], inputs: [] };
+  const writer = await madeUpWriter(log);
+  writer.reset({ startTime: 0 });
+  log.inputs.length = 0;
+  await writer.push(pieces(15000, 16000));
+  const segments = await writer.flush();
+  assert.ok(segments.length);
+  assert.equal(log.inputs[0].timestamp, 0);
+  assert.ok(Math.abs(sentUntil(log) - 16) < 0.031);
+  writer.close();
+});
+
+test("sound of which nothing can be read is a fault, not a long wait", async () => {
+  const log = { encoders: [], configs: [], inputs: [] };
+  const writer = await madeUpWriter(log);
+  await writer.push(pieces(0, 2000, 255));
+  await assert.rejects(writer.push(pieces(2000, 4000, 255)), /can't be read/);
   writer.close();
 });
 
