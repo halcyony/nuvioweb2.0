@@ -1610,6 +1610,9 @@
     <string name="episodes_panel_back">Back</string>
     <string name="episodes_panel_reload">Reload</string>
     <string name="episodes_panel_no_streams">No streams found</string>
+    <string name="detail_episodes_not_loaded">The episodes did not load. Press Play to try again.</string>
+    <string name="list_loading">Loading…</string>
+    <string name="list_not_loaded">This list did not load. Go back and open it again.</string>
     <string name="episodes_panel_no_episodes">No episodes available</string>
     <string name="episodes_panel_title">Episodes</string>
     <string name="episodes_panel_streams_title">Streams</string>

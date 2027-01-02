@@ -1,3 +1,4 @@
+import { drawAfterPress } from "../../../core/input/pressGuard.js";
 import { knownMeta } from "../../../data/repository/knownMetas.js";
 import { imageFallbackAttribute } from "../../imageFallback.js";
 import { showLibraryStorageError } from "../../components/libraryStorageError.js";
@@ -807,6 +808,8 @@ function resolveEpisodeHoldRepeatProfile(stepCount = 0, elapsedMs = 0) {
 }
 
 // An add-on that answers within this shows its page in one go.
+// How long a title page goes on waiting for the add-on it came from.
+const LATE_META_WAIT_MS = 30000;
 const KNOWN_META_DELAY_MS = 200;
 
 async function withTimeout(promise, ms, fallbackValue) {
@@ -2174,9 +2177,11 @@ export const MetaDetailsScreen = {
       }
       return globalResultPromise;
     };
-    const metaPromise = withTimeout(loadMeta(), 4500, {
+    const fullMeta = loadMeta();
+    const metaPromise = withTimeout(fullMeta, 4500, {
       status: "error",
-      message: "timeout"
+      message: "timeout",
+      late: true
     });
     const isSavedPromise = savedLibraryRepository.isSaved(itemId);
     const progressPromise = watchProgressRepository.getResumeByContentId(itemId);
@@ -2341,7 +2346,9 @@ export const MetaDetailsScreen = {
     } else {
       this.seriesRatingsBySeason = {};
     }
-    this.awaitingDetailMeta = false;
+    // A slow add-on may still answer: the page takes it in then.
+    this.awaitingDetailMeta = Boolean(metaResult.late) && Platform.isBrowser() && !browserOffline;
+    if (this.awaitingDetailMeta) this.takeInLateMeta(fullMeta, token);
     // Already waited for while the first version was up: not hidden again.
     if (!shownEarly) this.beginDetailEnrichmentHold(meta);
     this.render(meta);
@@ -2517,6 +2524,18 @@ export const MetaDetailsScreen = {
     metaRepository.invalidateDetailCache?.(this.params?.itemId);
     metaRepository.invalidateDetailCache?.(this.params?.originalItemId);
     await this.loadDetail({ awaitFull: true, preserveSeason: this.selectedSeason, reason });
+  },
+
+  takeInLateMeta(fullMeta, token) {
+    void withTimeout(fullMeta, LATE_META_WAIT_MS, null).catch(() => null).then((result) => {
+      if (token !== this.detailLoadToken || !this.awaitingDetailMeta) return;
+      if (result?.status === "success") {
+        void this.loadDetail({ preserveSeason: this.selectedSeason }).catch((error) => console.warn("Late detail failed", error));
+        return;
+      }
+      this.awaitingDetailMeta = false;
+      this.updateRenderedDetailSections(this.meta);
+    });
   },
 
   /**
@@ -4876,7 +4895,7 @@ export const MetaDetailsScreen = {
       typeof requestAnimationFrame === "function"
         ? requestAnimationFrame
         : (cb) => setTimeout(cb, 16);
-    this._sectionsUpdateRaf = raf(() => {
+    this._sectionsUpdateRaf = raf(() => drawAfterPress(() => {
       this._sectionsUpdateRaf = null;
       const pendingMeta = this._pendingSectionsMeta;
       const pendingFocus = this._pendingSectionsFocusRestore || null;
@@ -4885,7 +4904,7 @@ export const MetaDetailsScreen = {
       if (pendingMeta) {
         this._renderDetailSectionsNow(pendingMeta, pendingFocus);
       }
-    });
+    }));
   },
 
   _renderDetailSectionsNow(meta, focusRestoreOverride = null) {
@@ -5146,7 +5165,9 @@ export const MetaDetailsScreen = {
   renderSeasonButtons() {
     if (this.awaitingDetailMeta && !this.episodes?.length) return "";
     if (!this.episodes?.length) {
-      const message = this.remoteMetaUnavailable
+      const message = this.remoteMetaUnavailable && !isBrowserOfflineNow()
+        ? t("detail_episodes_not_loaded", {}, "The episodes did not load. Press Play to try again.")
+        : this.remoteMetaUnavailable
         ? t("offline.episodesUnavailable", {}, "Episode information isn't available offline.")
         : t("detail.noEpisodesFound", {}, "No episodes found.");
       return `<p>${escapeHtml(message)}</p>`;
@@ -6304,6 +6325,8 @@ export const MetaDetailsScreen = {
     if (!episodes.length && this.awaitingDetailMeta) {
       return `<div class="detail-episodes-loading">${renderLoadingIndicator()}</div>`;
     }
+    // The line above it already says that they did not load.
+    if (!episodes.length && this.remoteMetaUnavailable && !this.episodes?.length) return "";
     if (!episodes.length) {
       return `<p>${escapeHtml(t("episodes_panel_no_episodes", {}, "No episodes available"))}</p>`;
     }
@@ -7401,6 +7424,13 @@ export const MetaDetailsScreen = {
     const manualSelection = Boolean(options?.manualSelection);
     // Pressed before the episodes are known: it plays when they are.
     if (isSeriesDetailMeta(this.meta, this.episodes)) {
+      if (!this.episodes?.length && this.remoteMetaUnavailable && !this.awaitingDetailMeta && Platform.isBrowser() && !isBrowserOfflineNow()) {
+        // They did not load: ask once more, and play when they come.
+        metaRepository.invalidateDetailCache?.(this.params?.itemId);
+        this.awaitingDetailMeta = true;
+        this.updateRenderedDetailSections(this.meta);
+        void this.loadDetail().catch((error) => console.warn("Detail retry failed", error));
+      }
       const token = this.detailLoadToken;
       while (this.awaitingDetailMeta && token === this.detailLoadToken) {
         await new Promise((resolve) => setTimeout(resolve, 100));

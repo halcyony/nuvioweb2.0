@@ -1,3 +1,4 @@
+import { drawAfterPress } from "../../../core/input/pressGuard.js";
 import { imageFallbackAttribute } from "../../imageFallback.js";
 import { Router } from "../../navigation/router.js";
 import { ensureSpatialFocusVisible, ScreenUtils } from "../../navigation/screen.js";
@@ -413,13 +414,13 @@ export const SearchScreen = {
     if (this.renderFrame) {
       return;
     }
-    this.renderFrame = requestAnimationFrame(() => {
+    this.renderFrame = requestAnimationFrame(() => drawAfterPress(() => {
       this.renderFrame = null;
       if (!this.container || Router.getCurrent() !== "search") {
         return;
       }
       this.render();
-    });
+    }));
   },
 
   async refreshWatchedTitleIds() {
