@@ -9528,7 +9528,11 @@ export const HomeScreen = {
     // refresh happens to finish.
     if (this.deferredRenderPending) {
       this.deferredRenderPending = false;
-      this.render();
+      // The window often comes to the front with the very press it is for.
+      drawAfterPress(() => {
+        if (Router.getCurrent() === "home") this.render();
+        else this.deferredRenderPending = true;
+      });
     }
     const sourceKey = watchProgressRepository.getContinueWatchingSourceKey();
     if (sourceKey !== String(this.loadedWatchProgressSourceKey || "")) {

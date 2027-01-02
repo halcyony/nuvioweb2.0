@@ -861,6 +861,18 @@ export const FolderDetailScreen = {
     }
   },
 
+  // Home's own version, which this screen would inherit, sorts Home's rows and
+  // draws at once: the first press after coming back to the app was lost.
+  async onRouteRevealed() {
+    const folder = this.folder;
+    const watched = buildWatchedTitleIdSet(await watchedItemsRepository.getAll().catch(() => []));
+    if (this.folder !== folder || Router.getCurrent() !== "folderDetail") return;
+    const before = this.watchedTitleIds;
+    if (before && before.size === watched.size && [...watched].every((id) => before.has(id))) return;
+    this.watchedTitleIds = watched;
+    this.scheduleRender();
+  },
+
   scheduleRender() {
     if (this.folderDetailRenderTimer || !this.container || Router.getCurrent() !== "folderDetail") {
       return;

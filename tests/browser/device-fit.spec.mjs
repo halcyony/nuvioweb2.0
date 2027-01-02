@@ -215,9 +215,14 @@ for (const device of matrix) test.describe(`${device.kind} ${device.width}x${dev
     // Failed twice on GitHub and never here: say what happened to the press.
     await page.evaluate(() => {
       window.__presses = [];
-      for (const type of ["pointerdown", "pointerup", "click"]) {
+      const set = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML").set;
+      Object.defineProperty(Element.prototype, "innerHTML", { ...Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML"), set(value) {
+        if (this.id === "folderDetail" || this.closest?.("#folderDetail")) window.__presses.push(`drawn ${Math.round(performance.now())} ${new Error().stack.split("\n").slice(2, 7).map((line) => line.trim().split(" ")[1]).join("<")}`);
+        set.call(this, value);
+      } });
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
         window.addEventListener(type, (event) => {
-          window.__presses.push(`${type} ${event.target.className || event.target.id} ${Math.round(event.timeStamp)}`);
+          window.__presses.push(`${type} ${event.target.className || event.target.id} ${Math.round(event.timeStamp)} at ${Math.round(performance.now())}`);
           if (type === "pointerdown") window.__pressedCard = event.target.closest(".seeall-card");
         }, true);
       }
