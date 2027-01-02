@@ -836,6 +836,8 @@ async function fetchSourceItems(source = {}, page = 1, loaded = 0) {
   return fetchAddonSourceItems(source, page, loaded);
 }
 
+// How long the first list of a tab may keep the next one waiting.
+const SILENT_LIST_MS = 5000;
 const COLLECTION_POSTER_HOLD_DELAY_MS = 650;
 
 function listText(key, fallback) {
@@ -1136,6 +1138,20 @@ export const FolderDetailScreen = {
     }
   },
 
+  takeInLateList(key, folder, late) {
+    const index = this.tabs.findIndex((entry) => entry.key === key);
+    const tab = this.tabs[index];
+    if (!tab || this.folder !== folder || Router.getCurrent() !== "folderDetail") return;
+    const shown = new Set((tab.items || []).map((item) => `${item.type}:${item.id}`));
+    const fresh = (late?.items || []).filter((item) => item.id && !shown.has(`${item.type}:${item.id}`));
+    if (!fresh.length) return;
+    // Further down the page, new titles at the top would move what is read.
+    const atTop = Number(this.container?.scrollTop || 0) < 80 && Number(globalThis.scrollY || 0) < 80;
+    this.tabs[index] = { ...tab, items: atTop ? [...fresh, ...(tab.items || [])] : [...(tab.items || []), ...fresh] };
+    this.rebuildAllTab();
+    this.scheduleRender();
+  },
+
   rebuildAllTab() {
     if (!this.tabs[0]?.isAllTab) {
       return;
@@ -1173,11 +1189,21 @@ export const FolderDetailScreen = {
       let result;
       for (;;) {
         nextPage = first ? 1 : Math.max(1, Number(tab.page || 1) + 1);
-        result = await fetchSourceItems(sources[step], nextPage, first ? 0 : Number(tab.received || 0)).catch((error) => {
-          // The next list of this tab may well answer.
-          if (step + 1 >= sources.length) throw error;
-          return { items: [] };
-        });
+        const asked = fetchSourceItems(sources[step], nextPage, first ? 0 : Number(tab.received || 0));
+        // The next list of this tab may well answer, so a silent one is not
+        // waited for long. What it says later still goes to the top.
+        if (step + 1 < sources.length) {
+          result = await Promise.race([
+            asked.catch(() => ({ items: [] })),
+            new Promise((resolve) => setTimeout(resolve, SILENT_LIST_MS, null))
+          ]);
+          if (!result) {
+            result = { items: [] };
+            if (first) void asked.then((late) => this.takeInLateList(tab.key, folder, late), () => {});
+          }
+        } else {
+          result = await asked;
+        }
         if (this.folder !== folder) return;
         if (result.items?.length || step + 1 >= sources.length) break;
         step += 1;
@@ -1879,7 +1905,8 @@ export const FolderDetailScreen = {
     const items = this.arrange(selectedTab?.items || []);
     this.gridItems = items;
     const emptyText =
-      selectedTab?.error ||
+      (selectedTab?.loading ? listText("list_loading", "Loading…") : "") ||
+      (selectedTab?.error ? listText("list_not_loaded", "This list did not load. Go back and open it again.") : "") ||
       (selectedTab?.items?.length
         ? listText("list_all_watched", "You have watched everything here.")
         : listText("list_empty", "No items available."));
