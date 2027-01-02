@@ -13750,9 +13750,10 @@ body.desktop-browser {
     white-space: nowrap;
   }
 
+  /* Room for a finger; the bar itself stays where it is. */
   .desktop-browser #player .player-progress-shell {
-    margin-top: 8px;
-    padding: 12px 0;
+    margin: 0 0 -5px;
+    padding: 20px 0 17px;
     touch-action: none;
   }
 
@@ -13982,7 +13983,8 @@ body.desktop-browser {
   }
 
   .desktop-browser #player .player-progress-shell {
-    padding-block: 9px;
+    margin-bottom: -11px;
+    padding-block: 17px 20px;
   }
 }
 /* Browser/PWA offline Home deliberately avoids network-dependent rails. */

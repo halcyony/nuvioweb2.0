@@ -213,12 +213,13 @@ export function readPendingExternalPlaybackHandoff({
       !sanitizeProgressContext(handoff.progressContext) ||
       !Number.isFinite(Number(handoff.expiresAt)) ||
       Date.now() > Number(handoff.expiresAt) ||
-      Number(handoff.expiresAt) > Date.now() + HANDOFF_TTL_MS ||
-      (profileId != null && String(handoff.profileId || "") !== String(profileId || ""))
+      Number(handoff.expiresAt) > Date.now() + HANDOFF_TTL_MS
     ) {
       clearExternalPlaybackHandoff({ runtime });
       return null;
     }
+    // Somebody else's: it waits for them until it expires.
+    if (profileId != null && String(handoff.profileId || "") !== String(profileId || "")) return null;
     if (handoff.automatic && !getSidecarCapabilities(runtime).externalReturn) {
       const manual = { ...handoff, returnOrigin: getPageOrigin(runtime), automatic: false, callbackCapable: false,
         progressMode: "manual", manualPromptEligible: true, state: "manual-required" };
