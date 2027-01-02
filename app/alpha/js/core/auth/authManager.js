@@ -5,6 +5,7 @@ import { SessionStore } from "../storage/sessionStore.js";
 import { SUPABASE_ANON_KEY } from "../../config.js";
 import { fetchSupabaseAuth } from "./supabaseAuthFetch.js";
 import { isJwtExpired } from "./jwt.js";
+import { withRequestTimeout } from "../network/withRequestTimeout.js";
 
 const ACCOUNT_OWNER_MARKER_KEY = "nuvioAccountOwnerMarker";
 const SESSION_RETRY_MS = 60000;
@@ -184,37 +185,47 @@ class AuthManagerClass {
   async signInWithEmail(email, password) {
     const authAttempt = this.beginAuthenticationAttempt();
     const sessionGeneration = this.sessionGeneration;
-    const res = await fetchSupabaseAuth("/auth/v1/token?grant_type=password", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: SUPABASE_ANON_KEY
-      },
-      body: JSON.stringify({ email, password })
-    });
-
-    if (authAttempt !== this.authAttemptSequence || sessionGeneration !== this.sessionGeneration) {
-      throw new Error("Session changed during sign-in");
-    }
-    if (!res.ok) throw await describeSignInFailure(res);
-
-    const data = await res.json();
-    if (authAttempt !== this.authAttemptSequence || sessionGeneration !== this.sessionGeneration) {
-      throw new Error("Session changed during sign-in");
-    }
-
-    const writtenAccess = data.access_token;
-    const writtenRefresh = data.refresh_token;
-    SessionStore.accessToken = writtenAccess;
-    SessionStore.refreshToken = writtenRefresh;
-    SessionStore.isAnonymousSession = false;
-
+    let writtenSession;
     try {
-      await this.establishAuthenticatedSession(authAttempt);
+      await withRequestTimeout(async (signal) => {
+        const checkAttempt = () => {
+          if (signal.aborted) throw signal.reason;
+          if (authAttempt !== this.authAttemptSequence || sessionGeneration !== this.sessionGeneration) {
+            throw new Error("Session changed during sign-in");
+          }
+        };
+        const res = await fetchSupabaseAuth("/auth/v1/token?grant_type=password", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: SUPABASE_ANON_KEY
+          },
+          body: JSON.stringify({ email, password }),
+          signal
+        });
+        checkAttempt();
+        if (!res.ok) throw await describeSignInFailure(res);
+
+        const data = await res.json();
+        checkAttempt();
+        writtenSession = { access: data.access_token, refresh: data.refresh_token };
+        SessionStore.accessToken = data.access_token;
+        SessionStore.refreshToken = data.refresh_token;
+        SessionStore.isAnonymousSession = false;
+        await this.establishAuthenticatedSession(authAttempt, { canPublish: () => !signal.aborted, signal });
+      });
     } catch (error) {
-      if (authAttempt === this.authAttemptSequence) {
-        await this.signOut().catch(() => {});
-      } else if (SessionStore.accessToken === writtenAccess && SessionStore.refreshToken === writtenRefresh) {
+      if (writtenSession && authAttempt === this.authAttemptSequence) {
+        if (error.name === "TimeoutError" && this.state === AuthState.SIGNED_OUT) {
+          // The owner lookup timed out before this attempt could publish a session.
+          this.authAttemptSequence += 1;
+          this.refreshPromise = null;
+          SessionStore.clear();
+        } else {
+          await this.signOut().catch(() => {});
+        }
+      } else if (writtenSession && SessionStore.accessToken === writtenSession.access &&
+          SessionStore.refreshToken === writtenSession.refresh) {
         SessionStore.clear();
       }
       throw error;
@@ -266,7 +277,7 @@ class AuthManagerClass {
     return this.state === AuthState.AUTHENTICATED && generation === this.sessionGeneration;
   }
 
-  async establishAuthenticatedSession(expectedAuthAttempt = null, { canPublish = null } = {}) {
+  async establishAuthenticatedSession(expectedAuthAttempt = null, { canPublish = null, signal } = {}) {
     const authAttempt = expectedAuthAttempt ?? this.authAttemptSequence;
     const checkAuthAttempt = () => {
       if (authAttempt !== this.authAttemptSequence) {
@@ -285,7 +296,7 @@ class AuthManagerClass {
     this.cachedEffectiveUserId = null;
     let ownerId = "";
     try {
-      ownerId = String(await this.getEffectiveUserId({ assertCurrent: checkAuthAttempt, cacheResult: false })).trim();
+      ownerId = String(await this.getEffectiveUserId({ assertCurrent: checkAuthAttempt, cacheResult: false, signal })).trim();
     } catch (error) {
       const cachedOwner = getStoredAccountOwnerMarker();
       // A cached owner is trusted only for a session this device already
@@ -411,7 +422,7 @@ class AuthManagerClass {
     return refreshPromise;
   }
 
-  async getEffectiveUserId({ assertCurrent = () => {}, cacheResult = true } = {}) {
+  async getEffectiveUserId({ assertCurrent = () => {}, cacheResult = true, signal } = {}) {
     const sessionGeneration = this.sessionGeneration;
     const checkCurrent = () => {
       assertCurrent();
@@ -436,7 +447,7 @@ class AuthManagerClass {
       Authorization: `Bearer ${SessionStore.accessToken}`
     };
     let res = await fetchSupabaseAuth("/rest/v1/rpc/get_sync_owner", {
-      method: "POST", headers: authHeaders
+      method: "POST", headers: authHeaders, signal
     });
     checkCurrent();
     if (res.status === 401) {
@@ -445,7 +456,7 @@ class AuthManagerClass {
       if (refreshed) {
         res = await fetchSupabaseAuth("/rest/v1/rpc/get_sync_owner", {
           method: "POST",
-          headers: { ...authHeaders, Authorization: `Bearer ${SessionStore.accessToken}` }
+          headers: { ...authHeaders, Authorization: `Bearer ${SessionStore.accessToken}` }, signal
         });
         checkCurrent();
       }

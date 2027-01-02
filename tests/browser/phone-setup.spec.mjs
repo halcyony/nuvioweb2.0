@@ -377,7 +377,7 @@ test("an empty account can paste a link, and keeps its own things when adding", 
   // Something of its own arrives in the account meanwhile.
   second.account.store.set("addons:1", [{ url: "https://own.example.invalid", enabled: true, sort_order: 0 }]);
   second.keep.collections = [tiles("own")];
-  await box.locator("input").fill(`Here you go: ${link}`);
+  await box.locator("input").fill(`Here you go: "${link}".`);
   await box.getByRole("button", { name: "Open" }).click();
   await expect(second.page.locator('input[value="add"]')).toBeChecked();
   await second.page.getByRole("button", { name: "Set up this phone" }).click();

@@ -511,7 +511,7 @@ export function buildSetupLink(origin, data) {
 export function findSetupData(text) {
   const value = String(text || "").trim();
   const start = value.indexOf(SETUP_HASH_PREFIX);
-  return start < 0 ? "" : value.slice(start + SETUP_HASH_PREFIX.length).split(/\s/)[0];
+  return start < 0 ? "" : value.slice(start + SETUP_HASH_PREFIX.length).match(/^[A-Za-z0-9_-]+/)?.[0] || "";
 }
 
 // Fetches a published tiles file and reads it with the same checks as tiles

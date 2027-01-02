@@ -216,16 +216,17 @@ async function shouldShowProfileSelection(restart) {
   );
 
   const result = {
-    show: shouldShowProfileSelectionAtStartup({
-      profiles,
-      activeProfileHasPin,
-      hasSelectedProfileThisSession,
-      rememberLastProfileEnabled: ProfileManager.isRememberLastProfileEnabled(),
-      hasEverSelectedProfile: ProfileManager.hasEverSelectedProfile()
-    }),
+    show: (remoteProfiles === null && !ProfileManager.hasEverSelectedProfile()) ||
+      shouldShowProfileSelectionAtStartup({
+        profiles,
+        activeProfileHasPin,
+        hasSelectedProfileThisSession,
+        rememberLastProfileEnabled: ProfileManager.isRememberLastProfileEnabled(),
+        hasEverSelectedProfile: ProfileManager.hasEverSelectedProfile()
+      }),
     pinStates,
     restartAction: AuthManager.isSessionCurrent(generation) ? restartProfileAction(restart, {
-      userId, accountId: playbackRestartAccountId(), activeProfileId, profiles: remoteProfiles, pins: freshPins
+      userId, accountId: playbackRestartAccountId(), activeProfileId, profiles: remoteProfiles ?? [], pins: freshPins
     }) : null
   };
   logStartupTiming("profile-selection-ready", startedAt, { profiles: profiles.length });

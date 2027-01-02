@@ -96,7 +96,7 @@ export const AuthSignInScreen = {
     }
   },
 
-  renderDesktopBrowser() {
+  renderDesktopBrowser({ email = "" } = {}) {
     const errorMessage = this.desktopError
       ? `<p class="desktop-auth-error" role="alert">${escapeHtml(this.desktopError)}</p>`
       : "";
@@ -113,6 +113,11 @@ export const AuthSignInScreen = {
       : "";
     const submitting = Boolean(this.isDesktopSubmitting);
     const passwordVisible = Boolean(this.desktopPasswordVisible);
+    const submitLabel = submitting
+      ? AuthManager.isAuthenticated
+        ? t("account_signin_opening", "Opening your account")
+        : t("account_signin_working", "Signing in…")
+      : t("auth_signin_title", "Sign In");
 
     this.container.innerHTML = `
       <main class="desktop-auth-shell">
@@ -135,7 +140,7 @@ export const AuthSignInScreen = {
                 <span class="material-icons desktop-auth-input-icon" aria-hidden="true">mail_outline</span>
                 <input id="desktop-auth-email" class="desktop-auth-input" type="email" name="email"
                   placeholder="${escapeHtml(t("account_signin_email_placeholder", "you@example.com"))}"
-                  autocomplete="email" inputmode="email" required ${submitting ? "disabled" : ""} />
+                  autocomplete="email" inputmode="email" value="${escapeHtml(email)}" required ${submitting ? "disabled" : ""} />
               </span>
             </label>
             <label class="desktop-auth-field" for="desktop-auth-password">
@@ -147,7 +152,7 @@ export const AuthSignInScreen = {
                   placeholder="${escapeHtml(t("account_signin_password_placeholder", "Enter your password"))}"
                   autocomplete="current-password" required ${submitting ? "disabled" : ""} />
                 <button class="desktop-auth-input-toggle" type="button" data-action="togglePassword"
-                  aria-pressed="${passwordVisible ? "true" : "false"}"
+                  aria-pressed="${passwordVisible ? "true" : "false"}" ${submitting ? "disabled" : ""}
                   aria-label="${escapeHtml(
                     passwordVisible ? t("common.hide", "Hide") : t("common.show", "Show")
                   )}">
@@ -159,7 +164,7 @@ export const AuthSignInScreen = {
             </label>
             ${errorMessage}
             <button class="desktop-auth-submit" type="submit" ${submitting ? "disabled" : ""}>
-              ${submitting ? "Signing in…" : "Sign In"}
+              ${escapeHtml(submitLabel)}
             </button>
           </form>
           <div class="desktop-auth-divider" role="separator">
@@ -210,7 +215,7 @@ export const AuthSignInScreen = {
         const value = String(field?.value || "");
         const caret = field?.selectionStart ?? value.length;
         this.desktopPasswordVisible = !this.desktopPasswordVisible;
-        this.renderDesktopBrowser();
+        this.renderDesktopBrowser({ email: this.container.querySelector("#desktop-auth-email")?.value });
         const restored = this.container.querySelector("#desktop-auth-password");
         if (restored) {
           restored.value = value;
@@ -223,9 +228,9 @@ export const AuthSignInScreen = {
     });
     this.container
       .querySelector("[data-action='dismissInstall']")
-      ?.addEventListener("click", () => {
+      ?.addEventListener("click", (event) => {
         dismissInstallOffer();
-        this.renderDesktopBrowser();
+        event.currentTarget.closest(".browser-install-banner")?.remove();
       });
   },
 
@@ -240,25 +245,23 @@ export const AuthSignInScreen = {
     const password = String(form?.elements?.password?.value || "");
     if (!email || !password) {
       this.desktopError = "Enter your email address and password.";
-      this.renderDesktopBrowser();
+      this.renderDesktopBrowser({ email });
       return;
     }
 
     this.desktopError = "";
     this.isDesktopSubmitting = true;
-    this.renderDesktopBrowser();
+    this.renderDesktopBrowser({ email });
     try {
-      // This is the same email/password authentication used by the existing TV dialog.
-      // AuthManager's subscription continues the normal profile and sync startup flow.
       await AuthManager.signInWithEmail(email, password);
+      // The auth subscription opens the picker. Keep the form disabled until cleanup.
+      if (Router.getCurrent() === "authSignIn") this.renderDesktopBrowser({ email });
     } catch (error) {
-      console.error("SignIn failed", error);
-      const reason = signInFailureText(error, { online: globalThis.navigator?.onLine !== false });
-      this.desktopError = `${t(reason.key, reason.fallback)}${reason.detail ? ` (${reason.detail})` : ""}`;
-    } finally {
       this.isDesktopSubmitting = false;
       if (Router.getCurrent() === "authSignIn") {
-        this.renderDesktopBrowser();
+        const reason = signInFailureText(error, { online: globalThis.navigator?.onLine !== false });
+        this.desktopError = `${t(reason.key, reason.fallback)}${reason.detail ? ` (${reason.detail})` : ""}`;
+        this.renderDesktopBrowser({ email });
       }
     }
   },
@@ -304,7 +307,7 @@ export const AuthSignInScreen = {
           await AuthManager.signInWithEmail(email, password);
           Router.navigate("profileSelection");
         } catch (error) {
-          console.error("SignIn failed", error);
+          console.error("Sign-in failed", error?.name || "error");
         }
       }
     }

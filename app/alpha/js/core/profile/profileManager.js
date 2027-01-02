@@ -60,11 +60,11 @@ export const ProfileManager = {
     return DEFAULT_PROFILES;
   },
 
-  async replaceProfiles(profiles) {
+  async replaceProfiles(profiles, { strict = false } = {}) {
     const normalized = (Array.isArray(profiles) ? profiles : []).map((profile, index) =>
       normalizeProfile(profile, index)
     );
-    LocalStore.set(PROFILES_KEY, normalized);
+    LocalStore.set(PROFILES_KEY, normalized, { strict });
     if (normalized.length) {
       ProfileSharing.keepOnly(normalized.map((profile) => profile.id));
       keepTasteOnly(normalized.map((profile) => profile.id));
@@ -138,7 +138,7 @@ export const ProfileManager = {
         profiles.length
       )
     ];
-    LocalStore.set(PROFILES_KEY, nextProfiles);
+    LocalStore.set(PROFILES_KEY, nextProfiles, { strict: true });
     return true;
   },
 

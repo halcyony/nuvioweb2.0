@@ -129,9 +129,7 @@
     "Nuvio"
   ],
   "js/ui/screens/account/authSignInScreen.js": [
-    "Nuvio",
-    "Sign In",
-    "Signing in…"
+    "Nuvio"
   ],
   "js/ui/screens/cast/castDetailScreen.js": [
     "Back",

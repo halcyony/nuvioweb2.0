@@ -21,6 +21,7 @@ export function signInFailureText(error, { online = true } = {}) {
   const status = Number(error?.status || 0);
   const code = String(error?.code || "");
   const detail = [status || "", code].filter(Boolean).join(" ");
+  if (error?.name === "TimeoutError") return { key: "account_error_signin_timeout", fallback: "Sign-in timed out. Try again.", detail: "" };
   if (!online) return { key: "account_error_no_internet", fallback: "No internet connection.", detail: "" };
   if (code === "email_not_confirmed") return { key: "account_error_email_not_confirmed", fallback: "Please confirm your email first.", detail: "" };
   if (status === 429 || /rate_limit/.test(code)) return { key: "account_error_rate_limited", fallback: "Too many attempts. Please try again later.", detail };

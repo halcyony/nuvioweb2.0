@@ -1,6 +1,7 @@
 import { AuthManager } from "../auth/authManager.js";
 import { MAX_PROFILES, ProfileManager } from "./profileManager.js";
 import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
+import { withRequestTimeout } from "../network/withRequestTimeout.js";
 import { LocalStore } from "../storage/localStore.js";
 
 const TABLE = "tv_profiles";
@@ -13,6 +14,7 @@ const CLEAR_PROFILE_PIN_RPC = "clear_profile_pin";
 const VERIFY_PROFILE_PIN_RPC = "verify_profile_pin";
 const DELETE_PROFILE_DATA_RPC = "sync_delete_profile_data";
 const PROFILE_LOCK_STATE_KEY = "profileLockStates";
+let profilesReadGeneration = null;
 
 function shouldTryLegacyTable(error) {
   if (!error) {
@@ -83,6 +85,7 @@ export const ProfileSyncService = {
       return ProfileManager.updateProfile(mapProfileRow(rows[0], []));
     } catch (error) {
       if (!shouldTryProfileTableFallback(error) || !AuthManager.isSessionCurrent(generation)) return false;
+      if (!this.hasReadProfiles() && !await this.pull()) return false;
       const existing = (await ProfileManager.getProfiles()).find((profile) => String(profile.id) === String(profileId));
       if (!existing || !AuthManager.isSessionCurrent(generation)) return false;
       await ProfileManager.updateProfile({ ...existing, ...fields });
@@ -92,59 +95,66 @@ export const ProfileSyncService = {
     }
   },
 
+  hasReadProfiles() {
+    return AuthManager.isSessionCurrent(profilesReadGeneration);
+  },
+
+  // [] is a confirmed empty account. null means there is no usable answer.
   async pull() {
+    if (!AuthManager.isAuthenticated) return null;
+    const generation = AuthManager.getSessionGeneration();
     try {
-      if (!AuthManager.isAuthenticated) {
-        return [];
-      }
-      const generation = AuthManager.getSessionGeneration();
-      let rows = [];
-      try {
-        rows = await SupabaseApi.rpc(PULL_RPC, {}, true);
-      } catch (rpcError) {
-        // A table fallback is useful only for deployments that do not expose
-        // the profiles RPC. Retrying network, auth, or server failures through
-        // another failed proxy request can otherwise hold boot past its watchdog.
-        if (!shouldTryProfileTableFallback(rpcError)) {
-          throw rpcError;
-        }
-        const ownerId = await AuthManager.getEffectiveUserId();
+      const rows = await withRequestTimeout(async (signal) => {
+        const options = { expectedSessionGeneration: generation, signal };
         try {
-          rows = await SupabaseApi.select(
-            FALLBACK_TABLE,
-            `user_id=eq.${encodeURIComponent(ownerId)}&select=*&order=profile_index.asc`,
-            true
-          );
-        } catch (primaryError) {
-          if (!shouldTryLegacyTable(primaryError)) {
-            throw rpcError;
+          return await SupabaseApi.rpc(PULL_RPC, {}, true, options);
+        } catch (rpcError) {
+          if (!shouldTryProfileTableFallback(rpcError)) throw rpcError;
+          const ownerId = await AuthManager.getEffectiveUserId({ signal });
+          try {
+            return await SupabaseApi.select(
+              FALLBACK_TABLE,
+              `user_id=eq.${encodeURIComponent(ownerId)}&select=*&order=profile_index.asc`,
+              true,
+              options
+            );
+          } catch (primaryError) {
+            if (!shouldTryLegacyTable(primaryError)) throw primaryError;
+            return SupabaseApi.select(
+              TABLE,
+              `owner_id=eq.${encodeURIComponent(ownerId)}&select=*&order=profile_index.asc`,
+              true,
+              options
+            );
           }
-          rows = await SupabaseApi.select(
-            TABLE,
-            `owner_id=eq.${encodeURIComponent(ownerId)}&select=*&order=profile_index.asc`,
-            true
-          );
         }
-      }
-      if (!AuthManager.isSessionCurrent(generation)) return [];
+      });
+      if (!Array.isArray(rows) || !AuthManager.isSessionCurrent(generation)) return null;
       const localProfiles = await ProfileManager.getProfiles();
-      if (!AuthManager.isSessionCurrent(generation)) return [];
-      const profiles = (rows || []).map((row) => mapProfileRow(row, localProfiles));
-      if (profiles.length) {
-        await ProfileManager.replaceProfiles(profiles);
-      }
+      if (!AuthManager.isSessionCurrent(generation)) return null;
+      const profiles = rows.map((row) => mapProfileRow(row, localProfiles));
+      await ProfileManager.replaceProfiles(profiles, { strict: true });
+      if (!AuthManager.isSessionCurrent(generation)) return null;
+      profilesReadGeneration = generation;
       return profiles;
     } catch (error) {
       console.warn("Profile sync pull failed", error);
-      return [];
+      return null;
     }
   },
 
   async push({ preserveRows = false } = {}) {
     try {
-      if (!AuthManager.isAuthenticated) {
-        return false;
+      if (!AuthManager.isAuthenticated) return false;
+      const generation = AuthManager.getSessionGeneration();
+      if (!this.hasReadProfiles()) {
+        const remoteProfiles = await this.pull();
+        // A local edit made before the read cannot be replayed over existing
+        // account profiles. The pull restores the list so the user can retry.
+        if (remoteProfiles?.length !== 0) return false;
       }
+      if (!AuthManager.isSessionCurrent(generation)) return false;
+      const options = { expectedSessionGeneration: generation };
       const profiles = await ProfileManager.getProfiles();
       try {
         await SupabaseApi.rpc(
@@ -166,13 +176,15 @@ export const ProfileSyncService = {
               };
             })
           },
-          true
+          true,
+          options
         );
         return true;
       } catch (rpcError) {
         console.warn("Profile sync push RPC failed, falling back to table sync", rpcError);
       }
 
+      if (!AuthManager.isSessionCurrent(generation)) return false;
       const ownerId = await AuthManager.getEffectiveUserId();
       const rows = profiles.map((profile) => {
         const profileIndex = Number(profile.profileIndex || profile.id || 1);
@@ -204,11 +216,11 @@ export const ProfileSyncService = {
       }));
       try {
         if (!preserveRows) {
-          await SupabaseApi.delete(FALLBACK_TABLE, `user_id=eq.${encodeURIComponent(ownerId)}`, true);
+          await SupabaseApi.delete(FALLBACK_TABLE, `user_id=eq.${encodeURIComponent(ownerId)}`, true, options);
         }
         if (fallbackRows.length) {
           try {
-            await SupabaseApi.upsert(FALLBACK_TABLE, fallbackRows, "user_id,profile_index", true);
+            await SupabaseApi.upsert(FALLBACK_TABLE, fallbackRows, "user_id,profile_index", true, options);
           } catch (error) {
             const unknownFlags = /uses_primary_(addons|plugins)/.test(String(error?.message || ""));
             if (!preserveRows || error?.code !== "PGRST204" || !unknownFlags) throw error;
@@ -216,14 +228,14 @@ export const ProfileSyncService = {
             const supportedRows = fallbackRows.map((row) =>
               Object.fromEntries(Object.entries(row).filter(([key]) => key !== unsupportedField))
             );
-            await SupabaseApi.upsert(FALLBACK_TABLE, supportedRows, "user_id,profile_index", true);
+            await SupabaseApi.upsert(FALLBACK_TABLE, supportedRows, "user_id,profile_index", true, options);
           }
         }
       } catch (primaryError) {
         if (!shouldTryLegacyTable(primaryError)) {
           throw primaryError;
         }
-        await SupabaseApi.upsert(TABLE, rows, "id", true);
+        await SupabaseApi.upsert(TABLE, rows, "id", true, options);
       }
       return true;
     } catch (error) {
@@ -274,7 +286,9 @@ export const ProfileSyncService = {
         return requireFresh ? null : this.readCachedProfileLockStates();
       }
       const generation = AuthManager.getSessionGeneration();
-      const rows = await SupabaseApi.rpc(PULL_LOCKS_RPC, {}, true);
+      const rows = await withRequestTimeout((signal) =>
+        SupabaseApi.rpc(PULL_LOCKS_RPC, {}, true, { expectedSessionGeneration: generation, signal })
+      );
       // Only the restart asks for a fresh answer or none. Everyone else reads
       // null as "no PIN anywhere", so they always get the locks.
       if (requireFresh && (!AuthManager.isSessionCurrent(generation) || !Array.isArray(rows))) return null;
