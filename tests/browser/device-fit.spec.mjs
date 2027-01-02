@@ -144,7 +144,7 @@ async function remoteActivate(page, target, screen) {
   throw new Error(`Remote could not reach ${await target.getAttribute("class")} on ${screen}`);
 }
 
-for (const device of matrix) test.describe(`${device.kind} ${device.width}x${device.height}`, () => {
+for (const device of [...matrix, ...Array.from({ length: 15 }, (_, again) => ({ ...matrix.find((entry) => entry.width === 360), again }))]) test.describe(`${device.kind} ${device.width}x${device.height} ${device.again ?? ""}`, () => {
   test.use({ viewport: { width: device.width, height: device.height }, hasTouch: !!device.touch, isMobile: !!device.touch, userAgent: device.userAgent, reducedMotion: "reduce" });
   test("core routes fit with fake account", async ({ page, context, baseURL }, info) => {
     test.setTimeout(90000);
@@ -217,7 +217,7 @@ for (const device of matrix) test.describe(`${device.kind} ${device.width}x${dev
       window.__presses = [];
       const set = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML").set;
       Object.defineProperty(Element.prototype, "innerHTML", { ...Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML"), set(value) {
-        if (this.id === "folderDetail" || this.closest?.("#folderDetail")) window.__presses.push(`drawn ${Math.round(performance.now())} ${new Error().stack.split("\n").slice(2, 7).map((line) => line.trim().split(" ")[1]).join("<")}`);
+        if (this.id === "folderDetail" || this.closest?.("#folderDetail")) window.__presses.push(`drawn in ${window.__NUVIO_CURRENT_ROUTE__} ${this.id}.${this.className} ${Math.round(performance.now())} ${new Error().stack.split("\n").slice(2, 10).map((line) => line.trim().split(" ")[1]).join("<")}`);
         set.call(this, value);
       } });
       for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
@@ -229,7 +229,7 @@ for (const device of matrix) test.describe(`${device.kind} ${device.width}x${dev
     });
     await activate(page.locator('#folderDetail .seeall-card[data-action="openDetail"]').first(), "folderDetail");
     await expect(page.locator('#detail [data-action="playDefault"]')).toBeVisible().catch(async (error) => {
-      const seen = await page.evaluate(() => JSON.stringify([window.__NUVIO_CURRENT_ROUTE__, window.__presses, document.querySelector("#detail")?.innerText.slice(0, 200), [...document.querySelectorAll('[role="dialog"], dialog')].map((node) => node.className), window.__pressedCard?.isConnected]));
+      const seen = await page.evaluate(() => JSON.stringify([window.__NUVIO_CURRENT_ROUTE__, window.__presses, document.querySelector("#detail")?.innerText.slice(0, 200), [...document.querySelectorAll('[role="dialog"], dialog')].map((node) => node.className), window.__pressedCard?.isConnected, performance.getEntriesByType("navigation")[0]?.type, history.length, location.hash]));
       throw new Error(`The title did not open: ${seen}`, { cause: error });
     });
     await check("detail");
