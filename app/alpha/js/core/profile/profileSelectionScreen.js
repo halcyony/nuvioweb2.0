@@ -433,7 +433,8 @@ export const ProfileSelectionScreen = {
           await Promise.all([ProfileSyncService.pull(), ProfileSyncService.pullProfileLockStates()])
         )[1];
     this.profilePinEnabled = profilePinEnabled;
-    this.profilesUnavailable = AuthManager.isAuthenticated && !ProfileSyncService.hasReadProfiles();
+    // A phone that was used before knows its profiles, also without internet.
+    this.profilesUnavailable = AuthManager.isAuthenticated && !ProfileSyncService.hasReadProfiles() && !ProfileManager.hasEverSelectedProfile();
     this.profiles = this.profilesUnavailable ? [] : await ProfileManager.getProfiles();
     await this.hydrateBrowserAvatarUrls();
     this.lastProfileFocusKey = `profile:${this.activeProfileId || "1"}`;

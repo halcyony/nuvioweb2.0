@@ -142,3 +142,16 @@ test("a wrong password clears the password field and keeps the email for retry",
   await expect(page.locator("#desktop-auth-email")).toHaveValue(fakeAccount.email);
   expect(await page.locator("#desktop-auth-password").evaluate((field) => field.value === "")).toBe(true);
 });
+
+test("a phone that was used before shows its saved profiles when they can't be read", async ({ context, page }) => {
+  const account = await installFakeAccount(context, { signedIn: false });
+  account.setProfiles([{ profile_index: 1, name: "Main" }, { profile_index: 2, name: "Family" }]);
+  await page.goto("/");
+  await signInWithFakeAccount(page);
+  await page.locator('[data-profile-id="2"]').first().click();
+  await expect.poll(() => page.evaluate(() => localStorage.hasEverSelectedProfile)).toBe("true");
+  await context.route(profilePull, unavailable);
+  await page.reload();
+  await expect(page.locator(".profile-card .profile-name")).toHaveText(["Main", "Family"], { timeout: 20000 });
+  await expect(page.getByText("Profiles did not load.")).toHaveCount(0);
+});
