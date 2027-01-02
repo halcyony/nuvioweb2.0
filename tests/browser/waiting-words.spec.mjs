@@ -165,6 +165,7 @@ test("See All keeps its cards and retries the same page after the cooldown", asy
     if (path === "/manifest.json") return json(route, manifest);
     const skip = path.match(/skip=(\d+)/)?.[1];
     if (!skip) return json(route, { metas: films });
+    if (Number(skip) < films.length) return json(route, { metas: films.slice(Number(skip)) });
     skips.push(skip);
     if (skips.length === 1) {
       await reply.promise;
@@ -175,12 +176,14 @@ test("See All keeps its cards and retries the same page after the cooldown", asy
     });
   });
 
-  await openSignedInHome(page, { expect });
-  await page.locator("#home .home-seeall-card").tap();
+  const input = await openSearch(page);
+  await input.fill("film");
+  await page.locator("#search .search-seeall-card").tap();
   const screen = page.locator("#catalogSeeAll");
   const cards = screen.locator(".seeall-card");
   const bottom = () => screen.evaluate(node => node.scrollTo({ top: node.scrollHeight, behavior: "instant" }));
   await expect(cards.first()).toBeVisible();
+  await bottom();
   await expect(cards).toHaveCount(films.length);
   await cards.first().evaluate(node => { node.dataset.originalCard = "true"; });
   await page.clock.install();
