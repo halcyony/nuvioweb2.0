@@ -19,6 +19,8 @@ const STUCK_AFTER_CHECKS = 7;
 // A hole where the film stands is read again after this many seconds.
 const HOLE_AFTER_CHECKS = 2;
 const LONGEST_SKIP_SECONDS = 60;
+const HURRIED_JUMP_MS = 600;
+const JUMP_REST_MS = 250;
 
 /** How many seconds to hold for a film of this weight. */
 export function bufferWindow({ bytesPerSecond = 0 } = {}) {
@@ -505,7 +507,12 @@ export class RemuxSession {
 
   readAgainFrom(time) {
     this.stats.restarts += 1;
+    // A finger dragging along the bar asks for dozens of places: only where it
+    // rests is worth reading.
+    const hurried = Date.now() - (this.lastRestartAt || 0) < HURRIED_JUMP_MS;
+    this.lastRestartAt = Date.now();
     this.generation += 1;
+    const { generation } = this;
     this.controller?.abort();
     // Pictures already given belong to the old place: a sound picked before the
     // first new one arrives must not skip everything up to there.
@@ -513,7 +520,10 @@ export class RemuxSession {
     this.filledTo.clear();
     this.wake();
     this.resetBuffersFor([this.videoBuffer, this.audioBuffer])
-      .then(() => this.run(time))
+      .then(async () => {
+        if (hurried) await new Promise((resolve) => setTimeout(resolve, JUMP_REST_MS));
+        if (generation === this.generation && !this.destroyed) await this.run(time);
+      })
       .catch((error) => this.fail(error));
   }
 

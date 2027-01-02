@@ -68,6 +68,7 @@ const CHUNK_BYTES = 1024 * 1024;
 // start answering: one megabyte at a time could not keep up with a heavy film.
 // A part is only used once all of it is there, so it may not take long either.
 const MAX_AHEAD_BYTES = 4 * 1024 * 1024;
+const MAX_READS_AHEAD = 3;
 const AHEAD_READ_MS = 1500;
 
 /** Element ID (marker bits kept). Returns { value, length } or null if truncated. */
@@ -495,27 +496,39 @@ async function* readClusters(demuxer, { trackIds, startTime, signal, readAhead }
   let clusterTimecode = 0;
   let ended = false;
 
-  let next = null;
+  // Parts asked for ahead, one after the other in the file. Several at a time:
+  // each has to wait for its first byte, and one by one those waits add up to
+  // more than a heavy film can afford.
+  let ahead = [];
+  let allowed = 1;
+  const retriesBefore = demuxer.source.stats?.retries || 0;
   let aheadBytes = CHUNK_BYTES;
   const readChunk = async (from, to) => {
-    const ready = next?.from === from ? next.promise : null;
-    next = null;
+    if (ahead[0]?.from !== from) ahead = [];
+    const ready = ahead.shift()?.promise || null;
     const timed = async (start, end) => {
       const bytes = await demuxer.source.read(start, end, { signal });
       // Without the wait for the first byte: a slow start asks for larger parts,
       // a slow line for smaller ones.
-      const affordable = (demuxer.source.stats?.bytesPerMs || Infinity) * AHEAD_READ_MS;
+      // They share the line, so each sees only its part of the speed.
+      const affordable = (demuxer.source.stats?.bytesPerMs || Infinity) * Math.max(1, ahead.length) * AHEAD_READ_MS;
       aheadBytes = Math.max(CHUNK_BYTES, Math.min(MAX_AHEAD_BYTES, aheadBytes * 2, affordable));
       return bytes;
     };
     const chunk = await (ready || timed(from, to));
-    const after = from + chunk.length;
-    if (readAhead && chunk.length && after < demuxer.segmentEnd && !signal?.aborted) {
-      const promise = timed(after, Math.min(demuxer.segmentEnd, after + Math.floor(aheadBytes)));
+    let after = ahead.length ? ahead[ahead.length - 1].to : from + chunk.length;
+    while (readAhead && chunk.length && ahead.length < allowed && after < demuxer.segmentEnd && !signal?.aborted) {
+      const end = Math.min(demuxer.segmentEnd, after + Math.floor(aheadBytes));
+      const promise = timed(after, end);
       // Whoever awaits it gets the error; nobody may, after a jump.
       promise.catch(() => {});
-      next = { from: after, promise };
+      ahead.push({ from: after, to: end, promise });
+      after = end;
     }
+    // Slowly at first: after a jump the next one often follows.
+    // A server that turned one away may not like several: back to one.
+    const refused = (demuxer.source.stats?.retries || 0) > retriesBefore;
+    allowed = refused ? 1 : Math.min(MAX_READS_AHEAD, allowed + 1);
     return chunk;
   };
 
