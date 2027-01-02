@@ -231,3 +231,19 @@ test("a screen can still drop a request while its answer is being read", async (
   controller.abort();
   assert.equal(seen.aborted, true);
 });
+
+test("an answer that stops half way ends too", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const scheduler = createAddonRequestScheduler({
+    fetchImpl: async (_url, { signal }) => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{"));
+        signal.addEventListener("abort", () => controller.error(signal.reason));
+      }
+    }))
+  });
+  const response = await scheduler.fetch("https://addon.example/a.json");
+  const read = response.text().catch((error) => error.message);
+  t.mock.timers.tick(20000);
+  assert.equal(await read, "The add-on did not answer");
+});

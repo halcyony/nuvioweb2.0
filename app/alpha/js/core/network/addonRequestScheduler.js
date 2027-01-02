@@ -172,12 +172,17 @@ export function createAddonRequestScheduler(options = {}) {
       const waitMs = /\/stream\//.test(String(url)) ? config.sourcesAnswerMs : config.answerMs;
       const placeTimer = setTimeout(giveUpPlace, config.placeMs);
       const answerTimer = setTimeout(() => limit.abort(new Error("The add-on did not answer")), waitMs);
+      // Goes on after the first bytes: the rest may never come. Once all is
+      // read, ending the request does nothing.
+      answerTimer?.unref?.();
       let response;
       try {
         response = await fetchImpl(url, { ...init, signal: limit.signal });
+      } catch (error) {
+        clearTimeout(answerTimer);
+        throw error;
       } finally {
         clearTimeout(placeTimer);
-        clearTimeout(answerTimer);
         giveUpPlace();
       }
       if (!RETRYABLE_STATUSES.has(response?.status) || attempt >= config.maxRetries) {
