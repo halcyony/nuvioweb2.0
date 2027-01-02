@@ -16,7 +16,7 @@ import {
   isQuietAddon,
   rememberQuietAddons
 } from "./missingAddons.js";
-import { focusHomeNotice, renderHomeLine, renderHomeNotice, renderProgressLine, resolveHomeNotice } from "./homeNotice.js";
+import { focusHomeNotice, renderAccountLine, renderHomeLine, renderHomeNotice, renderProgressLine, resolveHomeNotice } from "./homeNotice.js";
 import { catalogRepository } from "../../../data/repository/catalogRepository.js";
 import { watchProgressRepository } from "../../../data/repository/watchProgressRepository.js";
 import { watchedItemsRepository } from "../../../data/repository/watchedItemsRepository.js";
@@ -51,6 +51,7 @@ import { metaRepository } from "../../../data/repository/metaRepository.js";
 import { mdbListRepository } from "../../../data/repository/mdbListRepository.js";
 import { ProfileManager } from "../../../core/profile/profileManager.js";
 import { getWatchProgressPullState, onWatchProgressPullState } from "../../../core/profile/watchProgressPullState.js";
+import { LibrarySyncService } from "../../../core/profile/librarySyncService.js";
 import { StartupSyncService } from "../../../core/profile/startupSyncService.js";
 import { AvatarRepository } from "../../../data/remote/supabase/avatarRepository.js";
 import { resolveBrowserProfileAvatar } from "../../../core/profile/browserProfileAvatarCache.js";
@@ -2223,8 +2224,9 @@ function resolveContinueWatchingBlurNextUp(layoutPrefs) {
 function renderContinueWatchingCard(item, index, options = {}) {
   const normalized = normalizeContinueWatchingItem(item);
   const subtitle = normalized.episodeTitle || "";
-  // A number such as tt1483013 says nothing: no name until one is known.
-  const title = isRawContinueWatchingTitle(normalized) && !normalized.continueWatchingMetaResolved ? "" : normalized.title;
+  // A number such as tt1483013 says nothing: no name until one is known, also
+  // when the first try to find it ran out of time.
+  const title = isRawContinueWatchingTitle(normalized) && (/^(?:tt)?\d+$/.test(normalized.title) || !normalized.continueWatchingMetaResolved) ? "" : normalized.title;
   const browserTextActions = Platform.isBrowser();
   const isNextUp = Boolean(normalized?.isNextUp);
   const hasAired = normalized?.hasAired !== false;
@@ -9427,6 +9429,9 @@ export const HomeScreen = {
       this.unsubscribeWatchProgressStoreChanges =
         WatchProgressStore.subscribe(handleWatchProgressChange);
     }
+    this.unsubscribeAccountPullState ??= LibrarySyncService.onPullStatus(() => {
+      if (Router.getCurrent() === "home") this.requestBackgroundRender();
+    });
     this.unsubscribeProgressPullState ??= onWatchProgressPullState(() => {
       if (Router.getCurrent() === "home") this.requestBackgroundRender();
     });
@@ -10970,7 +10975,10 @@ export const HomeScreen = {
           })
         : null;
     const lineNames = (this.homeMissingAddons?.lineNames || []).filter((name) => !isNoticeDismissed([name]));
+    // The stand-in add-ons are not to blame for an account that is silent.
+    const standingIn = Platform.isBrowser() && !this.awaitingAccount && LibrarySyncService.isStandingIn();
     const homeNoticeMarkup =
+      (standingIn && renderAccountLine({ t, escapeHtml })) ||
       renderHomeNotice(homeNotice, { t, escapeHtml }) ||
       (Platform.isBrowser()
         ? (!continueWatchingRows.main.length && renderProgressLine(getWatchProgressPullState(), { t, escapeHtml })) ||
@@ -13522,6 +13530,8 @@ export const HomeScreen = {
       this.unsubscribeWatchProgressStoreChanges();
       this.unsubscribeWatchProgressStoreChanges = null;
     }
+    this.unsubscribeAccountPullState?.();
+    this.unsubscribeAccountPullState = null;
     this.unsubscribeProgressPullState?.();
     this.unsubscribeProgressPullState = null;
     if (this.unsubscribeWatchedItemsStoreChanges) {

@@ -235,6 +235,10 @@ class AddonRepository {
     );
   }
 
+  hasOnlyStandardAddons() {
+    return this.getInstalledAddonUrls().join() === DEFAULT_ADDON_URLS.join();
+  }
+
   getConfiguredAddons(options = {}) {
     const includeDisabled = Boolean(options?.includeDisabled);
     const urls = this.getInstalledAddonUrls().filter(
