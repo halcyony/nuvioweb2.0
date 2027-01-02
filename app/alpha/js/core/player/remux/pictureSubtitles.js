@@ -11,6 +11,9 @@ const KEEP_BYTES = 24e6;
 // The end of a line is a block of its own. When that one was never read, as
 // after a jump, the line must not stay for ever.
 const LONGEST_LINE_SECONDS = 20;
+// A caption may stay longer when its end is known. An end much later was read
+// after a jump and belongs to another line.
+const LONGEST_KNOWN_LINE_SECONDS = 60;
 const SEGMENT = { palette: 0x14, object: 0x15, composition: 0x16 };
 const NORMAL_STATE = 0x00;
 
@@ -190,7 +193,12 @@ export function createPictureSubtitleReader(pictures, number) {
       let last = blocks.length - 1;
       while (last >= 0 && blocks[last].time > seconds) last -= 1;
       const block = blocks[last];
-      if (!block || seconds - block.time > LONGEST_LINE_SECONDS) return (shown = nothing);
+      if (!block) return (shown = nothing);
+      if (seconds - block.time > LONGEST_LINE_SECONDS) {
+        const next = blocks[last + 1];
+        const ends = next && next.time - block.time <= LONGEST_KNOWN_LINE_SECONDS && !(await open(next))?.parts.length;
+        if (!ends) return (shown = nothing);
+      }
       const key = String(block.time);
       if (shown.key === key) return shown;
       const change = await open(block);
