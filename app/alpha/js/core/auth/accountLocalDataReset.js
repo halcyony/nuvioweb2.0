@@ -4,6 +4,7 @@ const PROFILE_SCOPED_VERSION = 1;
 // image caches, and offline downloads deliberately remain outside this list.
 const ACCOUNT_LOCAL_STORAGE_KEYS = new Set([
   "profiles",
+  "profileLockStates",
   "activeProfileId",
   "rememberLastProfile",
   "hasEverSelectedProfile",

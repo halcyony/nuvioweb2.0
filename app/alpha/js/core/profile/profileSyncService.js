@@ -15,6 +15,8 @@ const VERIFY_PROFILE_PIN_RPC = "verify_profile_pin";
 const DELETE_PROFILE_DATA_RPC = "sync_delete_profile_data";
 const PROFILE_LOCK_STATE_KEY = "profileLockStates";
 let profilesReadGeneration = null;
+let profileLockReadVersion = 0;
+let lastVerifiedPin;
 
 function shouldTryLegacyTable(error) {
   if (!error) {
@@ -100,7 +102,7 @@ export const ProfileSyncService = {
   },
 
   // [] is a confirmed empty account. null means there is no usable answer.
-  async pull() {
+  async pull({ timeoutMs } = {}) {
     if (!AuthManager.isAuthenticated) return null;
     const generation = AuthManager.getSessionGeneration();
     try {
@@ -128,7 +130,7 @@ export const ProfileSyncService = {
             );
           }
         }
-      });
+      }, timeoutMs);
       if (!Array.isArray(rows) || !AuthManager.isSessionCurrent(generation)) return null;
       const localProfiles = await ProfileManager.getProfiles();
       if (!AuthManager.isSessionCurrent(generation)) return null;
@@ -256,9 +258,14 @@ export const ProfileSyncService = {
   // The last answer is kept, so a failed pull leaves the locks standing. A
   // locked profile still cannot be entered offline, because verification needs
   // the server -- it now says so instead of letting the profile through.
-  readCachedProfileLockStates() {
+  readCachedProfileLockStates({ fallback = {} } = {}) {
     const cached = LocalStore.get(PROFILE_LOCK_STATE_KEY, null);
-    return cached && typeof cached === "object" && !Array.isArray(cached) ? cached : {};
+    return cached && typeof cached === "object" && !Array.isArray(cached) ? cached : fallback;
+  },
+
+  hasVerifiedProfilePin(profileId) {
+    return lastVerifiedPin?.profileId === String(profileId) &&
+      AuthManager.isSessionCurrent(lastVerifiedPin.generation);
   },
 
   // Set and cleared locks have to reach the cache as well, or a PIN added and
@@ -266,6 +273,7 @@ export const ProfileSyncService = {
   rememberProfileLockState(profileId, enabled) {
     const key = String(Math.trunc(Number(profileId) || 0));
     if (!key || key === "0") return;
+    profileLockReadVersion += 1;
     LocalStore.set(PROFILE_LOCK_STATE_KEY, {
       ...this.readCachedProfileLockStates(),
       [key]: Boolean(enabled)
@@ -275,37 +283,43 @@ export const ProfileSyncService = {
   forgetProfileLockState(profileId) {
     const key = String(Math.trunc(Number(profileId) || 0));
     const states = this.readCachedProfileLockStates();
+    profileLockReadVersion += 1;
     if (!(key in states)) return;
     delete states[key];
     LocalStore.set(PROFILE_LOCK_STATE_KEY, states);
   },
 
-  async pullProfileLockStates({ requireFresh = false } = {}) {
+  async pullProfileLockStates({ requireFresh = false, timeoutMs } = {}) {
+    const fallback = () => requireFresh ? null : this.readCachedProfileLockStates();
+    if (!AuthManager.isAuthenticated || AuthManager.isUsingCachedOwner) return fallback();
+    const generation = AuthManager.getSessionGeneration();
+    const readVersion = ++profileLockReadVersion;
     try {
-      if (!AuthManager.isAuthenticated) {
-        return requireFresh ? null : this.readCachedProfileLockStates();
-      }
-      const generation = AuthManager.getSessionGeneration();
       const rows = await withRequestTimeout((signal) =>
-        SupabaseApi.rpc(PULL_LOCKS_RPC, {}, true, { expectedSessionGeneration: generation, signal })
+        SupabaseApi.rpc(PULL_LOCKS_RPC, {}, true, { expectedSessionGeneration: generation, signal }),
+        timeoutMs
       );
-      // Only the restart asks for a fresh answer or none. Everyone else reads
-      // null as "no PIN anywhere", so they always get the locks.
-      if (requireFresh && (!AuthManager.isSessionCurrent(generation) || !Array.isArray(rows))) return null;
-      const states = (Array.isArray(rows) ? rows : []).reduce((accumulator, row) => {
+      // A complete lock list can omit unlocked profiles. Record an explicit
+      // false for known profiles so an unanswered pull can distinguish them
+      // from a profile whose lock status has never been read on this device.
+      const isCurrent = () => generation === AuthManager.getSessionGeneration() &&
+        readVersion === profileLockReadVersion;
+      if (!Array.isArray(rows) || !isCurrent() ||
+          (requireFresh && !AuthManager.isSessionCurrent(generation))) return fallback();
+      const profiles = await ProfileManager.getProfiles();
+      if (!isCurrent()) return fallback();
+      const states = Object.fromEntries(profiles.map((profile) => [String(profile.id), false]));
+      for (const row of rows) {
         const profileIndex = Number(row?.profile_index ?? row?.profileIndex ?? row?.id ?? 0);
         if (Number.isFinite(profileIndex) && profileIndex > 0) {
-          accumulator[String(Math.trunc(profileIndex))] = Boolean(
-            row?.pin_enabled ?? row?.pinEnabled
-          );
+          states[String(Math.trunc(profileIndex))] = Boolean(row?.pin_enabled ?? row?.pinEnabled);
         }
-        return accumulator;
-      }, {});
+      }
       LocalStore.set(PROFILE_LOCK_STATE_KEY, states);
       return states;
     } catch (error) {
       console.warn("Profile lock state pull failed", error);
-      return requireFresh ? null : this.readCachedProfileLockStates();
+      return fallback();
     }
   },
 
@@ -366,8 +380,10 @@ export const ProfileSyncService = {
       );
       if (!AuthManager.isSessionCurrent(generation)) return null;
       const payload = Array.isArray(response) ? response[0] || {} : response || {};
+      const unlocked = Boolean(payload?.unlocked);
+      if (unlocked) lastVerifiedPin = { profileId: String(profileId), generation };
       return {
-        unlocked: Boolean(payload?.unlocked),
+        unlocked,
         retryAfterSeconds: Math.max(
           0,
           Number(payload?.retry_after_seconds ?? payload?.retryAfterSeconds ?? 0) || 0

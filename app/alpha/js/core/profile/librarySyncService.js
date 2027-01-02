@@ -1,3 +1,4 @@
+import { withRequestTimeout } from "../network/withRequestTimeout.js";
 import { AuthManager } from "../auth/authManager.js";
 import { registerAccountRuntimeResetHandler } from "../auth/accountLocalDataReset.js";
 import { addonRepository } from "../../data/repository/addonRepository.js";
@@ -251,14 +252,17 @@ export const LibrarySyncService = {
         return { result: SyncPullResult.FAILED, items: localUrls };
       }
       const ownerId = syncContext.userId;
+      const read = (request) => withRequestTimeout((signal) =>
+        request({ signal, expectedSessionGeneration: syncContext.sessionGeneration })
+      );
       let addonTableMissing = false;
 
       try {
-        const addonRows = await SupabaseApi.select(
+        const addonRows = await read((options) => SupabaseApi.select(
           ADDONS_TABLE,
           `user_id=eq.${encodeURIComponent(ownerId)}&profile_id=eq.${profileId}&select=*&order=sort_order.asc`,
-          true
-        );
+          true, options
+        ));
         if (!(await SyncHydrationState.isCurrent(syncContext))) {
           return { result: SyncPullResult.FAILED, items: localUrls };
         }
@@ -272,6 +276,9 @@ export const LibrarySyncService = {
         await SyncHydrationState.completePull(syncContext, "addons", result);
         return { result, items: resolvedUrls };
       } catch (addonsTableError) {
+        if (!(await SyncHydrationState.isCurrent(syncContext))) {
+          return { result: SyncPullResult.FAILED, items: localUrls };
+        }
         addonTableMissing = isMissingResourceError(addonsTableError);
         console.warn("Addon sync pull addons-table read failed", addonsTableError);
         if (!addonTableMissing) {
@@ -283,11 +290,11 @@ export const LibrarySyncService = {
 
       let tvTableMissing = false;
       try {
-        const rows = await SupabaseApi.select(
+        const rows = await read((options) => SupabaseApi.select(
           TABLE,
           `owner_id=eq.${encodeURIComponent(ownerId)}&select=*&order=position.asc`,
-          true
-        );
+          true, options
+        ));
         if (!(await SyncHydrationState.isCurrent(syncContext))) {
           return { result: SyncPullResult.FAILED, items: localUrls };
         }
@@ -310,11 +317,11 @@ export const LibrarySyncService = {
 
       if (addonTableMissing && tvTableMissing) {
         try {
-          const rpcRows = await SupabaseApi.rpc(
+          const rpcRows = await read((options) => SupabaseApi.rpc(
             "sync_pull_addons",
             { p_profile_id: profileId },
-            true
-          );
+            true, options
+          ));
           if (!(await SyncHydrationState.isCurrent(syncContext))) {
             return { result: SyncPullResult.FAILED, items: localUrls };
           }
@@ -333,6 +340,9 @@ export const LibrarySyncService = {
         }
       }
 
+      if (!(await SyncHydrationState.isCurrent(syncContext))) {
+        return { result: SyncPullResult.FAILED, items: localUrls };
+      }
       if (readError) {
         recordPullStatus("error", { count: localUrls.length, error: readError });
         await SyncHydrationState.completePull(syncContext, "addons", SyncPullResult.FAILED);

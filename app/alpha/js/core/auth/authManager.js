@@ -4,10 +4,12 @@ import { clearAccountLocalData, resetAccountRuntimeState } from "./accountLocalD
 import { SessionStore } from "../storage/sessionStore.js";
 import { SUPABASE_ANON_KEY } from "../../config.js";
 import { fetchSupabaseAuth } from "./supabaseAuthFetch.js";
-import { isJwtExpired } from "./jwt.js";
+import { decodeJwtPayload, isJwtExpired } from "./jwt.js";
 import { withRequestTimeout } from "../network/withRequestTimeout.js";
 
 const ACCOUNT_OWNER_MARKER_KEY = "nuvioAccountOwnerMarker";
+const ACCOUNT_OWNER_SUBJECT_KEY = "nuvioAccountOwnerSubject";
+const STARTUP_OWNER_WAIT_MS = 5000;
 const SESSION_RETRY_MS = 60000;
 
 function isTransientNetworkError(error) {
@@ -16,20 +18,13 @@ function isTransientNetworkError(error) {
   return (
     name === "typeerror" ||
     name === "aborterror" ||
+    name === "timeouterror" ||
     message.includes("failed to fetch") ||
     message.includes("network") ||
     message.includes("load failed") ||
     message.includes("internet") ||
     message.includes("offline")
   );
-}
-
-// The server could not answer (outage, rate limit or no network). That says
-// nothing about whether the session is still valid.
-function isServerUnavailable(error) {
-  const status = Number(error?.status || 0);
-  if (status > 0) return status >= 500 || status === 429;
-  return isTransientNetworkError(error);
 }
 
 function getStoredAccountOwnerMarker() {
@@ -43,6 +38,13 @@ function getStoredAccountOwnerMarker() {
 function createOwnerResponseError(response, message) {
   const error = new Error(message || `Unable to resolve sync owner (${response?.status || "unknown"})`);
   error.status = Number(response?.status || 0) || null;
+  // The account server refuses with JSON. A hotel's or a proxy's page does not.
+  try {
+    const body = JSON.parse(message);
+    error.fromServer = Boolean(body && typeof body === "object" && (body.code || body.message || body.error));
+  } catch {
+    error.fromServer = false;
+  }
   return error;
 }
 
@@ -51,6 +53,7 @@ class AuthManagerClass {
     this.state = AuthState.LOADING;
     this.listeners = [];
     this.cachedEffectiveUserId = null;
+    this.pendingOwnerVerification = false;
     this.refreshPromise = null;
     this.lastRefreshFailureKind = null;
     this.sessionGeneration = 0;
@@ -82,45 +85,81 @@ class AuthManagerClass {
 
   async bootstrap() {
     const authAttempt = this.beginAuthenticationAttempt();
-    const sessionGeneration = this.sessionGeneration;
+    const generation = this.sessionGeneration;
     const isCurrent = () =>
-      authAttempt === this.authAttemptSequence && sessionGeneration === this.sessionGeneration;
+      authAttempt === this.authAttemptSequence && generation === this.sessionGeneration;
 
     if (!SessionStore.accessToken || SessionStore.isAnonymousSession) {
       this.setState(AuthState.SIGNED_OUT);
       return;
     }
 
+    const owner = getStoredAccountOwnerMarker();
+    const subject = decodeJwtPayload(SessionStore.accessToken)?.sub;
+    const resume = () => {
+      if (!isCurrent() || getStoredAccountOwnerMarker() !== owner ||
+          decodeJwtPayload(SessionStore.accessToken)?.sub !== subject) return false;
+      return this.resumeWithCachedOwner();
+    };
+    // Keep the original verification alive after the startup deadline. The
+    // request deadlines still release a silent connection so retry can run.
+    const verification = this.verifyStartupSession(authAttempt, isCurrent, resume);
+    if (!owner) return verification;
+    try {
+      await withRequestTimeout(() => verification, STARTUP_OWNER_WAIT_MS);
+    } catch (error) {
+      if (error.name !== "TimeoutError") throw error;
+      resume();
+    }
+  }
+
+  async verifyStartupSession(authAttempt, isCurrent, resume) {
     const refreshed = await this.refreshSessionIfNeeded();
     if (!isCurrent()) return;
     if (!refreshed) {
-      console.warn(`[Auth] bootstrap refresh ${this.lastRefreshFailureKind}`);
       if (this.lastRefreshFailureKind === "rejected") {
         await this.signOut();
-        return;
+      } else {
+        this.scheduleSessionRetry();
+        if (!resume()) this.setState(AuthState.SIGNED_OUT);
       }
-      // The server or network failed. Keep the tokens, continue with the
-      // account this device last verified, and try again later.
-      this.scheduleSessionRetry();
-      if (!this.resumeWithCachedOwner()) this.setState(AuthState.SIGNED_OUT);
       return;
     }
 
     try {
-      await this.establishAuthenticatedSession(authAttempt);
+      await this.establishAuthenticatedSession(authAttempt, { verifyOwner: true });
       if (this.lastRefreshFailureKind === "transient") this.scheduleSessionRetry();
     } catch (error) {
       if (!isCurrent()) return;
       console.warn(`[Auth] bootstrap could not confirm the account (${error?.status || "no status"})`);
-      if (isServerUnavailable(error)) this.scheduleSessionRetry();
-      if (this.state !== AuthState.SIGNED_OUT) this.setState(AuthState.SIGNED_OUT);
+      if (error?.status === 403 && (error.fromServer || !this.isUsingCachedOwner)) {
+        this.cachedEffectiveUserId = null;
+        this.pendingOwnerVerification = false;
+        this.setState(AuthState.SIGNED_OUT);
+        return;
+      }
+      // An absent endpoint or a captive portal can answer without verifying
+      // the session. Keep the existing data and try again.
+      this.scheduleSessionRetry();
+      if (!resume() && !this.isUsingCachedOwner && this.state !== AuthState.SIGNED_OUT) {
+        this.setState(AuthState.SIGNED_OUT);
+      }
     }
   }
 
   resumeWithCachedOwner() {
     const cachedOwner = getStoredAccountOwnerMarker();
-    if (!cachedOwner || !SessionStore.accessToken) return false;
+    let verifiedSubject;
+    try {
+      verifiedSubject = globalThis.localStorage?.getItem(ACCOUNT_OWNER_SUBJECT_KEY);
+    } catch (_) {
+      return false;
+    }
+    if (!cachedOwner || !SessionStore.accessToken ||
+        (verifiedSubject && decodeJwtPayload(SessionStore.accessToken)?.sub !== verifiedSubject)) return false;
+    if (this.isUsingCachedOwner) return this.cachedEffectiveUserId === cachedOwner;
     this.cachedEffectiveUserId = cachedOwner;
+    this.pendingOwnerVerification = true;
     this.setState(AuthState.AUTHENTICATED);
     return true;
   }
@@ -152,7 +191,7 @@ class AuthManagerClass {
   }
 
   async retrySession() {
-    if (this.state !== AuthState.AUTHENTICATED) {
+    if (!this.isAuthenticated || this.isUsingCachedOwner) {
       if (SessionStore.accessToken && !SessionStore.isAnonymousSession) await this.bootstrap();
       return;
     }
@@ -172,6 +211,10 @@ class AuthManagerClass {
 
   get isAuthenticated() {
     return this.state === AuthState.AUTHENTICATED;
+  }
+
+  get isUsingCachedOwner() {
+    return this.isAuthenticated && Boolean(this.cachedEffectiveUserId) && this.pendingOwnerVerification;
   }
 
   wasLastSessionRefreshTransientFailure() {
@@ -242,6 +285,7 @@ class AuthManagerClass {
     this.refreshPromise = null;
     this.clearSessionRetry();
     this.cachedEffectiveUserId = null;
+    this.pendingOwnerVerification = false;
     try {
       SessionStore.clear();
     } catch (_) {}
@@ -254,6 +298,7 @@ class AuthManagerClass {
     // fails.
     try {
       globalThis.localStorage?.removeItem?.(ACCOUNT_OWNER_MARKER_KEY);
+      globalThis.localStorage?.removeItem?.(ACCOUNT_OWNER_SUBJECT_KEY);
     } catch (_) {}
     this.setState(AuthState.SIGNED_OUT, { reason: "signOut", wasAuthenticated });
     try {
@@ -277,7 +322,7 @@ class AuthManagerClass {
     return this.state === AuthState.AUTHENTICATED && generation === this.sessionGeneration;
   }
 
-  async establishAuthenticatedSession(expectedAuthAttempt = null, { canPublish = null, signal } = {}) {
+  async establishAuthenticatedSession(expectedAuthAttempt = null, { canPublish = null, signal, verifyOwner = false } = {}) {
     const authAttempt = expectedAuthAttempt ?? this.authAttemptSequence;
     const checkAuthAttempt = () => {
       if (authAttempt !== this.authAttemptSequence) {
@@ -293,35 +338,40 @@ class AuthManagerClass {
     // Always resolve the owner again before profile routing. A host may replace
     // a session without an explicit sign-out, and profile index alone is not an
     // account boundary.
-    this.cachedEffectiveUserId = null;
-    let ownerId = "";
-    try {
-      ownerId = String(await this.getEffectiveUserId({ assertCurrent: checkAuthAttempt, cacheResult: false, signal })).trim();
-    } catch (error) {
-      const cachedOwner = getStoredAccountOwnerMarker();
-      // A cached owner is trusted only for a session this device already
-      // verified, and only when the server could not answer. 4xx rejections
-      // and malformed responses stay authoritative failures.
-      if (!SessionStore.accessToken || !cachedOwner || !isServerUnavailable(error)) {
-        throw error;
+    if (!this.isUsingCachedOwner) this.cachedEffectiveUserId = null;
+    const lookup = (signal) =>
+      this.getEffectiveUserId({ assertCurrent: checkAuthAttempt, cacheResult: false, signal });
+    const ownerId = verifyOwner ? await withRequestTimeout(async (signal) => {
+      try {
+        return await lookup(signal);
+      } catch (error) {
+        if (error?.code !== "STALE_OWNER_RESPONSE") throw error;
+        // A concurrent token rotation supersedes the reply, so use the new
+        // token within the same verification deadline.
+        checkAuthAttempt();
+        return lookup(signal);
       }
-      ownerId = cachedOwner;
-    }
+    }) : await lookup(signal);
     checkAuthAttempt();
     if (!ownerId) {
       throw new Error("Missing valid sync owner");
     }
     const previousOwner = getStoredAccountOwnerMarker() || null;
+    const resumedOwner = this.isUsingCachedOwner ? this.cachedEffectiveUserId : null;
+    this.pendingOwnerVerification = false;
 
     // A missing marker is treated conservatively during migration: account
     // state is cleared once, then rehydrated from the authenticated owner.
     let sessionGeneration = this.sessionGeneration;
-    if (!previousOwner || previousOwner !== ownerId) {
+    if (previousOwner !== ownerId || (resumedOwner && resumedOwner !== ownerId)) {
       this.sessionGeneration += 1;
       sessionGeneration = this.sessionGeneration;
       checkAuthAttempt();
-      this.setState(AuthState.LOADING);
-      clearAccountLocalData();
+      this.cachedEffectiveUserId = null;
+      this.setState(AuthState.LOADING, { ownerChanged: Boolean(resumedOwner) });
+      // Another tab may have signed in as this owner already. What is stored is
+      // then that account's, and only this tab still holds the old one.
+      clearAccountLocalData(previousOwner === ownerId ? null : undefined);
       await resetAccountRuntimeState();
       if (sessionGeneration !== this.sessionGeneration) {
         throw new Error("Authentication attempt was superseded");
@@ -331,13 +381,16 @@ class AuthManagerClass {
 
     try {
       globalThis.localStorage?.setItem?.(ACCOUNT_OWNER_MARKER_KEY, ownerId);
+      const subject = decodeJwtPayload(SessionStore.accessToken)?.sub;
+      if (subject) globalThis.localStorage?.setItem?.(ACCOUNT_OWNER_SUBJECT_KEY, subject);
+      else globalThis.localStorage?.removeItem?.(ACCOUNT_OWNER_SUBJECT_KEY);
     } catch (_) {}
     this.cachedEffectiveUserId = ownerId;
     if (sessionGeneration !== this.sessionGeneration) {
       throw new Error("Authentication attempt was superseded");
     }
     checkAuthAttempt();
-    this.setState(AuthState.AUTHENTICATED);
+    this.setState(AuthState.AUTHENTICATED, { ownerVerified: resumedOwner === ownerId });
   }
 
   async refreshSessionIfNeeded({ force = false } = {}) {
@@ -376,13 +429,17 @@ class AuthManagerClass {
 
     const refreshPromise = (async () => {
       try {
-        const res = await fetchSupabaseAuth("/auth/v1/token?grant_type=refresh_token", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            apikey: SUPABASE_ANON_KEY
-          },
-          body: JSON.stringify({ refresh_token: refreshToken })
+        const { res, data } = await withRequestTimeout(async (signal) => {
+          const res = await fetchSupabaseAuth("/auth/v1/token?grant_type=refresh_token", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: SUPABASE_ANON_KEY
+            },
+            body: JSON.stringify({ refresh_token: refreshToken }),
+            signal
+          });
+          return { res, data: res.ok ? await res.json() : null };
         });
         if (sessionGeneration !== this.sessionGeneration) return false;
         if (!tokensUnchanged()) return adoptStoredTokens();
@@ -390,9 +447,6 @@ class AuthManagerClass {
           this.lastRefreshFailureKind = [400, 401, 403].includes(res.status) ? "rejected" : "unavailable";
           return false;
         }
-        const data = await res.json();
-        if (sessionGeneration !== this.sessionGeneration) return false;
-        if (!tokensUnchanged()) return adoptStoredTokens();
         if (!data?.access_token) {
           this.lastRefreshFailureKind = "invalid";
           return false;
@@ -425,13 +479,14 @@ class AuthManagerClass {
   async getEffectiveUserId({ assertCurrent = () => {}, cacheResult = true, signal } = {}) {
     const sessionGeneration = this.sessionGeneration;
     const checkCurrent = () => {
+      if (signal?.aborted) throw signal.reason;
       assertCurrent();
       if (sessionGeneration !== this.sessionGeneration) {
         throw new Error("Session changed while resolving sync owner");
       }
     };
     checkCurrent();
-    if (this.cachedEffectiveUserId) return this.cachedEffectiveUserId;
+    if (cacheResult && this.cachedEffectiveUserId) return this.cachedEffectiveUserId;
 
     if (!SessionStore.accessToken) {
       const refreshed = await this.refreshSessionIfNeeded();
@@ -441,34 +496,44 @@ class AuthManagerClass {
         throw new Error("Missing valid session token");
       }
     }
+    let requestToken = SessionStore.accessToken;
     const authHeaders = {
       "Content-Type": "application/json",
       apikey: SUPABASE_ANON_KEY,
-      Authorization: `Bearer ${SessionStore.accessToken}`
+      Authorization: `Bearer ${requestToken}`
     };
     let res = await fetchSupabaseAuth("/rest/v1/rpc/get_sync_owner", {
       method: "POST", headers: authHeaders, signal
     });
-    checkCurrent();
+    const checkRequestToken = () => {
+      checkCurrent();
+      if (requestToken !== SessionStore.accessToken) {
+        const error = new Error("Session token changed while resolving sync owner");
+        error.code = "STALE_OWNER_RESPONSE";
+        throw error;
+      }
+    };
+    checkRequestToken();
     if (res.status === 401) {
       const refreshed = await this.refreshSessionIfNeeded();
       checkCurrent();
       if (refreshed) {
+        requestToken = SessionStore.accessToken;
         res = await fetchSupabaseAuth("/rest/v1/rpc/get_sync_owner", {
           method: "POST",
-          headers: { ...authHeaders, Authorization: `Bearer ${SessionStore.accessToken}` }, signal
+          headers: { ...authHeaders, Authorization: `Bearer ${requestToken}` }, signal
         });
-        checkCurrent();
+        checkRequestToken();
       }
     }
     if (!res.ok) {
       const responseText = await res.text();
-      checkCurrent();
+      checkRequestToken();
       if (res.status === 401) await this.signOut();
       throw createOwnerResponseError(res, responseText);
     }
     const data = await res.json();
-    checkCurrent();
+    checkRequestToken();
     const id = typeof data === "string" ? data.trim() : "";
     if (!id) throw new Error("Invalid sync owner response");
     if (cacheResult) this.cachedEffectiveUserId = id;

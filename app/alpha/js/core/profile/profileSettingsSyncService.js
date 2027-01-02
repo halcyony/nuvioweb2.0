@@ -1,3 +1,4 @@
+import { withRequestTimeout } from "../network/withRequestTimeout.js";
 import { LocalStore } from "../storage/localStore.js";
 import { AuthManager } from "../auth/authManager.js";
 import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
@@ -2153,13 +2154,10 @@ function extractBlobFromResponse(response) {
 
 async function pullRemoteBlob(profileId, platform = getProfileSettingsSyncPlatform()) {
   const resolvedProfileId = resolveProfileId(profileId);
-  const response = await SupabaseApi.rpc(
-    PULL_RPC,
-    {
-      p_profile_id: resolvedProfileId,
-      p_platform: platform
-    },
-    true
+  const generation = AuthManager.getSessionGeneration();
+  const response = await withRequestTimeout((signal) =>
+    SupabaseApi.rpc(PULL_RPC, { p_profile_id: resolvedProfileId, p_platform: platform },
+      true, { expectedSessionGeneration: generation, signal })
   );
   return extractBlobFromResponse(response);
 }

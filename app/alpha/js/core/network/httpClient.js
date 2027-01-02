@@ -22,6 +22,12 @@ export async function httpRequest(url, options = {}) {
   const expectedSessionGeneration = options.expectedSessionGeneration;
   const fetchImpl = typeof options.fetchImpl === "function" ? options.fetchImpl : fetch;
   const requireExpectedSession = () => {
+    if (options.signal?.aborted) throw options.signal.reason;
+    if (includeSessionAuth && AuthManager.isUsingCachedOwner) {
+      const error = new Error("Account verification pending");
+      error.code = "ACCOUNT_VERIFICATION_PENDING";
+      throw error;
+    }
     if (expectedSessionGeneration !== undefined && !AuthManager.isSessionCurrent(expectedSessionGeneration)) {
       const error = new Error("Session changed before request completed");
       error.code = "SESSION_CHANGED";

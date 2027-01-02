@@ -1,3 +1,4 @@
+import { registerAccountRuntimeResetHandler } from "../../../core/auth/accountLocalDataReset.js";
 import { drawAfterPress } from "../../../core/input/pressGuard.js";
 import { imageFallbackAttribute } from "../../imageFallback.js";
 import { showLibraryStorageError } from "../../components/libraryStorageError.js";
@@ -9266,6 +9267,7 @@ export const HomeScreen = {
       // takes. Resolves once catalog rows/hero are ready — it does not wait
       // for Continue Watching's own background enrichment.
       const waiting = {};
+      const loadToken = this.homeLoadToken;
       this.awaitingAccount = waiting;
       // A phone with a bad connection still gets a Home; what arrives after
       // this redraws it.
@@ -9281,7 +9283,8 @@ export const HomeScreen = {
         .then(() => {
           if (this.awaitingAccount === waiting) this.awaitingAccount = null;
           this.accountChangedWhileCovered = false;
-          if (String(ProfileManager.getActiveProfileId() || "") !== activeProfileId) {
+          if (loadToken !== this.homeLoadToken ||
+              String(ProfileManager.getActiveProfileId() || "") !== activeProfileId) {
             return null;
           }
           return this.loadData({ background: false });
@@ -13617,6 +13620,16 @@ export const HomeScreen = {
     ScreenUtils.hide(this.container);
   }
 };
+
+registerAccountRuntimeResetHandler(() => {
+  // A new account can have the same profile index. Its Home must start cold,
+  // including when the old Home is still mounted or has a catalog in flight.
+  HomeScreen.homeLoadToken = (HomeScreen.homeLoadToken || 0) + 1;
+  HomeScreen.hasLoadedOnce = false;
+  HomeScreen.rows = [];
+  HomeScreen.continueWatchingDisplay = [];
+  HomeScreen.container?.replaceChildren();
+});
 
 playbackCompletionPreparation.register((context, scope) =>
   HomeScreen.prepareCompletedEpisodeNextUp(context, scope)

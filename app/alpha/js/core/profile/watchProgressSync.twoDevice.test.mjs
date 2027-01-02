@@ -992,3 +992,25 @@ test("a progress pull that spans a profile switch leaves both profiles untouched
     assert.deepEqual(await watchProgressRepository.getAll(), []);
   });
 });
+
+test("a push deferred during owner verification can send the same progress immediately afterward", async () => {
+  const { AuthManager } = await import("../auth/authManager.js");
+  const cloud = createCloud();
+  const device = await createDevice("pending-owner", cloud);
+  const oldOwner = AuthManager.cachedEffectiveUserId;
+  const oldPending = AuthManager.pendingOwnerVerification;
+  AuthManager.cachedEffectiveUserId = "owner-fixture";
+  AuthManager.pendingOwnerVerification = true;
+  try {
+    await play(device, movie(0.25));
+    assert.equal(await device.run((service) => service.push()), false);
+    assert.equal(cloud.progress.size, 0);
+
+    AuthManager.pendingOwnerVerification = false;
+    assert.equal(await device.run((service) => service.push()), true);
+    assert.equal([...cloud.progress.values()][0].position, at(0.25));
+  } finally {
+    AuthManager.cachedEffectiveUserId = oldOwner;
+    AuthManager.pendingOwnerVerification = oldPending;
+  }
+});

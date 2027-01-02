@@ -77,6 +77,8 @@ async function fixture(t, { current = true } = {}) {
   const dependencies = {
     Router: { releaseAllSuspendedLayers: () => {}, navigate: async () => { calls.push("navigate"); } },
     MAX_PROFILES: 6,
+    AuthManager: { getSessionGeneration: () => 1 },
+    ProfileSyncService: { readCachedProfileLockStates: () => ({}) },
     ProfileManager: { setActiveProfile: async () => {} },
     StartupSyncService: {
       enableProfileScopedSync: () => {},
@@ -137,6 +139,17 @@ test("failed critical hydration does not dispatch and permits activation retry",
   assert.deepEqual(f.calls, ["navigate"]);
   assert.equal(f.screen.isActivatingProfile, false);
   assert.deepEqual(f.warnings, ["Failed to activate profile"]);
+});
+
+test("a PIN that arrives between the tap and the opening is asked for, and the picker stays usable", async (t) => {
+  const f = await fixture(t);
+  Object.assign(f.dependencies.ProfileSyncService, { readCachedProfileLockStates: () => ({ 1: true }), hasVerifiedProfilePin: () => false });
+  f.screen.getProfileById = (id) => ({ id });
+  f.screen.openPinOverlay = (mode, { id }) => f.calls.push(`${mode} ${id}`);
+  await f.screen.activateProfile("1");
+  assert.deepEqual(f.calls, ["unlock 1"]);
+  assert.equal(f.screen.isActivatingProfile, false);
+  assert.equal(f.overlayClasses.has("is-hidden"), true);
 });
 
 test("background sync rejection is contained without breaking Home activation", async (t) => {

@@ -62,7 +62,11 @@ const LEGACY_GUEST_BYPASS_KEY = "skipAuthQrGate";
 // The only screens a signed-out visitor can open: an account is required.
 const SIGNED_OUT_ROUTES = new Set(["authSignIn", "authQrSignIn"]);
 let hasSelectedProfileThisSession = false;
+let startupPinGate = false;
 let appShellRendered = false;
+const STARTUP_PROFILE_WAIT_MS = 4000;
+const PROFILE_CHECK_RETRY_MS = 60_000;
+let lockWaitingForPlayer = null;
 const STARTUP_PERF_DEBUG = Boolean(globalThis.__NUVIO_DEBUG_STARTUP_PERF__);
 
 if (
@@ -129,8 +133,11 @@ function signedOutStartRoute() {
 // the sign-in screen instead. Nothing is refused while the session is still
 // being restored.
 function guardSignedOutRoute(routeName) {
-  if (AuthManager.getAuthState() !== AuthState.SIGNED_OUT) return null;
-  return SIGNED_OUT_ROUTES.has(routeName) ? null : signedOutStartRoute();
+  if (AuthManager.getAuthState() === AuthState.SIGNED_OUT) {
+    return SIGNED_OUT_ROUTES.has(routeName) ? null : signedOutStartRoute();
+  }
+  if (startupPinGate && StartupSyncService.profileScopedSyncEnabled) startupPinGate = false;
+  return startupPinGate && routeName !== "profileSelection" ? "profileSelection" : null;
 }
 
 function formatErrorMessage(error) {
@@ -203,20 +210,22 @@ function isAddonRemoteMode() {
 async function shouldShowProfileSelection(restart) {
   const startedAt = startupNow();
   const generation = AuthManager.getSessionGeneration();
-  const [remoteProfiles, freshPins, userId] = await Promise.all([
-    ProfileSyncService.pull(),
-    ProfileSyncService.pullProfileLockStates({ requireFresh: Boolean(restart) }),
+  const localOnly = AuthManager.isUsingCachedOwner;
+  const selectedBefore = ProfileManager.hasEverSelectedProfile();
+  const timeoutMs = selectedBefore && !restart ? STARTUP_PROFILE_WAIT_MS : undefined;
+  const [remoteProfiles, freshPins, userId] = localOnly ? [null, null, ""] : await Promise.all([
+    ProfileSyncService.pull({ timeoutMs }),
+    ProfileSyncService.pullProfileLockStates({ requireFresh: true, timeoutMs }),
     restart ? AuthManager.getEffectiveUserId().catch(() => "") : ""
   ]);
-  const pinStates = freshPins ?? ProfileSyncService.readCachedProfileLockStates();
+  const pinStates = freshPins ?? ProfileSyncService.readCachedProfileLockStates({ fallback: null });
   const profiles = await ProfileManager.getProfiles();
   const activeProfileId = ProfileManager.getActiveProfileId();
-  const activeProfileHasPin = Boolean(
-    pinStates?.[String(activeProfileId)] || pinStates?.[Number(activeProfileId)]
-  );
+  const activeProfileHasPin = pinStates?.[String(activeProfileId)] === true;
 
+  const activeProfileMissing = selectedBefore && !profiles.some((profile) => String(profile.id) === String(activeProfileId));
   const result = {
-    show: (remoteProfiles === null && !ProfileManager.hasEverSelectedProfile()) ||
+    show: pinStates === null || activeProfileMissing || (remoteProfiles === null && !selectedBefore) ||
       shouldShowProfileSelectionAtStartup({
         profiles,
         activeProfileHasPin,
@@ -233,11 +242,12 @@ async function shouldShowProfileSelection(restart) {
   return result;
 }
 
-async function enterWithLastProfile() {
+async function enterWithLastProfile(generation) {
   const startedAt = startupNow();
   logStartupTiming("enter-last-profile-activation-start", startedAt);
   hasSelectedProfileThisSession = true;
   const profiles = await ProfileManager.getProfiles();
+  if (!AuthManager.isSessionCurrent(generation)) return;
   const activeProfileId = ProfileManager.getActiveProfileId();
   const activeProfile =
     profiles.find((profile) => String(profile.id) === String(activeProfileId)) ||
@@ -251,6 +261,7 @@ async function enterWithLastProfile() {
   let criticalHydrationPromise = null;
   if (activeProfile) {
     await ProfileManager.setActiveProfile(activeProfile.id);
+    if (!AuthManager.isSessionCurrent(generation)) return;
     StartupSyncService.enableProfileScopedSync();
     criticalHydrationPromise = StartupSyncService.hydrateCriticalHome(activeProfile.id);
     detailWatchedEnrichmentService.invalidateAllCache();
@@ -266,18 +277,18 @@ async function enterWithLastProfile() {
         pullRemoteSettings: !Platform.isBrowser()
       })
     : "home";
+  if (!AuthManager.isSessionCurrent(generation)) return;
   if (experienceRoute !== "home") {
     await Router.navigate(experienceRoute, {}, { replaceHistory: true, skipStackPush: true });
   } else {
     await Router.navigate("home");
   }
   if (criticalHydrationPromise) {
-    const criticalHydration = await criticalHydrationPromise;
-    if (criticalHydration.current) {
-      void StartupSyncService.requestSyncNow({ criticalHydration }).catch((error) => {
-        console.warn("Profile background sync failed", error);
-      });
-    }
+    void criticalHydrationPromise.then((criticalHydration) => {
+      if (criticalHydration.current && AuthManager.isSessionCurrent(generation)) {
+        return StartupSyncService.requestSyncNow({ criticalHydration });
+      }
+    }).catch((error) => console.warn("Profile background sync failed", error));
   }
   logStartupTiming("enter-last-profile-route-mounted", startedAt, { route: experienceRoute });
 }
@@ -309,7 +320,57 @@ async function routeAfterAuthentication() {
     return;
   }
 
-  await enterWithLastProfile();
+  await enterWithLastProfile(generation);
+}
+
+function checkProfilesAgain(startupRoute) {
+  void refreshProfilesAfterOwnerVerification(startupRoute).catch((error) => {
+    console.warn("Could not refresh profiles after account verification", error);
+  });
+}
+
+async function refreshProfilesAfterOwnerVerification(startupRoute) {
+  const generation = AuthManager.getSessionGeneration();
+  const previousPins = ProfileSyncService.readCachedProfileLockStates();
+  // Nothing waits for these, so a slow account gets the usual time.
+  const [remoteProfiles, pins] = await Promise.all([
+    ProfileSyncService.pull(),
+    ProfileSyncService.pullProfileLockStates({ requireFresh: true }),
+    startupRoute
+  ]);
+  if (!AuthManager.isSessionCurrent(generation)) return;
+  const profileId = String(ProfileManager.getActiveProfileId());
+  const waiting = lockWaitingForPlayer === profileId;
+  const newlyLocked = pins === null ? waiting : pins[profileId] === true && (previousPins[profileId] !== true || waiting);
+  // A film isn't torn away: the PIN is asked for once it is closed.
+  lockWaitingForPlayer = newlyLocked && (pins === null || Router.getCurrent() === "player") ? profileId : null;
+  if (pins === null || lockWaitingForPlayer) {
+    // A PIN set on another device must still reach this one.
+    setTimeout(() => {
+      if (AuthManager.isSessionCurrent(generation)) checkProfilesAgain();
+    }, PROFILE_CHECK_RETRY_MS);
+  }
+  if (StartupSyncService.profileScopedSyncEnabled && newlyLocked && !lockWaitingForPlayer &&
+      !ProfileSyncService.hasVerifiedProfilePin(profileId)) {
+    startupPinGate = true;
+    hasSelectedProfileThisSession = false;
+    StartupSyncService.stop();
+    StartupSyncService.start({ runInitialPull: false });
+    Router.resetForSignOut();
+    await Router.navigate("profileSelection", {
+      skipInitialProfileSync: true,
+      profilePinEnabled: pins,
+      unlockProfileId: profileId
+    }, { replaceHistory: true, skipStackPush: true });
+    return;
+  }
+  if (Router.getCurrent() === "profileSelection") {
+    const picker = Router.getCurrentScreen();
+    const profiles = remoteProfiles === null ? null : await ProfileManager.getProfiles();
+    if (!AuthManager.isSessionCurrent(generation) || Router.getCurrentScreen() !== picker) return;
+    picker.applyStartupProfileState({ profiles, pins });
+  }
+  if (StartupSyncService.profileScopedSyncEnabled) await StartupSyncService.requestSyncNow();
 }
 
 function setupProviderCredentialForegroundLifecycle() {
@@ -393,14 +454,26 @@ async function bootstrapApp() {
 
   markBootStage("Restoring session");
   DeviceSessionRegistration.start();
+  let concealedAccountScreen;
+  let startupRoute;
   AuthManager.subscribe((state, detail) => {
     if (state === AuthState.LOADING) {
+      startupPinGate = false;
+      if (detail?.ownerChanged) {
+        // A film of the account before must not be saved into this one.
+        void PlayerController.stop({ flushProgress: false, allowCloudSync: false });
+        hasSelectedProfileThisSession = false;
+        concealedAccountScreen = Router.getCurrentScreen()?.container;
+        if (concealedAccountScreen) concealedAccountScreen.style.visibility = "hidden";
+        Router.resetForSignOut();
+      }
       StartupSyncService.stop();
       ProviderCredentialSyncService.cancelForegroundPull();
       return;
     }
 
     if (state === AuthState.SIGNED_OUT) {
+      startupPinGate = false;
       resetPlaybackRestartForAccount();
       StartupSyncService.stop();
       ProviderCredentialSyncService.cancelForegroundPull();
@@ -432,11 +505,21 @@ async function bootstrapApp() {
     }
 
     if (state === AuthState.AUTHENTICATED) {
+      if (detail?.ownerVerified) {
+        checkProfilesAgain(startupRoute);
+        return;
+      }
+      const generation = AuthManager.getSessionGeneration();
       markBootStage("Loading profiles");
       StartupSyncService.start({ runInitialPull: false });
-      routeAfterAuthentication().catch((error) => {
+      startupRoute = routeAfterAuthentication().catch((error) => {
         console.warn("Failed to resolve authenticated route", error);
-        Router.navigate("profileSelection");
+        if (AuthManager.isSessionCurrent(generation)) return Router.navigate("profileSelection");
+      }).finally(() => {
+        if (concealedAccountScreen && AuthManager.isSessionCurrent(generation)) {
+          concealedAccountScreen.style.removeProperty("visibility");
+          concealedAccountScreen = null;
+        }
       });
     }
   });

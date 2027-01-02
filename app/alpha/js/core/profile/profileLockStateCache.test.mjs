@@ -215,3 +215,15 @@ test("only a caller that asks for a fresh answer can get none", async () => {
     assert.equal(await service.pullProfileLockStates({ requireFresh: true }), null);
   });
 });
+
+
+test("an older lock-list reply cannot erase a PIN set while it was pending", async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  await withProfileGlobals({ localStorage: createLocalStorage(), authenticated: true, rpc: () => promise }, async (service) => {
+    const olderRead = service.pullProfileLockStates();
+    service.rememberProfileLockState("1", true);
+    resolve([]);
+    await olderRead;
+    assert.equal(service.readCachedProfileLockStates()["1"], true);
+  });
+});

@@ -432,7 +432,7 @@ async function pushOnce({ sessionGeneration, profileId }) {
   const state = progressPushState(sessionGeneration, profileId);
   const stillOwned = () => AuthManager.isSessionCurrent(sessionGeneration) && resolveProfileId() === profileId;
   try {
-    if (!AuthManager.isAuthenticated || !stillOwned()) {
+    if (!AuthManager.isAuthenticated || AuthManager.isUsingCachedOwner || !stillOwned()) {
       return false;
     }
     if (reconnectPullOwed) {
@@ -512,6 +512,7 @@ async function pushOnce({ sessionGeneration, profileId }) {
     state.failedAt = 0;
     return retiredDeleted;
   } catch (error) {
+    if (error?.code === "ACCOUNT_VERIFICATION_PENDING") return false;
     if (typeof pushSignature === "string" && pushSignature) {
       state.lastFailed = pushSignature;
     }
