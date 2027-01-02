@@ -357,21 +357,27 @@ test("while a film plays the next read is under way, reads grow, and nothing is 
   assert.equal(careful.samples, plain.samples);
 });
 
-test("dragging along the bar reads only where the finger rests", async () => {
+test("dragging along the bar reads only where the finger rests", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
   const session = new RemuxSession({ video: { currentTime: 0 }, demuxer: {}, audioTrack: {} });
   const read = [];
   session.resetBuffersFor = async () => {};
   session.run = async (time) => { read.push(time); };
-  const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const pass = async (ms) => {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(ms);
+    await new Promise(setImmediate);
+  };
   session.readAgainFrom(10);
-  await rest(5);
+  await pass(0);
   assert.deepEqual(read, [10], "a single jump doesn't wait");
-  for (const time of [20, 30, 40, 50]) { session.readAgainFrom(time); await rest(20); }
-  await rest(350);
+  for (const time of [20, 30, 40, 50]) { session.readAgainFrom(time); await pass(20); }
+  assert.deepEqual(read, [10]);
+  await pass(300);
   assert.deepEqual(read, [10, 50]);
   session.readAgainFrom(60);
   session.destroyed = true;
-  await rest(350);
+  await pass(300);
   assert.deepEqual(read, [10, 50]);
 });
 
