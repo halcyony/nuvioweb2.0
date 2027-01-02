@@ -9,11 +9,12 @@ import { openMp4 } from "./mp4Demuxer.js";
 import { canTranscodeInThisBrowser, isTranscodeCandidate } from "./audioTranscoder.js";
 import { RemuxSession, canRemuxInThisBrowser, isRemuxTrackPlayable } from "./remuxSession.js";
 import { createEmbeddedSubtitleLoader, listTextSubtitleTracks } from "./mkvSubtitles.js";
+import { collectPictureSubtitles, createPictureSubtitleReader, listPictureSubtitleTracks, placePictureParts } from "./pictureSubtitles.js";
 import { classifyStreamProbe } from "../../streams/streamPlayability.js";
 import { rememberPlaybackReport, rememberPlaybackReportFailure } from "../../streams/playbackReport.js";
 import { tracePlaybackRead } from "../../streams/playbackHistory.js";
 
-export { createEmbeddedSubtitleLoader, listTextSubtitleTracks };
+export { createEmbeddedSubtitleLoader, createPictureSubtitleReader, listPictureSubtitleTracks, listTextSubtitleTracks, placePictureParts };
 
 // A source check reads the file's header only: a few small range reads, and
 // for an MP4 with its index at the end, that index. Past this it gives up.
@@ -135,6 +136,7 @@ async function openForPlaybackInternal(url, { fetchImpl, signal, onRetry, openSo
   const demuxer = await openMatroska(source);
   if (!demuxer.seekable) throw new RemuxUnavailableError("no-cues");
   demuxer.fileSize = source.size;
+  demuxer.pictures = collectPictureSubtitles(demuxer);
   await demuxer.resolveFrameDependentTracks();
   const videoTrack = demuxer.tracks.find((track) => track.kind === "video") || null;
   if (videoTrack && !isRemuxTrackPlayable(videoTrack)) {

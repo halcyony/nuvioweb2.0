@@ -11514,6 +11514,20 @@ button:focus-visible {
   display: none;
 }
 
+.player-picture-subtitles {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.player-picture-subtitles canvas {
+  position: absolute;
+}
+
 .player-html-subtitle-cue {
   position: absolute;
   display: flex;

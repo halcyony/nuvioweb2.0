@@ -4522,6 +4522,7 @@ export const PlayerScreen = {
         <div id="playerGestureFeedback" class="player-gesture-feedback hidden" aria-live="polite"></div>
 
         <div id="playerHtmlSubtitles" class="player-html-subtitles hidden" aria-hidden="true"></div>
+        <div id="playerPictureSubtitles" class="player-picture-subtitles" aria-hidden="true"></div>
 
         <div id="playerSeekOverlay" class="player-seek-overlay hidden">
           <div class="player-seek-overlay-track"><div id="playerSeekFill" class="player-seek-fill"></div></div>
@@ -5792,6 +5793,7 @@ export const PlayerScreen = {
           aspectToast: uiRoot.querySelector("#playerAspectToast"),
           gestureFeedback: uiRoot.querySelector("#playerGestureFeedback"),
           htmlSubtitles: uiRoot.querySelector("#playerHtmlSubtitles"),
+          pictureSubtitles: uiRoot.querySelector("#playerPictureSubtitles"),
           seekOverlay: uiRoot.querySelector("#playerSeekOverlay"),
           seekDirection: uiRoot.querySelector("#playerSeekDirection"),
           seekPreview: uiRoot.querySelector("#playerSeekPreview"),
@@ -16765,13 +16767,22 @@ export const PlayerScreen = {
       name: track.label || "",
       forced: track.forced,
       addonName: t("player.subtitles.embedded", {}, "In the file"),
+      isPicture: track.codec === "pgs",
       embeddedTrackId: track.id
     }));
   },
 
   mergeEmbeddedSubtitleCandidates({ refresh = true } = {}) {
     const current = (this.subtitles || []).filter((subtitle) => subtitle?.embeddedTrackId == null);
-    this.subtitles = this.mergeSubtitleCandidates(this.embeddedSubtitleCandidates(), current);
+    // The film's own English always fits, so it goes first. In another language
+    // an add-on's text goes before the film's pictures: it may carry a second
+    // language, and its size and look can be set.
+    const later = (subtitle) => subtitle.isPicture && normalizeTrackLanguageCode(subtitle.lang)?.split("-")[0] !== "en";
+    const own = this.embeddedSubtitleCandidates();
+    this.subtitles = this.mergeSubtitleCandidates(
+      [...own.filter((subtitle) => !later(subtitle)), ...current],
+      own.filter(later)
+    );
     if (refresh) this.refreshTrackDialogs();
   },
 
@@ -16791,6 +16802,10 @@ export const PlayerScreen = {
         ? PlayerController.createEmbeddedSubtitleLoader(subtitle.embeddedTrackId)
         : null;
     if (!video || !loader) return;
+    if (loader.pictures) {
+      this.startPictureSubtitleFeed(loader, trackNode, subtitle);
+      return;
+    }
     const BEHIND_SECONDS = 5;
     const AHEAD_SECONDS = 120;
     // A read without an answer must not end the subtitles for good.
@@ -16860,11 +16875,63 @@ export const PlayerScreen = {
     void pump();
   },
 
+  // Blu-ray subtitles are pictures: drawn over the film where the disc puts
+  // them, larger on a small screen.
+  startPictureSubtitleFeed(loader, trackNode, subtitle) {
+    const video = PlayerController.video;
+    const layer = this.uiRefs?.pictureSubtitles;
+    if (!layer) return;
+    const feed = { trackNode, subtitle, shown: new Set(), layer, busy: false, drawn: "" };
+    const draw = async () => {
+      if (feed.busy || this.embeddedSubtitleFeed !== feed) return;
+      feed.busy = true;
+      try {
+        const seconds = Number(video.currentTime || 0) - Number(this.subtitleDelayMs || 0) / 1000;
+        const screen = await loader.pictures.at(seconds);
+        if (this.embeddedSubtitleFeed !== feed) return;
+        const film = video.getBoundingClientRect();
+        const box = layer.getBoundingClientRect();
+        const style = this.subtitleStyleSettings || {};
+        const view = {
+          boxWidth: film.width, boxHeight: film.height, videoWidth: video.videoWidth, videoHeight: video.videoHeight,
+          fit: globalThis.getComputedStyle?.(video)?.objectFit || "contain",
+          size: normalizeSubtitleFontSize(style.fontSize) / 120
+        };
+        const key = `${screen.key}|${screen.parts.length}|${film.left - box.left}|${film.top - box.top}|${Object.values(view).join("|")}`;
+        if (key === feed.drawn) return;
+        feed.drawn = key;
+        const places = loader.place(screen, view);
+        layer.replaceChildren(...places.map((place, index) => {
+          const part = screen.parts[index];
+          const canvas = document.createElement("canvas");
+          canvas.width = part.width;
+          canvas.height = part.height;
+          canvas.getContext("2d").putImageData(new ImageData(part.rgba, part.width, part.height), 0, 0);
+          canvas.style.left = `${film.left - box.left + place.left}px`;
+          canvas.style.top = `${film.top - box.top + place.top}px`;
+          canvas.style.width = `${place.width}px`;
+          canvas.style.height = `${place.height}px`;
+          return canvas;
+        }));
+      } catch (error) {
+        console.warn("Picture subtitle could not be drawn", error);
+      } finally {
+        feed.busy = false;
+      }
+    };
+    feed.timer = setInterval(draw, 100);
+    this.embeddedSubtitleFeed = feed;
+    void draw();
+  },
+
   stopEmbeddedSubtitleFeed() {
     const feed = this.embeddedSubtitleFeed;
     this.embeddedSubtitleFeed = null;
     if (!feed) return;
+    clearInterval(feed.timer);
+    feed.layer?.replaceChildren();
     feed.load?.controller.abort();
+    if (!feed.video) return;
     feed.video?.removeEventListener("timeupdate", feed.onTime);
     feed.video?.removeEventListener("seeked", feed.onTime);
   },

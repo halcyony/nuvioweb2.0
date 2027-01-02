@@ -14,6 +14,7 @@ These are short (6 s, 320x180, 10 fps) files with one video track and one or mor
 | `truehd-first.mkv` | the picture of `ac3-only.mkv` | TrueHD 5.1 `eng`, 550 Hz in the centre (first, default); AAC stereo `eng` 770 Hz |
 | `long-gaps.mkv` | H.264 High 160x90, 12 fps, 60 s, a key picture only at 0, 1.25, 11.5, 13, 24, 34.5, 45 and 55 s, as re-encoded films have them | AAC 440 Hz `eng`; AAC 880 Hz `fra` |
 | `subtitles.mkv` | H.264 High, B-frames | AAC 440 Hz `eng` "English"; subtitles: SRT `eng` "English" ("English line 0" to "English line 5") and ASS `spa` "Español" ("Línea N en español", in italics), one line per second, indexed in the Cues by FFmpeg |
+| `picture-subtitles.mkv` | the picture of `subtitles.mkv` | AAC 440 Hz `eng`; PGS `spa` and `eng`: a box at the bottom from 0.5 to 2.5 s, one at the top and one at the bottom from 3 to 5 s |
 
 These files are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). No third-party film, music, artwork or stream is used. Generator source follows the repository license.
 
@@ -34,5 +35,7 @@ ffmpeg -i ac3-only.mkv -f lavfi -i "sine=f=550:d=6:r=48000,volume=3.2" -f lavfi 
 ```
 
 `long-gaps.mkv` comes from the ffmpeg command line too: `testsrc2=s=160x90:r=12:d=60` with two `sine` sources, `-c:v libx264 -profile:v high -pix_fmt yuv420p -preset veryfast -crf 40 -g 1000 -sc_threshold 0 -force_key_frames "0,1.25,11.5,13,24,34.5,45,55" -c:a aac -b:a 48k`.
+
+`picture-subtitles.mkv`: `node scripts/make-picture-subtitles.mjs a.sup`, then `ffmpeg -i subtitles.mkv -i a.sup -map 0:v -map 0:a:0 -map 1 -map 1 -c copy -metadata:s:s:0 language=spa -metadata:s:s:1 language=eng picture-subtitles.mkv`.
 
 Encoder output differs between FFmpeg builds, and Matroska files get a new random segment UID on every run, so CI uses the committed files. When adding a file, generate only that file by name, so the existing ones and their provenance entries stay as committed. [provenance.json](provenance.json) records the PyAV/libavformat versions, sizes and SHA-256 hashes.
