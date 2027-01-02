@@ -13561,7 +13561,11 @@ export const PlayerScreen = {
   openSubtitleEarBar() {
     this.closeSubtitleDialog();
     // There is nothing to hear while the film is paused.
-    if (this.paused) this.togglePause({ focusControls: false });
+    // The film itself knows first: its pause message may still be on the way.
+    if (this.paused || PlayerController.video?.paused) {
+      this.paused = true;
+      this.togglePause({ focusControls: false });
+    }
     this.setControlsVisible(false);
     this.closeSubtitleEarBar();
     const root = this.uiRefs?.aspectToast?.parentElement;
