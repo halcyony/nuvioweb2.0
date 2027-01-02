@@ -1,3 +1,4 @@
+import { lateReportStoppedAt } from "./lateReturnReport.js";
 import { followPagePlayer } from "../streams/playbackHistory.js";
 import { PlayerSettingsStore } from "../../data/local/playerSettingsStore.js";
 import { watchProgressRepository } from "../../data/repository/watchProgressRepository.js";
@@ -457,6 +458,9 @@ export const PlayerController = {
       const failedAt = this.getCurrentTimeSeconds();
       state.session.destroy();
       state.session = null;
+      // The one that could not be switched to is not tried again.
+      state.activeIndex = null;
+      state.wantedIndex = null;
       if (error) {
         this.startRemuxPlayback(state.url, { mimeType: state.mimeType, startTime: failedAt, restarts: 1 });
       }
@@ -1087,11 +1091,25 @@ export const PlayerController = {
   },
 
   /** Plays an MKV inside the page: read, repackaged and fed to the browser. */
-  startRemuxPlayback(url, { mimeType = null, playToken = null, startTime = 0, restarts = 0, waits = 0 } = {}) {
+  startRemuxPlayback(url, { mimeType = null, playToken = null, startTime = 0, restarts = 0, waits = 0, held = null } = {}) {
+    // A new start of the same file keeps the sound that was picked. After two
+    // that failed it is left out, in case the sound is the trouble.
+    const before = this.remuxAudio?.fromStart && this.remuxAudio.url === url && restarts < 3 ? this.remuxAudio : null;
+    const wantedIndex = before?.activeIndex ?? before?.wantedIndex ?? null;
     this.teardownRemuxAudio();
-    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, fromStart: true, startTime, abortController: new AbortController() };
+    const state = { url, mimeType, status: "probing", reason: "", module: null, probe: null, session: null, activeIndex: null, wantedIndex, fromStart: true, startTime, held, abortController: new AbortController() };
     this.remuxAudio = state;
     this.playbackEngine = "remux";
+    // While a new start waits for the connection, the film in hand still plays:
+    // the viewer may jump or pause in it. Once the picture is handed to the new
+    // start, the browser sets it to the beginning and to paused by itself: from
+    // then until it runs, `held` says what the viewer wants.
+    const isHeld = () => state.held !== null ? state.held : restarts > 0 && Number(this.video?.readyState || 0) > 0 && Boolean(this.video.paused);
+    const place = () => {
+      const shown = Number(this.video?.readyState || 0) > 0 ? this.getCurrentTimeSeconds() : 0;
+      return restarts > 0 && (shown > 0 || (state.held === null && Number(this.video?.readyState || 0) > 0)) ? shown : state.startTime;
+    };
+    const again = (options) => this.startRemuxPlayback(url, { mimeType, playToken, startTime: place(), held: state.held, ...options });
     const current = () => this.remuxAudio === state && (playToken === null || this.isPlaybackRequestActive(playToken, url));
     const plainFile = () => {
       this.remuxAudio = null;
@@ -1126,12 +1144,12 @@ export const PlayerController = {
         this.noteEmbeddedSubtitles(state, probe.demuxer);
         state.probe = probe;
         state.status = "ready";
-        state.activeIndex = probe.startIndex;
+        state.activeIndex = probe.audioTracks[wantedIndex]?.playable ? wantedIndex : probe.startIndex;
         const session = new state.module.RemuxSession({
           video: this.video,
           demuxer: probe.demuxer,
           videoTrack: probe.videoTrack,
-          audioTrack: probe.audioTracks[probe.startIndex].track,
+          audioTrack: probe.audioTracks[state.activeIndex].track,
           onFatal: (error) => {
             if (!current() || state.session !== session) return;
             if (this.beginPlaybackRecovery()?.aborted) return;
@@ -1140,11 +1158,11 @@ export const PlayerController = {
             state.session = null;
             // A fresh start covers a lost connection or a decoder reset. Film
             // that played on since the last one earns a new set of tries.
-            const played = time - startTime > 30;
+            const played = time - state.startTime > 30;
             const next = played ? 1 : restarts + 1;
             if (next === 2) this.emitVideoEvent("copytrouble");
             if (next > 3) failed(error);
-            else this.startRemuxPlayback(url, { mimeType, playToken, startTime: time, restarts: next });
+            else again({ startTime: time || state.startTime, restarts: next });
           },
           onStuck: () => {
             const { track } = probe.audioTracks[state.activeIndex] || {};
@@ -1166,8 +1184,17 @@ export const PlayerController = {
           destroy();
         };
         this.emitVideoEvent("audiotrackschanged", { playbackEngine: "remux" });
-        return session.start({ startTime }).then(() => {
-          if (current()) this.attemptBrowserVideoPlay({ warningLabel: "Playback start rejected", playToken });
+        const wantsPause = isHeld();
+        state.startTime = place();
+        state.held = wantsPause;
+        // The picture starts by itself otherwise, as it does for a new film.
+        if (state.held) this.video.autoplay = false;
+        return session.start({ startTime: state.startTime }).then(() => {
+          if (!current()) return;
+          const wasHeld = state.held;
+          state.held = null;
+          if (wasHeld) this.finishPlaybackRecovery();
+          else this.attemptBrowserVideoPlay({ warningLabel: "Playback start rejected", playToken });
         });
       })
       .catch((error) => {
@@ -1180,7 +1207,7 @@ export const PlayerController = {
           }
           if (waits === 1) this.emitVideoEvent("copytrouble");
           state.waitTimer = setTimeout(() => {
-            if (current()) this.startRemuxPlayback(url, { mimeType, playToken, startTime, restarts, waits: waits + 1 });
+            if (current()) again({ restarts, waits: waits + 1 });
           }, 5000);
           return;
         }
@@ -2321,6 +2348,7 @@ export const PlayerController = {
     this.setPlaybackRecoveryPaused(true);
     // Paused before the film was let go: the opening gate must not start it.
     if (this.startupAudioGateActive) this.playbackStartPaused = true;
+    if (typeof this.remuxAudio?.held === "boolean") this.remuxAudio.held = true;
     this.video.pause();
     this.stopProgressSaveTimer();
     this.flushCurrentProgress({ forceCloudSync: true });
@@ -2330,6 +2358,8 @@ export const PlayerController = {
 
   resume() {
     if (!this.video) return;
+
+    if (typeof this.remuxAudio?.held === "boolean") this.remuxAudio.held = false;
 
     const startWasHeld = this.playbackStartPaused;
     this.playbackStartPaused = false;
@@ -2680,7 +2710,8 @@ export const PlayerController = {
     handoff,
     outcome,
     positionSeconds = null,
-    durationSeconds = null
+    durationSeconds = null,
+    ageSeconds = 0
   } = {}) {
     const context = handoff?.progressContext;
     if (!context?.itemId || !["finished", "stopped"].includes(outcome)) {
@@ -2703,12 +2734,15 @@ export const PlayerController = {
     if (durationMs > 0 && reportedPositionMs > durationMs * 1.1 + 60000) {
       return false;
     }
+    // Fetched long after the player stopped: saved with the time it stopped.
+    const stoppedAt = lateReportStoppedAt(ageSeconds);
     if (outcome === "finished") {
       return PlayerController.completePlayback.call(this, context, { externalAuthoritative: true });
     }
     if (reportedPositionMs <= 0) return false;
     const applied = await this.flushProgress(reportedPositionMs, durationMs, false, context, {
-      externalAuthoritative: true
+      externalAuthoritative: true,
+      ...(stoppedAt ? { savedAt: stoppedAt } : {})
     });
     if (applied) {
       this.acceptExternalPlaybackProgress?.(context, reportedPositionMs, durationMs);
@@ -2728,7 +2762,7 @@ export const PlayerController = {
     durationMs,
     clear = false,
     context = null,
-    { allowCloudSync = true, externalAuthoritative = false, ended = false } = {}
+    { allowCloudSync = true, externalAuthoritative = false, ended = false, savedAt = 0 } = {}
   ) {
     const active = context || this.createProgressContext();
     if (!active?.itemId) {
@@ -2805,7 +2839,8 @@ export const PlayerController = {
         // source instead of reopening the stream picker.
         streamIdentity: active.streamIdentity || null,
         positionMs: Math.max(0, Math.trunc(safePosition)),
-        durationMs: hasFiniteDuration ? Math.max(0, Math.trunc(safeDuration)) : 0
+        durationMs: hasFiniteDuration ? Math.max(0, Math.trunc(safeDuration)) : 0,
+        ...(savedAt ? { updatedAt: savedAt } : {})
       },
       { authoritative: externalAuthoritative }
     );

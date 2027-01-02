@@ -1,4 +1,6 @@
 import { hostName, isQuietAddon } from "../home/missingAddons.js";
+import { noteSubtitleLine } from "../../../core/player/subtitleByEar.js";
+import { SleepTimer } from "../../../core/player/sleepTimer.js";
 import { diagnosePlaybackFailure, exportPlaybackDiagnostic } from "../../../core/player/failureDiagnostics.js";
 import { diagnosticExplanation, diagnosticNextAction } from "./failureDiagnosticText.js";
 import { PlayerController } from "../../../core/player/playerController.js";
@@ -36,7 +38,7 @@ import { parentalGuideRepository } from "../../../data/repository/parentalGuideR
 import { skipIntroRepository } from "../../../data/repository/skipIntroRepository.js";
 import { PlayerSettingsStore } from "../../../data/local/playerSettingsStore.js";
 import { StreamBadgeSettingsStore } from "../../../data/local/streamBadgeSettingsStore.js";
-import { captureFailedPlaybackReport, copyPlaybackReport, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
+import { captureFailedPlaybackReport, copyPlaybackReport, describePlayback, rememberPlaybackReportFailure } from "../../../core/streams/playbackReport.js";
 import { notePlaybackStep, registerPlaybackCopy } from "../../../core/streams/playbackHistory.js";
 import { playabilityProbeUrl } from "../../../core/streams/streamPlayability.js";
 import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
@@ -363,6 +365,7 @@ const SUBTITLE_LANGUAGE_OFF_KEY = "__off__";
 const SUBTITLE_LANGUAGE_UNKNOWN_KEY = "__unknown__";
 const SUBTITLE_TEXT_COLORS = ["#FFFFFF", "#D9D9D9", "#FFD700", "#00E5FF", "#FF5C5C", "#00FF88"];
 const SUBTITLE_OUTLINE_COLORS = ["#000000", "#FFFFFF", "#00E5FF", "#FF5C5C"];
+const SUBTITLE_BACKGROUNDS = ["#00000000", "#00000080", "#000000CC", "#000000"];
 const SUBTITLE_DELAY_MIN_MS = -60000;
 const SUBTITLE_DELAY_MAX_MS = 60000;
 const SUBTITLE_DELAY_STEP_MS = 100;
@@ -1646,6 +1649,10 @@ function isSubtitleLanguageOnlyDetail(value, languageLabel = "", languageKey = "
   return false;
 }
 
+function isPressOnlyStyleItem(item) {
+  return item?.id === "reset" || Boolean(item?.press);
+}
+
 function styleChipLabel(value = "") {
   return String(value || "")
     .replace(/^#/, "")
@@ -2079,8 +2086,35 @@ function sourceFileLine(stream = {}) {
     : "";
 }
 
+const REST_OF_TAP = ["touchstart", "touchend", "pointerup", "mousedown", "mouseup", "click"];
+
+function isRemoteBackKey(event) {
+  return (
+    ["Escape", "Backspace", "GoBack", "BrowserBack", "XF86Back"].includes(event.key) ||
+    [461, 10009].includes(event.keyCode)
+  );
+}
+
+function swallowRestOfTap() {
+  const cleanup = () => {
+    clearTimeout(timer);
+    REST_OF_TAP.forEach((type) => window.removeEventListener(type, swallow, true));
+    window.removeEventListener("pointerdown", cleanup, true);
+  };
+  const swallow = (event) => {
+    if (event.cancelable) event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === "click") cleanup();
+  };
+  const timer = setTimeout(cleanup, 500);
+  REST_OF_TAP.forEach((type) => window.addEventListener(type, swallow, { capture: true, passive: false }));
+  window.addEventListener("pointerdown", cleanup, { capture: true, once: true });
+}
+
 export const PlayerScreen = {
   async mount(params = {}) {
+    this.sleepHandoff = false;
+    this.subtitleEar = {};
     this.container = document.getElementById("player");
     this.unbindDesktopPlayerPointerBridge();
     this.container.style.display = "block";
@@ -4463,6 +4497,7 @@ export const PlayerScreen = {
             <div class="player-loading-subtitle${loadingMeta.subtitle ? "" : " hidden"}">${escapeHtml(loadingMeta.subtitle || "")}</div>
             <div class="player-loading-status hidden"></div>
           </div>
+          ${Environment.isBrowser() ? `<button type="button" class="player-loading-report" data-copy-loading-report>${escapeHtml(t("playback_copy_report", {}, "Copy report"))}</button>` : ""}
         </div>
 
         <div id="playerBufferingSpinner" class="player-loading-spinner hidden" aria-hidden="true">
@@ -5306,6 +5341,7 @@ export const PlayerScreen = {
     }
     const blockedSelector = [
       ".player-tap-to-start",
+      ".player-ear-bar",
       "[data-player-desktop-back]",
       ".player-controls-top",
       ".player-controls-bottom",
@@ -5732,6 +5768,7 @@ export const PlayerScreen = {
       ? {
           root: uiRoot,
           loadingOverlay: uiRoot.querySelector("#playerLoadingOverlay"),
+          loadingReport: uiRoot.querySelector("[data-copy-loading-report]"),
           bufferingSpinner: uiRoot.querySelector("#playerBufferingSpinner"),
           startupErrorOverlay: uiRoot.querySelector("#playerStartupErrorOverlay"),
           torrentOverlay: uiRoot.querySelector("#playerTorrentOverlay"),
@@ -5781,6 +5818,13 @@ export const PlayerScreen = {
           )
         }
       : null;
+    if (this.uiRefs?.loadingReport) {
+      this.uiRefs.loadingReport.onclick = async (event) => {
+        const button = event.currentTarget;
+        const copied = await this.copyCurrentPlaybackReport(event);
+        button.textContent = copied ? t("playback_report_copied", {}, "Playback report copied") : t("playback_report_copy_failed", {}, "Could not copy the playback report");
+      };
+    }
     this.lastUiTickState = {
       bufferedVisible: false,
       bufferedWidth: "",
@@ -7558,6 +7602,7 @@ export const PlayerScreen = {
   },
 
   maybeAutoplayNextEpisode() {
+    if (SleepTimer.endsWithEpisode) return false;
     const isVideoPaused = Boolean(PlayerController.video?.paused);
     if (
       this.nextEpisodeLaunching ||
@@ -7913,48 +7958,49 @@ export const PlayerScreen = {
    * source is chosen and tried in the same way.
    */
   async startNextEpisodeFromSources(nextEpisode, itemType, { userInitiated = false } = {}) {
+    const launchToken = Number(this.nextEpisodeLaunchToken || 0) + 1;
+    this.nextEpisodeLaunchToken = launchToken;
     this.nextEpisodeLaunching = true;
     const index = this.episodes.findIndex(
       (episode) => String(episode?.id || "") === String(nextEpisode.videoId || "")
     );
     const following = index >= 0 ? this.episodes[index + 1] || null : null;
     await PlayerController.flushCurrentProgress({ allowCloudSync: false });
+    if (!this.isNextEpisodeLaunchActive(launchToken)) return false;
     void PlayerController.pushProgressIfDue?.(true);
     const from = this.params?.streamRouteParams || {};
-    await Router.navigate(
-      "stream",
-      {
-        itemId: this.params?.itemId,
-        itemType,
-        imdbId: this.params?.imdbId || null,
-        tmdbId: this.params?.tmdbId || this.params?.tmdb_id || null,
-        traktId: this.params?.traktId || this.params?.trakt_id || null,
-        contentLanguage: this.contentLanguage || null,
-        itemTitle: this.params?.playerTitle || from.itemTitle || "",
-        year: from.year || "",
-        backdrop: this.params?.playerBackdropUrl || from.backdrop || null,
-        poster: from.poster || null,
-        logo: this.params?.playerLogoUrl || from.logo || null,
-        parentalWarnings: this.params?.parentalWarnings || null,
-        parentalGuide: this.params?.parentalGuide || null,
-        videoId: nextEpisode.videoId,
-        season: nextEpisode.season,
-        episode: nextEpisode.episode,
-        episodeTitle: nextEpisode.episodeTitle || "",
-        episodes: this.episodes || [],
-        nextEpisodeVideoId: following?.id || null,
-        nextEpisodeLabel: following ? `S${following.season}E${following.episode}` : null,
-        nextEpisodeSeason: following?.season ?? null,
-        nextEpisodeEpisode: following?.episode ?? null,
-        nextEpisodeTitle: following?.title || "",
-        nextEpisodeReleased: following?.released || "",
-        fromDetailRoute: true,
-        consecutiveAutoPlayCount: userInitiated
-          ? 0
-          : Number(this.consecutiveAutoPlayCount || 0) + 1
-      },
-      { skipStackPush: true, replaceHistory: true }
-    );
+    const streamParams = {
+      itemId: this.params?.itemId,
+      itemType,
+      imdbId: this.params?.imdbId || null,
+      tmdbId: this.params?.tmdbId || this.params?.tmdb_id || null,
+      traktId: this.params?.traktId || this.params?.trakt_id || null,
+      contentLanguage: this.contentLanguage || null,
+      itemTitle: this.params?.playerTitle || from.itemTitle || "",
+      year: from.year || "",
+      backdrop: this.params?.playerBackdropUrl || from.backdrop || null,
+      poster: from.poster || null,
+      logo: this.params?.playerLogoUrl || from.logo || null,
+      parentalWarnings: this.params?.parentalWarnings || null,
+      parentalGuide: this.params?.parentalGuide || null,
+      videoId: nextEpisode.videoId,
+      season: nextEpisode.season,
+      episode: nextEpisode.episode,
+      episodeTitle: nextEpisode.episodeTitle || "",
+      episodes: this.episodes || [],
+      nextEpisodeVideoId: following?.id || null,
+      nextEpisodeLabel: following ? `S${following.season}E${following.episode}` : null,
+      nextEpisodeSeason: following?.season ?? null,
+      nextEpisodeEpisode: following?.episode ?? null,
+      nextEpisodeTitle: following?.title || "",
+      nextEpisodeReleased: following?.released || "",
+      fromDetailRoute: true,
+      consecutiveAutoPlayCount: userInitiated
+        ? 0
+        : Number(this.consecutiveAutoPlayCount || 0) + 1
+    };
+    this.sleepHandoff = streamParams;
+    await Router.navigate("stream", streamParams, { skipStackPush: true, replaceHistory: true });
     return true;
   },
 
@@ -8051,6 +8097,7 @@ export const PlayerScreen = {
         return false;
       }
       void PlayerController.pushProgressIfDue?.(true);
+      this.sleepHandoff = true;
       await Router.navigate(
         "player",
         {
@@ -8992,7 +9039,7 @@ export const PlayerScreen = {
       ["hlstrackschanged", onTrackListChanged],
       ["dashtrackschanged", onTrackListChanged],
       ["audiotrackschanged", onTrackListChanged],
-      ["embeddedsubtitleschanged", () => this.mergeEmbeddedSubtitleCandidates()]
+      ["embeddedsubtitleschanged", () => this.onEmbeddedSubtitlesChanged()]
     ];
 
     bindings.forEach(([eventName, handler]) => {
@@ -9159,6 +9206,11 @@ export const PlayerScreen = {
           ]
         : []),
       {
+        action: "sleepTimer",
+        label: this.getSleepTimerLabel(),
+        title: t("player_sleep_timer", {}, "Sleep timer")
+      },
+      {
         action: "aspect",
         icon: "assets/icons/ic_player_aspect_ratio.svg",
         title: t("player_more_aspect_ratio", {}, "Aspect Ratio")
@@ -9169,6 +9221,94 @@ export const PlayerScreen = {
         title: t("player_go_back", {}, "Back")
       }
     ]);
+  },
+
+  getSleepTimerLabel() {
+    if (SleepTimer.endsWithEpisode) return t("player_sleep_after_episode", {}, "Sleep after episode");
+    return SleepTimer.minutesLeft
+      ? t("player_sleep_minutes", [SleepTimer.minutesLeft], "Sleep %1$s min")
+      : t("player_sleep_off", {}, "Sleep");
+  },
+
+  // The button counts down in place, so the focus on it is not disturbed.
+  syncSleepTimerLabel() {
+    const label = this.getSleepTimerLabel();
+    this.uiRefs?.aspectToast?.parentElement
+      ?.querySelectorAll('[data-action="sleepTimer"] span')
+      .forEach((node) => {
+        if (node.textContent === label) return;
+        node.textContent = label;
+        const button = node.parentElement;
+        if (button.hasAttribute("aria-label")) {
+          button.setAttribute("aria-label", `${button.title}: ${label}`);
+        }
+      });
+  },
+
+  stepSleepTimer() {
+    const chosen = SleepTimer.next({
+      episodes: normalizeItemType(this.params?.itemType || "movie") === "series",
+      // Between two episodes the source screen is up for a moment. Back also
+      // leads there, and that is leaving.
+      stillWatchingHere: () =>
+        Router.getCurrent() === "player" ||
+        (Router.getCurrent() === "stream" &&
+          this.sleepHandoff === Router.currentParams &&
+          Router.getCurrentScreen()?.startingByItself),
+      onNotice: (seconds) => {
+        this.showSleepNotice(seconds);
+        this.syncSleepTimerLabel();
+      },
+      onEnd: () => this.fallAsleep()
+    });
+    // The next episode may already be on its way, near the end of this one.
+    if (chosen === "episode" && this.nextEpisodeLaunching) this.cancelNextEpisodeLaunch();
+    this.renderControlButtons();
+    this.resetControlsAutoHide();
+  },
+
+  fallAsleep() {
+    if (Router.getCurrent() !== "player") return false;
+    // An episode that is about to start would start without a timer.
+    if (this.nextEpisodeLaunching) this.cancelNextEpisodeLaunch();
+    else if (this.loadingVisible && !this.hasPresentedPlaybackFrame) return false;
+    if (!this.paused) this.togglePause({ focusControls: false });
+    this.showAspectToast(t("player_sleep_paused", {}, "Paused by the sleep timer"));
+    return true;
+  },
+
+  // Any key or touch in the last half minute says "still awake". The key does
+  // nothing else, or OK would pause what it was meant to keep going. Back does.
+  showSleepNotice(seconds) {
+    const root = this.uiRefs?.aspectToast?.parentElement;
+    let notice = root?.querySelector(".player-sleep-notice");
+    if (!seconds || !root) {
+      notice?.remove();
+      if (this.sleepAwakeHandler) {
+        for (const type of ["keydown", "pointerdown"]) window.removeEventListener(type, this.sleepAwakeHandler, true);
+        this.sleepAwakeHandler = null;
+      }
+      return;
+    }
+    if (!notice) {
+      notice = document.createElement("div");
+      notice.className = "player-sleep-notice";
+      notice.setAttribute("role", "status");
+      root.appendChild(notice);
+    }
+    notice.textContent = t("player_sleep_notice", [seconds], "Pausing in %1$s s. Press or tap to go on for 15 minutes.");
+    if (!this.sleepAwakeHandler) {
+      this.sleepAwakeHandler = (event) => {
+        if (event.type === "keydown" && isRemoteBackKey(event)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        // A tap goes on as touch, mouse and click events; the controls and the
+        // picture must not hear those either.
+        if (event.type === "pointerdown") swallowRestOfTap();
+        SleepTimer.extend();
+      };
+      for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, this.sleepAwakeHandler, true);
+    }
   },
 
   renderCompactBrowserMorePanel() {
@@ -9216,6 +9356,9 @@ export const PlayerScreen = {
               </button>`
             : ""
         }
+        <button class="player-mobile-more-action player-control-btn" type="button" tabindex="-1" data-action="sleepTimer" title="${escapeHtml(t("player_sleep_timer", {}, "Sleep timer"))}" aria-label="${escapeHtml(`${t("player_sleep_timer", {}, "Sleep timer")}: ${this.getSleepTimerLabel()}`)}">
+          <span>${escapeHtml(this.getSleepTimerLabel())}</span>
+        </button>
         <button class="player-mobile-more-action player-mobile-more-icon-action player-control-btn" type="button" tabindex="-1" data-action="aspect" title="${escapeHtml(t("player_more_aspect_ratio", {}, "Aspect Ratio"))}" aria-label="${escapeHtml(t("player_more_aspect_ratio", {}, "Aspect Ratio"))}">
           <span class="player-control-icon player-control-icon-mask" style="-webkit-mask-image:url('assets/icons/ic_player_aspect_ratio.svg');mask-image:url('assets/icons/ic_player_aspect_ratio.svg');" aria-hidden="true"></span>
         </button>
@@ -13413,6 +13556,88 @@ export const PlayerScreen = {
     return applied;
   },
 
+  // The menu lies over the picture on a phone, so matching a line needs a bar of
+  // its own: two buttons, or Left and Right on a remote.
+  openSubtitleEarBar() {
+    this.closeSubtitleDialog();
+    // There is nothing to hear while the film is paused.
+    // The film itself knows first: its pause message may still be on the way.
+    if (this.paused || PlayerController.video?.paused) {
+      this.paused = true;
+      this.togglePause({ focusControls: false });
+    }
+    this.setControlsVisible(false);
+    this.closeSubtitleEarBar();
+    const root = this.uiRefs?.aspectToast?.parentElement;
+    if (!root) return;
+    this.subtitleEar = {};
+    const bar = document.createElement("div");
+    bar.className = "player-ear-bar";
+    bar.innerHTML = `
+      <div class="player-ear-hint" role="status"></div>
+      <div class="player-ear-buttons">
+        <button type="button" tabindex="-1" data-ear="heard">${escapeHtml(t("subtitle_by_ear_heard", {}, "Heard"))}</button>
+        <button type="button" tabindex="-1" data-ear="saw">${escapeHtml(t("subtitle_by_ear_saw", {}, "Saw"))}</button>
+        <button type="button" tabindex="-1" data-ear="done">${escapeHtml(t("subtitle_by_ear_done", {}, "Done"))}</button>
+      </div>`;
+    root.appendChild(bar);
+    bar.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.isPrimary === false) return;
+      // Sample the playhead as the button goes down.
+      this.noteSubtitleEar(event.target.closest?.("[data-ear]")?.dataset.ear);
+    });
+    bar.querySelector('[data-ear="done"]').addEventListener("click", () => this.closeSubtitleEarBar());
+    this.subtitleEarHandler = (event) => {
+      const kind = { ArrowLeft: "heard", ArrowRight: "saw", Enter: "done" }[event.key] ||
+        (isRemoteBackKey(event) ? "done" : "");
+      if (!kind) return;
+      if (kind === "done") this.closeSubtitleEarBar();
+      else this.noteSubtitleEar(kind);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", this.subtitleEarHandler, true);
+    this.renderSubtitleEarHint();
+  },
+
+  closeSubtitleEarBar() {
+    if (this.subtitleEarHandler) {
+      window.removeEventListener("keydown", this.subtitleEarHandler, true);
+      this.subtitleEarHandler = null;
+    }
+    this.uiRefs?.aspectToast?.parentElement?.querySelector(".player-ear-bar")?.remove();
+  },
+
+  noteSubtitleEar(kind) {
+    if (kind !== "heard" && kind !== "saw") return;
+    const { pending, shiftMs } = noteSubtitleLine(this.subtitleEar, kind, this.getPlaybackCurrentSeconds());
+    this.subtitleEar = pending;
+    if (shiftMs !== null) {
+      this.subtitleDelayMs = clamp(
+        Number(this.subtitleDelayMs || 0) + shiftMs,
+        SUBTITLE_DELAY_MIN_MS,
+        SUBTITLE_DELAY_MAX_MS
+      );
+      this.applySubtitlePresentationSettings({ refreshTrackRendering: true });
+    }
+    this.renderSubtitleEarHint({ done: shiftMs !== null });
+  },
+
+  renderSubtitleEarHint({ done = false } = {}) {
+    const node = this.uiRefs?.aspectToast?.parentElement?.querySelector(".player-ear-hint");
+    if (!node) return;
+    const { heard, saw } = this.subtitleEar || {};
+    if (done) node.textContent = t("subtitle_by_ear_result", [formatSubtitleDelay(this.subtitleDelayMs)], "Delay is now %1$s. Try another line or press Done.");
+    else if (Number.isFinite(heard)) node.textContent = t("subtitle_by_ear_now_saw", {}, "Now press Saw when that line appears");
+    else if (Number.isFinite(saw)) node.textContent = t("subtitle_by_ear_now_heard", {}, "Now press Heard when that line is spoken");
+    else node.textContent = t("subtitle_by_ear_hint", {}, "Press Heard and Saw for the same line");
+  },
+
+  getSubtitleBackgroundLabel(color) {
+    const index = SUBTITLE_BACKGROUNDS.indexOf(String(color || "#00000000").toUpperCase());
+    return index > 0 ? ["", "50%", "80%", "100%"][index] : t("subtitle_style_off", {}, "Off");
+  },
+
   getSubtitleStyleControls() {
     const style = this.subtitleStyleSettings || {};
     return [
@@ -13420,6 +13645,12 @@ export const PlayerScreen = {
         id: "delay",
         label: t("subtitle_tab_delay", {}, "Delay"),
         value: formatSubtitleDelay(this.subtitleDelayMs)
+      },
+      {
+        id: "delayByEar",
+        label: t("subtitle_by_ear", {}, "Set by ear"),
+        value: "",
+        press: t("subtitle_by_ear_start", {}, "Start")
       },
       {
         id: "resetDelay",
@@ -13452,6 +13683,11 @@ export const PlayerScreen = {
         id: "outlineColor",
         label: t("subtitle_style_outline_color", {}, "Outline Color"),
         value: styleChipLabel(style.outlineColor || "#000000")
+      },
+      {
+        id: "backgroundColor",
+        label: t("subtitle_style_background", {}, "Background"),
+        value: this.getSubtitleBackgroundLabel(style.backgroundColor)
       },
       {
         id: "verticalOffset",
@@ -13499,6 +13735,10 @@ export const PlayerScreen = {
     if (!activeControl || activeControl.disabled) {
       return false;
     }
+    if (controlId === "delayByEar") {
+      this.openSubtitleEarBar();
+      return true;
+    }
     const style = { ...(this.subtitleStyleSettings || {}) };
     if (controlId === "delay") {
       this.subtitleDelayMs = clamp(
@@ -13506,8 +13746,15 @@ export const PlayerScreen = {
         SUBTITLE_DELAY_MIN_MS,
         SUBTITLE_DELAY_MAX_MS
       );
+    } else if (controlId === "backgroundColor" && delta !== 0) {
+      const current = SUBTITLE_BACKGROUNDS.indexOf(
+        String(style.backgroundColor || "#00000000").toUpperCase()
+      );
+      style.backgroundColor =
+        SUBTITLE_BACKGROUNDS[clamp(Math.max(0, current) + delta, 0, SUBTITLE_BACKGROUNDS.length - 1)];
     } else if (controlId === "resetDelay") {
       this.subtitleDelayMs = 0;
+      this.renderSubtitleStyleControlInPlace("delay");
     } else if (controlId === "fontSize") {
       style.fontSize = normalizeSubtitleFontSize(
         Number(style.fontSize || 120) + delta * SUBTITLE_FONT_STEP
@@ -13545,6 +13792,7 @@ export const PlayerScreen = {
         bold: defaults.bold,
         outlineEnabled: defaults.outlineEnabled,
         outlineColor: defaults.outlineColor,
+        backgroundColor: defaults.backgroundColor,
         verticalOffset: defaults.verticalOffset,
         verticalOffsetContract: defaults.verticalOffsetContract
       };
@@ -14031,14 +14279,14 @@ export const PlayerScreen = {
           ${styleItems
             .map(
               (item, index) => `
-            <div class="player-dialog-item player-dialog-style-item${item.id === "reset" ? " player-dialog-style-reset" : ""}${item.disabled ? " disabled" : ""}${this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex ? " focused" : ""}" data-subtitle-rail="style" data-subtitle-index="${index}" aria-disabled="${item.disabled ? "true" : "false"}">
+            <div class="player-dialog-item player-dialog-style-item${item.id === "reset" || item.press ? " player-dialog-style-reset" : ""}${item.disabled ? " disabled" : ""}${this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex ? " focused" : ""}" data-subtitle-rail="style" data-subtitle-index="${index}" aria-disabled="${item.disabled ? "true" : "false"}">
               ${
-                item.id === "reset"
+                item.id === "reset" || item.press
                   ? `
                     <div class="player-dialog-item-center">
                       <div class="player-dialog-item-main">${escapeHtml(item.label)}</div>
                     </div>
-                    <button class="${Environment.isBrowser() ? "player-dialog-reset-button" : "player-dialog-step player-dialog-step-plus player-dialog-reset"}${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "reset" ? " focused" : ""}" type="button" data-subtitle-style-action="reset" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(t("subtitle_style_reset_action", {}, "Reset Defaults"))}"${item.disabled ? " disabled" : ""}>${escapeHtml(t("subtitle_style_reset_action", {}, "Reset Defaults"))}</button>
+                    <button class="${Environment.isBrowser() ? "player-dialog-reset-button" : "player-dialog-step player-dialog-step-plus player-dialog-reset"}${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "reset" ? " focused" : ""}" type="button" data-subtitle-style-action="reset" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(item.press ? item.label : t("subtitle_style_reset_action", {}, "Reset Defaults"))}"${item.disabled ? " disabled" : ""}>${escapeHtml(item.press || t("subtitle_style_reset_action", {}, "Reset Defaults"))}</button>
                   `
                   : `
                     <button class="player-dialog-step player-dialog-step-minus${item.disabled ? "" : " focusable"}${!item.disabled && this.subtitleFocusedRail === "style" && index === this.subtitleStyleRailIndex && focusedStyleSide === "minus" ? " focused" : ""}" type="button" data-subtitle-style-action="decrease" data-subtitle-rail="style" data-subtitle-index="${index}" data-style-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(`${item.label} -`)}"${item.disabled ? " disabled" : ""}>&#8722;</button>
@@ -14102,7 +14350,7 @@ export const PlayerScreen = {
           Math.max(0, styleItems.length - 1)
         );
         this.subtitleStyleControlSide =
-          styleItems[this.subtitleStyleRailIndex]?.id === "reset" ? "reset" : "minus";
+          isPressOnlyStyleItem(styleItems[this.subtitleStyleRailIndex]) ? "reset" : "minus";
       }
       this.renderSubtitleDialog();
       return true;
@@ -14128,7 +14376,7 @@ export const PlayerScreen = {
           Math.max(0, styleItems.length - 1)
         );
         this.subtitleStyleControlSide =
-          styleItems[this.subtitleStyleRailIndex]?.id === "reset" ? "reset" : "minus";
+          isPressOnlyStyleItem(styleItems[this.subtitleStyleRailIndex]) ? "reset" : "minus";
       }
       this.renderSubtitleDialog();
       return true;
@@ -15042,6 +15290,7 @@ export const PlayerScreen = {
           <button class="player-sources-top-btn focusable${this.sourcesFocus.zone === "top" && this.sourcesFocus.index === 0 ? " focused" : ""}" data-top-action="reload" data-sources-zone="top" data-sources-index="0">${escapeHtml(t("sources_reload", {}, "Reload"))}</button>
           <button class="player-sources-top-btn focusable${this.sourcesFocus.zone === "top" && this.sourcesFocus.index === 1 ? " focused" : ""}" data-top-action="close" data-sources-zone="top" data-sources-index="1">${escapeHtml(t("sources_close", {}, "Close"))}</button>
         </div>
+        ${this.renderPlayingNow()}
       </div>
 
       <div class="player-source-current-meta">
@@ -15132,13 +15381,32 @@ export const PlayerScreen = {
     }
   },
 
+  renderPlayingNow() {
+    if (!Environment.isBrowser() || !this.activePlaybackUrl) return "";
+    const { parts, soundConverted } = describePlayback(
+      this.activePlaybackUrl,
+      PlayerController.getRemuxAudioTracks?.()?.find((track) => track.selected)
+    );
+    const height = Number(PlayerController.video?.videoHeight || 0);
+    const width = Number(PlayerController.video?.videoWidth || 0);
+    const facts = [
+      width && height ? `${width} × ${height}` : "",
+      ...parts,
+      soundConverted ? t("player_sound_converted", {}, "sound converted on this device") : ""
+    ].filter(Boolean);
+    if (!facts.length) return "";
+    return `<div class="player-sources-playing">${escapeHtml(t("player_playing_now", [facts.join(" · ")], "Playing: %1$s"))}</div>`;
+  },
+
   async copyCurrentPlaybackReport(event) {
     event.stopPropagation();
     try {
       await copyPlaybackReport(this.activePlaybackUrl, this.failedPlaybackReports);
       this.showAspectToast(t("playback_report_copied", {}, "Playback report copied"));
+      return true;
     } catch (_) {
       this.showAspectToast(t("playback_report_copy_failed", {}, "Could not copy the playback report"));
+      return false;
     }
   },
 
@@ -16343,6 +16611,7 @@ export const PlayerScreen = {
       const nextEpisode = this.episodes[this.episodePanelIndex + 1] || null;
       await PlayerController.flushCurrentProgress({ allowCloudSync: false });
       void PlayerController.pushProgressIfDue?.(true);
+      this.sleepHandoff = true;
       await Router.navigate(
         "player",
         {
@@ -16506,7 +16775,15 @@ export const PlayerScreen = {
     if (refresh) this.refreshTrackDialogs();
   },
 
+  onEmbeddedSubtitlesChanged() {
+    this.mergeEmbeddedSubtitleCandidates();
+    // The player started the file anew: the reader behind the old feed is shut.
+    const feed = this.embeddedSubtitleFeed;
+    if (feed) this.startEmbeddedSubtitleFeed(feed.trackNode, feed.subtitle);
+  },
+
   startEmbeddedSubtitleFeed(trackNode, subtitle) {
+    const shown = this.embeddedSubtitleFeed?.trackNode === trackNode ? this.embeddedSubtitleFeed.shown : new Set();
     this.stopEmbeddedSubtitleFeed();
     const video = PlayerController.video;
     const loader =
@@ -16516,36 +16793,62 @@ export const PlayerScreen = {
     if (!video || !loader) return;
     const BEHIND_SECONDS = 5;
     const AHEAD_SECONDS = 120;
-    const feed = { loader, trackNode, from: Infinity, until: -Infinity, busy: false, controller: new AbortController() };
+    // A read without an answer must not end the subtitles for good.
+    const GIVE_UP_AFTER_MS = 30000;
+    const TRY_AGAIN_AFTER_MS = 3000;
+    const feed = { loader, demuxer: loader.demuxer, trackNode, subtitle, shown, from: Infinity, until: -Infinity, load: null, notBefore: 0 };
+    const addLines = (lines) => {
+      const textTrack = trackNode.track;
+      const Cue = globalThis.VTTCue || globalThis.TextTrackCue;
+      for (const line of lines) {
+        const key = `${line.start}|${line.end}|${line.text}`;
+        if (shown.has(key)) continue;
+        try {
+          textTrack?.addCue(new Cue(line.start, line.end, line.text));
+          shown.add(key);
+        } catch (_) {
+          // A malformed line is skipped, not fatal.
+        }
+      }
+      if (lines.length) this.refreshSubtitleCueStyles();
+    };
     const pump = async () => {
-      if (feed.busy || this.embeddedSubtitleFeed !== feed) return;
+      if (this.embeddedSubtitleFeed !== feed) return;
       // Loading the (empty) track's src clears its cues, so add none before it.
       if (trackNode.readyState !== 2) return;
       const time = Number(video.currentTime || 0);
-      if (time - BEHIND_SECONDS >= feed.from && time + 30 <= feed.until) return;
+      if (feed.load) {
+        // Still reading, but for a place the film has left.
+        if (time >= feed.load.from && time < feed.load.until) return;
+        feed.load.controller.abort();
+      } else if (Date.now() < feed.notBefore) return;
+      if (time - BEHIND_SECONDS >= feed.from && time + 30 <= feed.until) {
+        feed.load = null;
+        return;
+      }
       const from = Math.max(0, time - BEHIND_SECONDS);
       const until = time + AHEAD_SECONDS;
-      feed.busy = true;
+      const load = { from, until, controller: new AbortController() };
+      feed.load = load;
+      const timer = setTimeout(() => load.controller.abort(), GIVE_UP_AFTER_MS);
       try {
-        const lines = await loader.load(from, until, { signal: feed.controller.signal });
-        if (this.embeddedSubtitleFeed !== feed) return;
-        const textTrack = trackNode.track;
-        const Cue = globalThis.VTTCue || globalThis.TextTrackCue;
-        lines.forEach((line) => {
-          try {
-            textTrack?.addCue(new Cue(line.start, line.end, line.text));
-          } catch (_) {
-            // A malformed line is skipped, not fatal.
+        await loader.load(from, until, {
+          near: time,
+          signal: load.controller.signal,
+          onLines: (lines) => {
+            if (this.embeddedSubtitleFeed === feed) addLines(lines);
           }
         });
+        if (this.embeddedSubtitleFeed !== feed || feed.load !== load) return;
         const joins = from <= feed.until && until >= feed.from;
         feed.from = joins ? Math.min(feed.from, from) : from;
         feed.until = joins ? Math.max(feed.until, until) : until;
-        if (lines.length) this.refreshSubtitleCueStyles();
       } catch (error) {
-        if (!feed.controller.signal.aborted) console.warn("Embedded subtitle lines failed to load", error);
+        if (feed.load === load) feed.notBefore = Date.now() + TRY_AGAIN_AFTER_MS;
+        if (!load.controller.signal.aborted) console.warn("Embedded subtitle lines failed to load", error);
       } finally {
-        feed.busy = false;
+        clearTimeout(timer);
+        if (feed.load === load) feed.load = null;
       }
     };
     feed.onTime = () => void pump();
@@ -16561,7 +16864,7 @@ export const PlayerScreen = {
     const feed = this.embeddedSubtitleFeed;
     this.embeddedSubtitleFeed = null;
     if (!feed) return;
-    feed.controller.abort();
+    feed.load?.controller.abort();
     feed.video?.removeEventListener("timeupdate", feed.onTime);
     feed.video?.removeEventListener("seeked", feed.onTime);
   },
@@ -16718,6 +17021,11 @@ export const PlayerScreen = {
         this.renderControlButtons();
       }
       this.openSpeedDialog();
+      return;
+    }
+
+    if (action === "sleepTimer") {
+      this.stepSleepTimer();
       return;
     }
 
@@ -17999,7 +18307,8 @@ export const PlayerScreen = {
     const startsByItself =
       !this.nextEpisodeCardDismissed && this.startsNextEpisodeByItself(settings);
     const autoplayEnabled = Boolean(settings.autoplayNextEpisode) || startsByItself;
-    const canAutoplayNext = autoplayEnabled && this.hasPlaybackReachedNaturalEnd();
+    const canAutoplayNext =
+      autoplayEnabled && !SleepTimer.endsWithEpisode && this.hasPlaybackReachedNaturalEnd();
     if (canAutoplayNext) {
       const nextEpisode = this.resolveNextEpisodeInfo();
       if (
@@ -18015,8 +18324,15 @@ export const PlayerScreen = {
         this.enterStillWatchingPromptMode();
         return;
       }
-      const nextEpisodeHandled = await this.playNextEpisode({ userInitiated: false });
-      if (nextEpisodeHandled || this.nextEpisodeLaunching || Router.getCurrent() !== "player") {
+      const pendingNextEpisode = this.playNextEpisode({ userInitiated: false });
+      const launchToken = this.nextEpisodeLaunchToken;
+      const nextEpisodeHandled = await pendingNextEpisode;
+      if (
+        nextEpisodeHandled ||
+        launchToken !== this.nextEpisodeLaunchToken ||
+        this.nextEpisodeLaunching ||
+        Router.getCurrent() !== "player"
+      ) {
         return;
       }
     }
@@ -18048,6 +18364,9 @@ export const PlayerScreen = {
 
   cleanup() {
     clearPlaybackRestart();
+    if (!this.sleepHandoff) SleepTimer.clear();
+    this.showSleepNotice(null);
+    this.closeSubtitleEarBar();
     this.noteRestartPlaybackPosition = null;
     try {
       this.playerRouteActive = false;

@@ -276,3 +276,10 @@ test("a duration that is reported as zero is still refused, because that claims 
     false
   );
 });
+
+test("a report collected the next morning keeps the time the player stopped", async () => {
+  const calls = [];
+  const controller = { flushProgress: async (...args) => { calls.push(args); return true; } };
+  await PlayerController.applyExternalPlaybackReport.call(controller, { handoff, outcome: "stopped", positionSeconds: 60, durationSeconds: 120, ageSeconds: 9 * 3600 });
+  assert.ok(Math.abs(Date.now() - 9 * 3600 * 1000 - calls[0][4].savedAt) < 5000);
+});

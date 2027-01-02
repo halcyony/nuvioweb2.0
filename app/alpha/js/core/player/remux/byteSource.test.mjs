@@ -255,3 +255,69 @@ test("a browser without AbortSignal.throwIfAborted can still read, and cancel", 
   controller.abort();
   await assert.rejects(source.read(100000, 100050), { name: "AbortError" });
 });
+
+test("a read that goes silent is dropped and asked again", async () => {
+  const { calls, fetchImpl } = server();
+  let silent = 1;
+  const source = await openHttpSource("https://a.example/f.mkv", {
+    retryDelaysMs: quick,
+    silenceMs: 20,
+    fetchImpl: async (url, init) => {
+      if (calls.length && silent-- > 0) {
+        calls.push(["silent"]);
+        return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }));
+      }
+      return fetchImpl(url, init);
+    }
+  });
+  assert.deepEqual(await source.read(150000, 150010), FILE.slice(150000, 150010));
+  assert.equal(source.stats.retries, 1);
+});
+
+test("a server that stays broken where the link led is left for the link itself", async () => {
+  const { calls, fetchImpl } = server({ redirectTo: "https://b.example/f.mkv", fail: (n, url) => (n > 1 && url.startsWith("https://b") ? 502 : null) });
+  const source = await openHttpSource("https://a.example/play", { fetchImpl, retryDelaysMs: quick });
+  assert.deepEqual(await source.read(150000, 150010), FILE.slice(150000, 150010));
+  assert.deepEqual(calls.slice(1).map(([url]) => new URL(url).host), ["b.example", "b.example", "a.example"]);
+});
+
+test("another file behind the link is not mixed with the first one", async () => {
+  const { fetchImpl } = server();
+  let changed = false;
+  const source = await openHttpSource("https://a.example/play", {
+    retryDelaysMs: quick,
+    fetchImpl: async (url, init) => {
+      const response = await fetchImpl(url, init);
+      if (changed) response.headers.set("content-range", response.headers.get("content-range").replace(/\d+$/, "123456"));
+      return response;
+    }
+  });
+  changed = true;
+  await assert.rejects(source.read(150000, 150010), /has changed/);
+});
+
+test("silence to the end is a failure, not a cancellation", async () => {
+  const { calls, fetchImpl } = server();
+  const source = await openHttpSource("https://a.example/f.mkv", {
+    retryDelaysMs: quick,
+    silenceMs: 10,
+    fetchImpl: (url, init) => calls.length ? new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true })) : fetchImpl(url, init)
+  });
+  await assert.rejects(source.read(150000, 150010), (error) => error.name !== "AbortError" && /does not answer/.test(error.message));
+});
+
+test("a link that goes silent after its target has expired is asked again", async () => {
+  const direct = "https://b.example/f.mkv";
+  let expired = false;
+  let silent = 1;
+  const { fetchImpl } = server({ redirectTo: direct, fail: (_, url) => (expired && url === direct ? 403 : null) });
+  const source = await openHttpSource("https://a.example/play", {
+    retryDelaysMs: quick,
+    silenceMs: 20,
+    fetchImpl: (url, init) => expired && url !== direct && silent-- > 0
+      ? new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }))
+      : fetchImpl(url, init)
+  });
+  expired = true;
+  assert.deepEqual(await source.read(150000, 150010), FILE.slice(150000, 150010));
+});

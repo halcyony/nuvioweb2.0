@@ -18,7 +18,7 @@ async function withBridge(options, run) {
   }
 }
 
-test("external return stores only accepted stopped fields and collects once", async () => {
+test("external return stores only accepted stopped fields, for the tries of one return", async () => {
   await withBridge({}, async (baseUrl) => {
     const report = await fetch(`${baseUrl}/api/external-return/report/${TOKEN}?outcome=stopped&position=120&duration=300&url=https%3A%2F%2Fsecret.example%2Fsigned`);
     assert.equal(report.status, 200);
@@ -31,10 +31,11 @@ test("external return stores only accepted stopped fields and collects once", as
     assert.equal(page.includes("secret.example"), false);
 
     const collected = await fetch(`${baseUrl}/api/external-return/collect/${TOKEN}`);
-    assert.deepEqual(await collected.json(), { found: true, outcome: "stopped", provider: "outplayer", sourceOutcome: "stopped", position: 120, duration: 300, progress: null, parameterNames: ["position", "duration"] });
+    assert.deepEqual(await collected.json(), { found: true, outcome: "stopped", provider: "outplayer", sourceOutcome: "stopped", position: 120, duration: 300, progress: null, ageSeconds: 0, parameterNames: ["position", "duration"] });
 
+    // An answer that got lost can be asked for again.
     const second = await fetch(`${baseUrl}/api/external-return/collect/${TOKEN}`);
-    assert.deepEqual(await second.json(), { found: false });
+    assert.equal((await second.json()).position, 120);
   });
 });
 
@@ -54,6 +55,7 @@ test("external return preserves the proven Outplayer finish envelope without dur
       position: null,
       duration: null,
       progress: null,
+      ageSeconds: 0,
       parameterNames: []
     });
 
@@ -102,7 +104,7 @@ test("external return expires reports and bounds storage", () => {
 
 test("temporary Push bindings share the bounded handoff lifetime", () => {
   let current = 1_000;
-  const store = createExternalReturnStore({ now: () => current, ttlMs: 10, bindingTtlMs: 10, maxRecords: 2 });
+  const store = createExternalReturnStore({ now: () => current, ttlMs: 10, bindingTtlMs: 10, maxBindings: 2 });
   const subscription = (id) => ({ endpoint: `https://push.example/${id}`, keys: { p256dh: "key", auth: "auth" } });
   const first = "a".repeat(32);
   const second = "b".repeat(32);
@@ -228,4 +230,30 @@ test("a malformed address is refused instead of stopping the helper", () => {
   let status = 0;
   handler({ url: "//[/../api/external-return/health", method: "GET" }, { writeHead: (code) => (status = code), end() {} });
   assert.equal(status, 400);
+});
+
+test("a report waits a day for the app, says how old it is, and goes two minutes after it was collected", () => {
+  let time = 1_000_000;
+  const store = createExternalReturnStore({ now: () => time });
+  store.put(TOKEN, { position: 1200 });
+  time += 9 * 3600 * 1000;
+  assert.equal(store.take(TOKEN).ageSeconds, 9 * 3600);
+  time += 60 * 1000;
+  assert.equal(store.take(TOKEN).position, 1200);
+  time += 61 * 1000;
+  assert.equal(store.take(TOKEN), null);
+  store.put(TOKEN, { position: 1200 });
+  time += 25 * 3600 * 1000;
+  assert.equal(store.take(TOKEN), null);
+});
+
+test("a length of 0 counts as not given", async () => {
+  await withBridge({}, async (baseUrl) => {
+    for (const duration of ["0", ""]) {
+      const report = await fetch(`${baseUrl}/api/external-return/report/${TOKEN}?provider=infuse&outcome=stopped&position=1200&duration=${duration}`);
+      assert.equal(report.status, 200);
+      const { position, duration: length } = await (await fetch(`${baseUrl}/api/external-return/collect/${TOKEN}`)).json();
+      assert.deepEqual([position, length], [1200, null]);
+    }
+  });
 });

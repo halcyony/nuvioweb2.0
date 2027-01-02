@@ -152,7 +152,7 @@ test("foreign, expired and cross-profile return state cannot initiate collection
   for (const patch of [
     { returnOrigin: "https://other.fixture.invalid" },
     { expiresAt: Date.now() - 1 },
-    { expiresAt: Date.now() + 7 * 60 * 60 * 1000 },
+    { expiresAt: Date.now() + 31 * 60 * 60 * 1000 },
     { profileId: "2" }
   ]) {
     const rt = runtime(true);

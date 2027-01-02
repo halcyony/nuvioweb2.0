@@ -1,3 +1,4 @@
+import { drawAfterPress } from "../../../core/input/pressGuard.js";
 import { Router } from "../../navigation/router.js";
 import { ScreenUtils } from "../../navigation/screen.js";
 import { addonRepository } from "../../../data/repository/addonRepository.js";
@@ -248,13 +249,13 @@ export const DiscoverScreen = {
     if (this.renderFrame) {
       return;
     }
-    this.renderFrame = requestAnimationFrame(() => {
+    this.renderFrame = requestAnimationFrame(() => drawAfterPress(() => {
       this.renderFrame = null;
       if (!this.container || Router.getCurrent() !== "discover") {
         return;
       }
       this.render();
-    });
+    }));
   },
 
   async refreshWatchedTitleIds() {

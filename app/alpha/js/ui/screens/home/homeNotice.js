@@ -63,6 +63,12 @@ export function renderHomeLine(names, { t, escapeHtml }) {
     </div>`;
 }
 
+/** The rows on Home are not the account's own: say so, or it looks like another app. */
+export function renderAccountLine({ t, escapeHtml }) {
+  const text = t("home_line_account", {}, "Your account hasn't loaded, so this isn't your own Home yet. Trying again…");
+  return `<div class="home-line is-account" role="status"><span>${escapeHtml(text)}</span></div>`;
+}
+
 /** Continue Watching did not arrive: say so, or it looks like lost history. */
 export function renderProgressLine({ status, reason } = {}, { t, escapeHtml }) {
   if (status !== "failed") return "";

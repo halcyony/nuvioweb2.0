@@ -38,6 +38,11 @@ const DTS_CODECS = new Set(["dtsc", "dtse", "dtsh", "dtsl", "dtsx"]);
 const TRUEHD_CODECS = new Set(["mlpa"]);
 // TrueHD comes in pieces of less than a millisecond: gathered before encoding.
 const ENCODE_UNITS = 1024;
+// Sound further behind its own time than this has a gap in front.
+const GAP_SECONDS = 0.03;
+const LONGEST_GAP_SECONDS = 120;
+// A track of which nothing could be read for this long is a broken copy.
+const UNREADABLE_SECONDS = 3;
 // Tracks the demuxers flag for these reasons can't be read at all.
 const BLOCKING_REASONS = new Set(["encrypted", "compressed", "no-samples"]);
 const CENTER = Math.SQRT1_2;
@@ -195,19 +200,64 @@ export function downmixToStereo(channelData, roles = null) {
   return [left, right];
 }
 
-/** Linear resampling to 48 kHz for the rare 44.1/32 kHz streams. */
-export function resampleTo48k(channel, sampleRate, length = Math.round((channel.length * TRANSCODE_SAMPLE_RATE) / sampleRate)) {
-  if (!sampleRate || sampleRate === TRANSCODE_SAMPLE_RATE) return channel;
-  const out = new Float32Array(length);
-  const step = sampleRate / TRANSCODE_SAMPLE_RATE;
-  for (let index = 0; index < length; index += 1) {
-    const position = index * step;
-    const base = Math.min(Math.floor(position), channel.length - 1);
-    const next = Math.min(base + 1, channel.length - 1);
-    const fraction = position - base;
-    out[index] = channel[base] * (1 - fraction) + channel[next] * fraction;
+const greatestCommon = (a, b) => (b ? greatestCommon(b, a % b) : a);
+
+/**
+ * Brings a stereo stream to 48 kHz, piece after piece without a seam between
+ * them, and takes out what 48 kHz cannot hold. Half a millisecond late, always.
+ * @param {number} sampleRate
+ * @returns {(sides: Float32Array[]) => Float32Array[]}
+ */
+export function createResampler(sampleRate) {
+  if (!sampleRate || sampleRate === TRANSCODE_SAMPLE_RATE) return (sides) => sides;
+  const common = greatestCommon(sampleRate, TRANSCODE_SAMPLE_RATE);
+  const phases = TRANSCODE_SAMPLE_RATE / common;
+  const step = sampleRate / common;
+  const half = Math.ceil(24 * Math.max(1, sampleRate / TRANSCODE_SAMPLE_RATE));
+  const taps = half * 2;
+  const cut = Math.min(1, TRANSCODE_SAMPLE_RATE / sampleRate) * 0.94;
+  const table = new Float32Array(phases * taps);
+  for (let phase = 0; phase < phases; phase += 1) {
+    const row = table.subarray(phase * taps, (phase + 1) * taps);
+    let sum = 0;
+    for (let tap = 0; tap < taps; tap += 1) {
+      const x = phase / phases - (tap - half + 1);
+      const angle = Math.PI * x * cut;
+      const edge = Math.abs(x) >= half ? 0 : 0.42 + 0.5 * Math.cos((Math.PI * x) / half) + 0.08 * Math.cos((2 * Math.PI * x) / half);
+      row[tap] = edge * (Math.abs(angle) < 1e-9 ? 1 : Math.sin(angle) / angle);
+      sum += row[tap];
+    }
+    for (let tap = 0; tap < taps; tap += 1) row[tap] /= sum;
   }
-  return out;
+  let fed = 0;
+  let sent = 0;
+  // The next output can still begin a little before the newest piece.
+  const kept = taps + Math.ceil(step / phases);
+  const tails = [new Float32Array(kept), new Float32Array(kept)];
+  return (sides) => {
+    const frames = sides[0].length;
+    const firstIn = fed - kept;
+    fed += frames;
+    const count = Math.floor((fed * phases) / step) - sent;
+    const out = sides.map((side, index) => {
+      const input = new Float32Array(kept + frames);
+      input.set(tails[index]);
+      input.set(side, kept);
+      tails[index] = input.slice(frames);
+      const made = new Float32Array(count);
+      for (let position = 0; position < count; position += 1) {
+        const at = (sent + position) * step;
+        const row = (at % phases) * taps;
+        const start = Math.floor(at / phases) - taps + 1 - firstIn;
+        let sum = 0;
+        for (let tap = 0; tap < taps; tap += 1) sum += input[start + tap] * table[row + tap];
+        made[position] = sum;
+      }
+      return made;
+    });
+    sent += count;
+    return out;
+  };
 }
 
 /** Presentation time of a demuxed sample, in seconds. */
@@ -271,8 +321,10 @@ export async function createTranscodingWriter(
   let held = [];
   let heldFrames = 0;
   let heldRate = 0;
-  let rateFrames = 0;
-  let rateSent = 0;
+  let resample = null;
+  // Where the picture starts: sound that begins later gets silence in front.
+  let startsAt = null;
+  let unreadableFrom = null;
   let closed = false;
 
   const handleChunk = (chunkEpoch) => (chunk) => {
@@ -337,23 +389,44 @@ export async function createTranscodingWriter(
   const encodeSample = (sample) => {
     const frames = track.codec === "ec-3" ? independentFrames(sample.data) : sample.data;
     const decoded = decoder.decode(frames);
-    if (!decoded.channelData.length || !decoded.channelData[0].length) return;
     const time = sampleSeconds(sample, track, fromMatroska);
+    if (!decoded.channelData.length || !decoded.channelData[0].length) {
+      if (anchorMicros !== null) fillTo(time);
+      else if (unreadableFrom === null || time < unreadableFrom) unreadableFrom = time;
+      else if (time - unreadableFrom > UNREADABLE_SECONDS) throw new Error("The sound of this file can't be read");
+      return;
+    }
     if (anchorMicros === null) {
-      anchorMicros = Math.max(0, Math.round(time * 1e6));
+      const late = startsAt !== null && time - startsAt > 0.5 && time - startsAt < LONGEST_GAP_SECONDS;
+      anchorMicros = Math.max(0, Math.round((late ? startsAt : time) * 1e6));
       sentFrames = 0;
     }
     const roles = AC3_CODECS.has(track.codec) ? channelRoles(frames) : decoded.roles;
     if (heldRate !== decoded.sampleRate) {
       encodeHeld();
       heldRate = decoded.sampleRate;
-      rateFrames = 0;
-      rateSent = 0;
+      resample = createResampler(heldRate);
     }
+    // A piece that is missing or could not be read leaves silence, so that what
+    // follows stays with the picture.
+    fillTo(time);
     const stereo = downmixToStereo(decoded.channelData, roles);
     held.push(stereo);
     heldFrames += stereo[0].length;
     if (heldFrames >= ENCODE_UNITS) encodeHeld();
+  };
+
+  const fillTo = (time) => {
+    let missing = time - anchorMicros / 1e6 - sentFrames / TRANSCODE_SAMPLE_RATE - (heldRate ? heldFrames / heldRate : 0);
+    if (!(missing > GAP_SECONDS) || missing > LONGEST_GAP_SECONDS || !heldRate) return;
+    while (missing > 0) {
+      const quiet = new Float32Array(Math.round(Math.min(1, missing) * heldRate));
+      missing -= 1;
+      if (!quiet.length) return;
+      held.push([quiet, quiet]);
+      heldFrames += quiet.length;
+      encodeHeld();
+    }
   };
 
   const encodeHeld = () => {
@@ -364,15 +437,13 @@ export async function createTranscodingWriter(
       sides.forEach((side, index) => side.set(stereo[index], position));
       position += stereo[0].length;
     }
-    // Counted from the start at this rate: rounding each piece by itself would
-    // let 44.1 kHz sound drift away from the picture.
-    rateFrames += heldFrames;
-    const numberOfFrames = Math.round((rateFrames * TRANSCODE_SAMPLE_RATE) / heldRate) - rateSent;
-    rateSent += numberOfFrames;
     held = [];
     heldFrames = 0;
+    const made = resample(sides);
+    const numberOfFrames = made[0].length;
+    if (!numberOfFrames) return;
     const planar = new Float32Array(numberOfFrames * 2);
-    sides.forEach((side, index) => planar.set(resampleTo48k(side, heldRate, numberOfFrames), index * numberOfFrames));
+    made.forEach((side, index) => planar.set(side, index * numberOfFrames));
     const audioData = new AudioDataCtor({
       format: "f32-planar",
       sampleRate: TRANSCODE_SAMPLE_RATE,
@@ -418,7 +489,7 @@ export async function createTranscodingWriter(
     get stats() {
       return { sentFrames, errors: decoder?.errors || 0 };
     },
-    reset() {
+    reset({ startTime = null } = {}) {
       // Called when playback restarts elsewhere (seek, start). Outputs still
       // queued for the old position are dropped with the encoder's state.
       epoch += 1;
@@ -431,6 +502,9 @@ export async function createTranscodingWriter(
       held = [];
       heldFrames = 0;
       heldRate = 0;
+      resample = null;
+      startsAt = startTime;
+      unreadableFrom = null;
       failure = null;
       freshDecoderNeeded = true;
       if (closed) return;

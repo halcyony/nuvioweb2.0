@@ -16,6 +16,9 @@ const BUFFER_BEHIND_BYTES = 15e6;
 const FULL_BUFFER_PATIENCE_MS = 1000;
 const STUCK_WITH_SECONDS = 3;
 const STUCK_AFTER_CHECKS = 7;
+// A hole where the film stands is read again after this many seconds.
+const HOLE_AFTER_CHECKS = 2;
+const LONGEST_SKIP_SECONDS = 60;
 
 /** How many seconds to hold for a film of this weight. */
 export function bufferWindow({ bytesPerSecond = 0 } = {}) {
@@ -105,6 +108,11 @@ export class RemuxSession {
     this.op = Promise.resolve();
     this.readerDone = false;
     this.lastVideoDts = null;
+    this.wantedAudio = audioTrack;
+    this.keyTimes = [];
+    // How far each buffer has been filled, in seconds, also where it was
+    // emptied again since.
+    this.filledTo = new Map();
     this.wakeListeners = new Set();
     const size = Number(demuxer?.fileSize || 0);
     const seconds = Number(demuxer?.durationSeconds || 0);
@@ -168,6 +176,7 @@ export class RemuxSession {
     if (from > 0) this.ownSeek = from;
     if (from > 0 && !moved) this.video.currentTime = from;
     this.run(from);
+    this.watchHoles();
     if (this.onStuck) this.watchStart();
     if (autoplay) {
       this.video.play()?.catch?.(() => {});
@@ -192,6 +201,14 @@ export class RemuxSession {
     return buffers.length ? Math.min(...buffers.map((buffer) => this.aheadIn(buffer, time))) : 0;
   }
 
+  // Read far enough ahead, also when a part of it is gone again: without that
+  // a hole would have the whole rest of the film read at once.
+  hasEnough() {
+    if (this.bufferedAheadSeconds >= this.window.ahead) return true;
+    const time = Number(this.video.currentTime || 0);
+    return [this.videoBuffer, this.audioBuffer].filter(Boolean).every((buffer) => (this.filledTo.get(buffer) || 0) - time >= this.window.ahead + 1);
+  }
+
   // Picture and sound are there, nobody paused, and still the clock stands: the
   // browser accepted a format it does not play. Told once, before the first
   // second has been shown.
@@ -212,6 +229,46 @@ export class RemuxSession {
       clearInterval(this.startWatch);
       this.onStuck();
     }, 1000);
+  }
+
+  // Nothing there where the film stands, though the reader is already further
+  // on: taken out by the browser (it may, when memory runs low) or with a
+  // neighbour. Nobody would fetch that part again.
+  watchHoles() {
+    let missing = 0;
+    this.holeWatch = setInterval(() => {
+      if (this.destroyed || this.fatal) {
+        clearInterval(this.holeWatch);
+        return;
+      }
+      const time = Number(this.video.currentTime || 0);
+      const hole = !this.video.seeking && !this.video.ended &&
+        [this.videoBuffer, this.audioBuffer].some((buffer) => buffer && this.aheadIn(buffer, time) < 0.1 && (this.filledTo.get(buffer) || 0) > time + 1);
+      missing = hole ? missing + 1 : 0;
+      if (missing < HOLE_AFTER_CHECKS) return;
+      missing = 0;
+      if (this.holeReadAt !== undefined && Math.abs(time - this.holeReadAt) < 1) {
+        // Read again and still nothing: the film itself has nothing here.
+        const next = this.nextFilled(time);
+        if (next > time && next - time < LONGEST_SKIP_SECONDS) this.video.currentTime = next;
+        return;
+      }
+      this.holeReadAt = time;
+      this.readAgainFrom(time);
+    }, 1000);
+  }
+
+  /** Where every buffer has something again after `time`, or 0. */
+  nextFilled(time) {
+    let next = 0;
+    for (const buffer of [this.videoBuffer, this.audioBuffer]) {
+      if (!buffer || this.aheadIn(buffer, time) >= 0.1) continue;
+      const ranges = Array.from({ length: buffer.buffered.length }, (_, index) => buffer.buffered.start(index));
+      const start = ranges.find((value) => value > time);
+      if (start === undefined) return 0;
+      next = Math.max(next, start + 0.01);
+    }
+    return next;
   }
 
   /** Where this session stands, in numbers only, for the playback report. */
@@ -285,7 +342,7 @@ export class RemuxSession {
     return next;
   }
 
-  async appendNow(buffer, bytes) {
+  async appendNow(buffer, bytes, generation = null) {
     if (this.destroyed) throw new StaleError();
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -295,8 +352,10 @@ export class RemuxSession {
         return;
       } catch (error) {
         if (error?.name !== "QuotaExceededError") throw error;
-        await this.evict(buffer, true);
-        if (this.destroyed) throw new StaleError();
+        const madeRoom = await this.evict(buffer, true);
+        // After a jump this piece belongs to the place that was left.
+        if (this.destroyed || (generation !== null && generation !== this.generation)) throw new StaleError();
+        if (madeRoom) continue;
         // Full while there is film to watch is no fault: hold less from now on
         // and wait until some of it has been played.
         const ahead = this.bufferedAheadSeconds;
@@ -318,15 +377,37 @@ export class RemuxSession {
     const keepBehind = aggressive ? 2 : Math.min(10, this.window.behind / 2);
     try {
       if (buffer.buffered.length && time - buffer.buffered.start(0) > (aggressive ? keepBehind : this.window.behind)) {
-        await this.removeNow(buffer, buffer.buffered.start(0), time - keepBehind);
+        // A browser clears on to the next picture that decoding can start from.
+        // Where that one is still to come, the pictures on screen now go too:
+        // the clearing ends before the one they started from.
+        let end = time - keepBehind;
+        if (buffer === this.videoBuffer) {
+          const shownFrom = Math.max(...this.keyTimes.filter((key) => key <= time + 0.01), -1);
+          end = Math.min(end, shownFrom - 0.05);
+          const first = buffer.buffered.start(0);
+          this.keyTimes = this.keyTimes.filter((key) => key >= first - 1);
+        }
+        await this.removeNow(buffer, buffer.buffered.start(0), end);
       }
       if (aggressive && buffer.buffered.length) {
         const end = buffer.buffered.end(buffer.buffered.length - 1);
+        // Full, and nothing to show, be it picture or sound: film from before a jump back fills it
+        // further on. It makes room, except for what is being read right now.
+        const filled = this.filledTo.get(buffer) ?? -1;
+        for (let index = buffer.buffered.length - 1; index >= 0 && this.bufferedAheadSeconds < 1; index -= 1) {
+          const from = buffer.buffered.start(index);
+          const to = buffer.buffered.end(index);
+          if (from > time + 0.5 && !(filled > from && filled <= to + 0.5)) {
+            await this.removeNow(buffer, from, to);
+            return true;
+          }
+        }
         if (end > time + BUFFER_AHEAD_SECONDS) await this.removeNow(buffer, time + BUFFER_AHEAD_SECONDS, end);
       }
     } catch (_) {
       // Eviction is best effort.
     }
+    return false;
   }
 
   applyShift(buffer, writer) {
@@ -342,9 +423,14 @@ export class RemuxSession {
         if (generation !== this.generation) throw new StaleError();
         this.applyShift(buffer, writer);
         await this.evict(buffer);
-        await this.appendNow(buffer, segment.bytes);
+        await this.appendNow(buffer, segment.bytes, generation);
       });
-      if (buffer === this.videoBuffer) this.lastVideoDts = segment.lastDts;
+      if (generation !== this.generation) throw new StaleError();
+      if (buffer === this.videoBuffer) {
+        this.lastVideoDts = segment.lastDts;
+        for (const key of segment.keyTimes || []) if (!this.keyTimes.includes(key)) this.keyTimes.push(key);
+      }
+      this.filledTo.set(buffer, segment.lastDts / segment.timescale);
     }
   }
 
@@ -359,7 +445,7 @@ export class RemuxSession {
     // encode the same audio twice).
     const { videoWriter, audioWriter } = this;
     videoWriter?.reset({ skipThroughDts: skipVideoThroughDts });
-    audioWriter.reset();
+    audioWriter.reset({ startTime });
     const trackIds = [this.videoTrack?.id, this.audioTrack.id].filter((id) => id !== undefined && id !== null);
     try {
       const reader = this.demuxer.createReader({ trackIds, startTime, signal: controller.signal, readAhead: true });
@@ -373,7 +459,7 @@ export class RemuxSession {
           const segments = await writer.push(samples);
           await this.appendSegments(buffer, writer, segments, generation);
         }
-        while (generation === this.generation && !this.destroyed && this.bufferedAheadSeconds >= this.window.ahead) {
+        while (generation === this.generation && !this.destroyed && this.hasEnough()) {
           await this.sleep(1000);
         }
       }
@@ -414,9 +500,17 @@ export class RemuxSession {
       this.wake();
       return;
     }
+    this.readAgainFrom(time);
+  }
+
+  readAgainFrom(time) {
     this.stats.restarts += 1;
     this.generation += 1;
     this.controller?.abort();
+    // Pictures already given belong to the old place: a sound picked before the
+    // first new one arrives must not skip everything up to there.
+    this.lastVideoDts = null;
+    this.filledTo.clear();
     this.wake();
     this.resetBuffersFor([this.videoBuffer, this.audioBuffer])
       .then(() => this.run(time))
@@ -425,13 +519,15 @@ export class RemuxSession {
 
   /** Swaps the audio track; video keeps playing from what is already buffered. */
   async switchAudio(audioTrack) {
-    if (this.destroyed || this.fatal || audioTrack === this.audioTrack) return;
+    if (this.destroyed || this.fatal || audioTrack === this.wantedAudio) return;
+    this.wantedAudio = audioTrack;
     this.stats.audioSwitches += 1;
     this.generation += 1;
     this.controller?.abort();
     this.wake();
     const writer = await openAudioWriter(audioTrack, this.demuxer);
-    if (this.destroyed || this.fatal) {
+    // Another one was picked meanwhile: that one counts.
+    if (this.destroyed || this.fatal || this.wantedAudio !== audioTrack) {
       writer.close?.();
       return;
     }
@@ -440,6 +536,7 @@ export class RemuxSession {
     await this.enqueue(async () => {
       if (this.mediaSource.readyState === "open") this.audioBuffer.abort();
       await this.removeNow(this.audioBuffer, 0, Infinity);
+      this.filledTo.delete(this.audioBuffer);
       if (writer.mime !== previousMime) {
         if (typeof this.audioBuffer.changeType !== "function") throw new Error("SourceBuffer.changeType unavailable");
         this.audioBuffer.changeType(writer.mime);
@@ -466,6 +563,7 @@ export class RemuxSession {
     if (this.destroyed) return;
     this.destroyed = true;
     clearInterval(this.startWatch);
+    clearInterval(this.holeWatch);
     this.generation += 1;
     this.controller?.abort();
     this.wake();

@@ -352,6 +352,60 @@ test("a copy that breaks halfway gives way to the next one at the same place, an
   expect(report).not.toMatch(/https?:|nzb\.example|first\.mkv|dead\.mkv/);
 });
 
+for (const paused of [false, true]) {
+  test(`a jump made while the connection is away stays${paused ? ", and a paused film stays paused" : ""}`, async ({ page, context }) => {
+    test.setTimeout(90000);
+    let away = false, back = false;
+    await serveCopies(context, async (name, start, end) => (away || (!back && isMissing(start, end)) ? 503 : 0));
+    await start(page, context, [nzb("only")]);
+    await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(6);
+    const session = () => page.locator("#videoPlayer").evaluate((video) => video.currentSrc);
+    const before = await session();
+    away = true;
+    // The running read gives up after about 16 seconds; then every start waits.
+    await page.locator("#videoPlayer").evaluate((video) => video.pause());
+    await page.waitForTimeout(18000);
+    expect(await session()).toBe(before);
+    await page.locator("#videoPlayer").evaluate((video, hold) => { if (!hold) void video.play(); video.currentTime = 15; }, paused);
+    await page.waitForTimeout(500);
+    away = false; back = true;
+    await expect.poll(session, { timeout: 20000 }).not.toBe(before);
+    await expect.poll(() => page.locator("#videoPlayer").evaluate((video) => video.readyState), { timeout: 15000 }).toBeGreaterThan(2);
+    const now = await page.locator("#videoPlayer").evaluate((video) => [video.currentTime, video.paused]);
+    expect(now[0]).toBeGreaterThan(14);
+    await page.waitForTimeout(1500);
+    const later = await page.locator("#videoPlayer").evaluate((video) => [video.currentTime, video.paused]);
+    expect(later[1]).toBe(paused);
+    if (paused) expect(later[0]).toBeCloseTo(15, 0);
+    else expect(later[0]).toBeGreaterThan(now[0]);
+  });
+}
+
+test("a jump back shows a picture at once, also where the browser can hold little film", async ({ page, context }) => {
+  test.setTimeout(60000);
+  // An iPhone holds only so much; what was read further on filled all of it.
+  await context.addInitScript(() => {
+    const append = SourceBuffer.prototype.appendBuffer;
+    SourceBuffer.prototype.appendBuffer = function (bytes) {
+      let held = 0;
+      for (let index = 0; index < this.buffered.length; index += 1) held += this.buffered.end(index) - this.buffered.start(index);
+      if (held > 12) throw new DOMException("full", "QuotaExceededError");
+      return append.call(this, bytes);
+    };
+  });
+  await serveCopies(context, async () => 0);
+  await start(page, context, [nzb("only")]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(1);
+  const jump = (to) => page.locator("#videoPlayer").evaluate((video, time) => { video.currentTime = time; }, to);
+  await jump(25);
+  await expect.poll(async () => (await player(page)).time, { timeout: 15000 }).toBeGreaterThan(27);
+  const source = await page.locator("#videoPlayer").evaluate((video) => video.currentSrc);
+  await jump(10);
+  await expect.poll(async () => (await player(page)).time, { timeout: 3000 }).toBeGreaterThan(10.3);
+  await page.waitForTimeout(3000);
+  expect(await page.locator("#videoPlayer").evaluate((video) => [video.currentSrc, video.currentTime > 12])).toEqual([source, true]);
+});
+
 test("when the connection is gone, no other copy is spent on it", async ({ page, context }) => {
   let broken = false;
   const asked = await serveCopies(context, async (name, start, end) => {
@@ -456,4 +510,22 @@ test("fingers work the picture as in the Nuvio app", async ({ page, context }) =
   await touch("touchEnd");
   await expect.poll(async () => before - (await film()).time).toBeGreaterThan(Math.min(12, before - 4));
   expect((await film()).paused).toBe(false);
+});
+
+test("a film that takes long offers its report right on the waiting picture", async ({ page, context }) => {
+  // The look at the source gives up after 20 seconds, then the player waits.
+  test.setTimeout(70000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  // No answer at all: left open on purpose.
+  await context.route("https://slow.example/**", () => {});
+  await start(page, context, [{ name: "1080p (nzb)", title: "Film 1080p WEB-DL AAC", url: "https://slow.example/film.mkv" }]);
+  await expect(page.locator("#player")).toBeVisible({ timeout: 30000 });
+  const report = page.locator("[data-copy-loading-report]");
+  await expect(report).toBeHidden();
+  await expect(report).toBeVisible({ timeout: 15000 });
+  await page.screenshot({ path: "/tmp/loading-report.png" });
+  await report.tap();
+  await expect(report).toHaveText("Playback report copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Nuvio");
+  await context.unrouteAll({ behavior: "ignoreErrors" });
 });

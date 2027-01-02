@@ -1,3 +1,4 @@
+import { drawAfterPress } from "../../../core/input/pressGuard.js";
 import { Router } from "../../navigation/router.js";
 import { subtitleReleaseName } from "../../../domain/model/subtitle.js";
 import { ScreenUtils } from "../../navigation/screen.js";
@@ -20,6 +21,7 @@ import {
   orderStreamsByAddonOrder
 } from "../../../core/streams/streamOrdering.js";
 import { buildStreamResumeIdentity } from "../../../core/streams/streamResumeIdentity.js";
+import { SleepTimer } from "../../../core/player/sleepTimer.js";
 import { clearPlaybackRestartReport, findRestartCopy } from "../../../core/player/playbackRestart.js";
 import {
   armPlaybackRestart, clearPlaybackRestart, isPlaybackRestartCurrent,
@@ -492,13 +494,13 @@ export const StreamScreen = {
     if (this.renderFrame) {
       return;
     }
-    this.renderFrame = requestAnimationFrame(() => {
+    this.renderFrame = requestAnimationFrame(() => drawAfterPress(() => {
       this.renderFrame = null;
       if (!this.container || Router.getCurrent() !== "stream") {
         return;
       }
       this.render();
-    });
+    }));
   },
 
   applyAddonLogos(streams = []) {
@@ -2482,6 +2484,7 @@ export const StreamScreen = {
   showListInstead() {
     if (!this.startingByItself) return;
     this.startingByItself = false;
+    SleepTimer.tick();
     this.autoResolvedPlaybackPending = false;
     this.autoPlayAttempted = true;
     // Anything still being looked at no longer counts.
@@ -3333,6 +3336,7 @@ export const StreamScreen = {
     this.cancelAutoPlayCountdown();
     this.cancelAutoPlaySelectionWait();
     this.restartSelectionBlocked = true;
+    SleepTimer.tick();
     if (!restartPlayback) clearPlaybackRestartReport();
     const filtered = this.getFilteredStreams();
     let selected =

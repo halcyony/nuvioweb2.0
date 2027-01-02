@@ -164,6 +164,12 @@ class MetaRepository {
         this.metaCache.delete(key);
       }
     }
+    // Neither wait for a question that was never answered.
+    for (const pending of [this.inFlightMetaAll, this.inFlightMeta]) {
+      for (const key of pending.keys()) {
+        if (key.endsWith(`:${normalizedId}`)) pending.delete(key);
+      }
+    }
   }
 
   buildMetaUrl(baseUrl, type, id) {
