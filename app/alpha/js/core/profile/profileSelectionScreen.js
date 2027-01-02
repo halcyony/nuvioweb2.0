@@ -2615,10 +2615,20 @@ export const ProfileSelectionScreen = {
         requestAnimationFrame(() => requestAnimationFrame(resolve));
       });
     }
+    const stop = () => {
+      hideProfileActivationTransitionOverlay(transitionOverlay);
+      this.isActivatingProfile = false;
+      this.activatingProfileId = "";
+      profileCard?.classList?.remove("is-activating");
+    };
     try {
-      if (generation !== AuthManager.getSessionGeneration()) return;
+      if (generation !== AuthManager.getSessionGeneration()) {
+        stop();
+        return;
+      }
       const cachedPins = ProfileSyncService.readCachedProfileLockStates();
       if (cachedPins[String(profileId)] === true && !ProfileSyncService.hasVerifiedProfilePin(profileId)) {
+        stop();
         const profile = this.getProfileById(profileId);
         if (profile) this.openPinOverlay("unlock", profile);
         return;
@@ -2669,10 +2679,7 @@ export const ProfileSelectionScreen = {
       hideProfileActivationTransitionOverlay(transitionOverlay);
     } catch (error) {
       console.warn("Failed to activate profile", error);
-      hideProfileActivationTransitionOverlay(transitionOverlay);
-      this.isActivatingProfile = false;
-      this.activatingProfileId = "";
-      profileCard?.classList?.remove("is-activating");
+      stop();
     }
   },
 

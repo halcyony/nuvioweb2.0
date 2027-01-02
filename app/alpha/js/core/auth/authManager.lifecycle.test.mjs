@@ -486,12 +486,32 @@ test("a running cached account is reset when another tab already stored the new 
     await bootstrap;
     assert.equal(AuthManager.isUsingCachedOwner, true);
 
+    const library = '[{"contentId":"private-b"}]';
     globalThis.localStorage.setItem("nuvioAccountOwnerMarker", "owner-b");
+    globalThis.localStorage.setItem("savedLibraryItems", library);
     response.resolve(json("owner-b"));
     await accepted.promise;
     assert.equal(await AuthManager.getEffectiveUserId(), "owner-b");
     assert.equal(AuthManager.getSessionGeneration(), generation + 1);
-    assert.equal(globalThis.localStorage.getItem("activeProfileId"), null);
-    assert.equal(globalThis.localStorage.getItem("savedLibraryItems"), null);
+    assert.equal(globalThis.localStorage.getItem("savedLibraryItems"), library, "the other tab's account keeps what it stored");
   });
 });
+
+for (const [name, reply, state] of [
+  ["the account server", () => json({ code: "42501", message: "permission denied" }, 403), AuthState.SIGNED_OUT],
+  ["a network's own page", () => new Response("<html>Blocked</html>", { status: 403 }), AuthState.AUTHENTICATED]
+]) {
+  test(`a late HTTP 403 from ${name} leaves the device ${state}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const response = deferred();
+    await withSession({ access_token: token("account-a"), nuvioAccountOwnerMarker: "owner-a" }, () => response.promise, async () => {
+      const bootstrap = AuthManager.bootstrap();
+      t.mock.timers.tick(5000);
+      await bootstrap;
+      assert.equal(AuthManager.getAuthState(), AuthState.AUTHENTICATED);
+      response.resolve(reply());
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(AuthManager.getAuthState(), state);
+    });
+  });
+}

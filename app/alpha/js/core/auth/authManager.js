@@ -38,6 +38,13 @@ function getStoredAccountOwnerMarker() {
 function createOwnerResponseError(response, message) {
   const error = new Error(message || `Unable to resolve sync owner (${response?.status || "unknown"})`);
   error.status = Number(response?.status || 0) || null;
+  // The account server refuses with JSON. A hotel's or a proxy's page does not.
+  try {
+    const body = JSON.parse(message);
+    error.fromServer = Boolean(body && typeof body === "object" && (body.code || body.message || body.error));
+  } catch {
+    error.fromServer = false;
+  }
   return error;
 }
 
@@ -125,7 +132,9 @@ class AuthManagerClass {
     } catch (error) {
       if (!isCurrent()) return;
       console.warn(`[Auth] bootstrap could not confirm the account (${error?.status || "no status"})`);
-      if (error?.status === 403 && !this.isUsingCachedOwner) {
+      if (error?.status === 403 && (error.fromServer || !this.isUsingCachedOwner)) {
+        this.cachedEffectiveUserId = null;
+        this.pendingOwnerVerification = false;
         this.setState(AuthState.SIGNED_OUT);
         return;
       }
@@ -360,7 +369,9 @@ class AuthManagerClass {
       checkAuthAttempt();
       this.cachedEffectiveUserId = null;
       this.setState(AuthState.LOADING, { ownerChanged: Boolean(resumedOwner) });
-      clearAccountLocalData();
+      // Another tab may have signed in as this owner already. What is stored is
+      // then that account's, and only this tab still holds the old one.
+      clearAccountLocalData(previousOwner === ownerId ? null : undefined);
       await resetAccountRuntimeState();
       if (sessionGeneration !== this.sessionGeneration) {
         throw new Error("Authentication attempt was superseded");

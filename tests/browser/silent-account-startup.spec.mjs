@@ -144,3 +144,40 @@ test("late owner verification checks PINs and locks a profile opened with stale 
   await expect(page.getByRole("textbox", { name: "4-digit PIN" })).toBeVisible();
   await expect(ownRow(page)).toBeHidden();
 });
+
+test("a PIN set elsewhere arrives although every account answer takes long", async ({ context, page }) => {
+  test.setTimeout(60000);
+  const account = await installAccount(context);
+  await visitHome(page);
+  account.store.set("profile-locks", [{ profile_index: 1, pin_enabled: true }]);
+  for (const operation of ["get_sync_owner", "sync_pull_profiles", "sync_pull_profile_locks"]) {
+    await context.route(rpc(operation), async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 7000));
+      await route.fallback().catch(() => {});
+    });
+  }
+  await page.reload({ waitUntil: "commit" });
+  await expect(ownRow(page)).toBeVisible({ timeout: 12000 });
+  await expect(page.getByRole("textbox", { name: "4-digit PIN" })).toBeVisible({ timeout: 20000 });
+});
+
+test("a PIN list that could not be read is asked for again", async ({ context, page }) => {
+  const account = await installAccount(context);
+  await visitHome(page);
+  account.store.set("profile-locks", [{ profile_index: 1, pin_enabled: true }]);
+  const { promise: answer, resolve: release } = Promise.withResolvers();
+  let refused = 0;
+  await context.route(rpc("get_sync_owner"), async (route) => {
+    await answer;
+    await route.fallback();
+  });
+  await context.route(rpc("sync_pull_profile_locks"), (route) => (++refused > 1 ? route.fallback() : route.abort("internetdisconnected")));
+  await page.clock.install();
+  await page.reload({ waitUntil: "commit" });
+  await expect(ownRow(page)).toBeVisible({ timeout: 12000 });
+  release();
+  await expect.poll(() => refused).toBe(1);
+  await expect(page.getByRole("textbox", { name: "4-digit PIN" })).toHaveCount(0);
+  await page.clock.fastForward(61000);
+  await expect(page.getByRole("textbox", { name: "4-digit PIN" })).toBeVisible();
+});

@@ -65,6 +65,8 @@ let hasSelectedProfileThisSession = false;
 let startupPinGate = false;
 let appShellRendered = false;
 const STARTUP_PROFILE_WAIT_MS = 4000;
+const PROFILE_CHECK_RETRY_MS = 60_000;
+let lockWaitingForPlayer = null;
 const STARTUP_PERF_DEBUG = Boolean(globalThis.__NUVIO_DEBUG_STARTUP_PERF__);
 
 if (
@@ -321,19 +323,35 @@ async function routeAfterAuthentication() {
   await enterWithLastProfile(generation);
 }
 
+function checkProfilesAgain(startupRoute) {
+  void refreshProfilesAfterOwnerVerification(startupRoute).catch((error) => {
+    console.warn("Could not refresh profiles after account verification", error);
+  });
+}
+
 async function refreshProfilesAfterOwnerVerification(startupRoute) {
   const generation = AuthManager.getSessionGeneration();
   const previousPins = ProfileSyncService.readCachedProfileLockStates();
-  const options = { timeoutMs: STARTUP_PROFILE_WAIT_MS };
+  // Nothing waits for these, so a slow account gets the usual time.
   const [remoteProfiles, pins] = await Promise.all([
-    ProfileSyncService.pull(options),
-    ProfileSyncService.pullProfileLockStates({ ...options, requireFresh: true }),
+    ProfileSyncService.pull(),
+    ProfileSyncService.pullProfileLockStates({ requireFresh: true }),
     startupRoute
   ]);
   if (!AuthManager.isSessionCurrent(generation)) return;
   const profileId = String(ProfileManager.getActiveProfileId());
-  if (StartupSyncService.profileScopedSyncEnabled && pins?.[profileId] === true &&
-      previousPins[profileId] !== true && !ProfileSyncService.hasVerifiedProfilePin(profileId)) {
+  const newlyLocked = pins?.[profileId] === true &&
+    (previousPins[profileId] !== true || lockWaitingForPlayer === profileId);
+  // A film isn't torn away: the PIN is asked for once it is closed.
+  lockWaitingForPlayer = newlyLocked && Router.getCurrent() === "player" ? profileId : null;
+  if (pins === null || lockWaitingForPlayer) {
+    // A PIN set on another device must still reach this one.
+    setTimeout(() => {
+      if (AuthManager.isSessionCurrent(generation)) checkProfilesAgain();
+    }, PROFILE_CHECK_RETRY_MS);
+  }
+  if (StartupSyncService.profileScopedSyncEnabled && newlyLocked && !lockWaitingForPlayer &&
+      !ProfileSyncService.hasVerifiedProfilePin(profileId)) {
     startupPinGate = true;
     hasSelectedProfileThisSession = false;
     StartupSyncService.stop();
@@ -486,9 +504,7 @@ async function bootstrapApp() {
 
     if (state === AuthState.AUTHENTICATED) {
       if (detail?.ownerVerified) {
-        void refreshProfilesAfterOwnerVerification(startupRoute).catch((error) => {
-          console.warn("Could not refresh profiles after account verification", error);
-        });
+        checkProfilesAgain(startupRoute);
         return;
       }
       const generation = AuthManager.getSessionGeneration();
