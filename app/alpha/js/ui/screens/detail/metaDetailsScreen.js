@@ -1,3 +1,4 @@
+import { drawAfterPress } from "../../../core/input/pressGuard.js";
 import { knownMeta } from "../../../data/repository/knownMetas.js";
 import { imageFallbackAttribute } from "../../imageFallback.js";
 import { showLibraryStorageError } from "../../components/libraryStorageError.js";
@@ -4894,7 +4895,7 @@ export const MetaDetailsScreen = {
       typeof requestAnimationFrame === "function"
         ? requestAnimationFrame
         : (cb) => setTimeout(cb, 16);
-    this._sectionsUpdateRaf = raf(() => {
+    this._sectionsUpdateRaf = raf(() => drawAfterPress(() => {
       this._sectionsUpdateRaf = null;
       const pendingMeta = this._pendingSectionsMeta;
       const pendingFocus = this._pendingSectionsFocusRestore || null;
@@ -4903,7 +4904,7 @@ export const MetaDetailsScreen = {
       if (pendingMeta) {
         this._renderDetailSectionsNow(pendingMeta, pendingFocus);
       }
-    });
+    }));
   },
 
   _renderDetailSectionsNow(meta, focusRestoreOverride = null) {

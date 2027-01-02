@@ -46,6 +46,49 @@ test("a silent first list does not hold back the next one, and joins at the top 
   await expect(page_.locator(".seeall-card-title").first()).toHaveText("A Pick");
 });
 
+test("a title that is pressed while another list arrives opens all the same", async ({ page, context }) => {
+  let answer = () => {};
+  const held = new Promise((resolve) => (answer = resolve));
+  await openTile(page, context, (list) => (list === "picks" ? held : null));
+  const card = page.locator("#folderDetail .seeall-card").first();
+  await expect(card).toBeVisible({ timeout: 8000 });
+  const box = await card.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  answer();
+  await page.waitForTimeout(350);
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.__NUVIO_CURRENT_ROUTE__)).toBe("detail");
+});
+
+test("a source that is pressed while another add-on answers is the one that starts", async ({ page, context }) => {
+  let answer = () => {};
+  const held = new Promise((resolve) => (answer = resolve));
+  const addons = ["https://one.example", "https://two.example"];
+  await installFakeAccount(context, { addons });
+  for (const [index, base] of addons.entries()) await context.route(`${base}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body) => route.fulfill({ headers, json: body }).catch(() => {});
+    if (pathname === "/manifest.json") return json({ id: `example.${index}`, version: "1.0.0", name: `Addon ${index}`, types: ["movie"], idPrefixes: ["tt"], resources: ["catalog", "meta", "stream"], catalogs: index ? [] : [{ type: "movie", id: "films", name: "Films" }] });
+    if (pathname.startsWith("/catalog/")) return json({ metas: [film("tt9000001", "A Film")] });
+    if (pathname.startsWith("/meta/")) return json({ meta: film("tt9000001", "A Film") });
+    if (index) await held;
+    return json({ streams: [{ name: `Source ${index}`, title: "Film 1080p", url: `https://media.example/${index}.mp4` }] });
+  });
+  await openSignedInHome(page, { expect });
+  await page.locator('#home .home-poster-card[data-item-id="tt9000001"]').first().click();
+  await page.locator('#detail button[data-action="playDefault"]').click();
+  const source = page.locator('#stream [data-action="playStream"]').first();
+  await expect(source).toBeVisible();
+  const box = await source.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  answer();
+  await page.waitForTimeout(350);
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.__NUVIO_CURRENT_ROUTE__)).toBe("player");
+});
+
 const show = { id: "tt9000002", type: "series", name: "A Slow Show", description: "What the list says." };
 async function openShow(page, context, meta) {
   await installFakeAccount(context, { addons: [ADDON] });
