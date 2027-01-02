@@ -283,3 +283,33 @@ test("a report collected the next morning keeps the time the player stopped", as
   await PlayerController.applyExternalPlaybackReport.call(controller, { handoff, outcome: "stopped", positionSeconds: 60, durationSeconds: 120, ageSeconds: 9 * 3600 });
   assert.ok(Math.abs(Date.now() - 9 * 3600 * 1000 - calls[0][4].savedAt) < 5000);
 });
+
+test("flushProgress leaves an unfinished sub-second film out of saved progress", async (t) => {
+  const { watchProgressRepository } = await import("../../data/repository/watchProgressRepository.js");
+  const save = t.mock.method(watchProgressRepository, "saveProgress", async () => {});
+  const controller = {
+    shouldSuppressStaleInternalProgress: () => false,
+    recordProgressSnapshot: () => {}
+  };
+  const result = await PlayerController.flushProgress.call(
+    controller, 500, 800, false, handoff.progressContext, { allowCloudSync: false }
+  );
+  assert.equal(result, false);
+  assert.equal(save.mock.callCount(), 0);
+});
+
+test("flushProgress saves a two-second stopping point on a film with a known runtime", async (t) => {
+  const { watchProgressRepository } = await import("../../data/repository/watchProgressRepository.js");
+  const save = t.mock.method(watchProgressRepository, "saveProgress", async () => {});
+  const controller = {
+    shouldSuppressStaleInternalProgress: () => false,
+    recordProgressSnapshot: () => {}
+  };
+  const result = await PlayerController.flushProgress.call(
+    controller, 2_000, 120_000, false, handoff.progressContext, { allowCloudSync: false }
+  );
+  assert.equal(result, true);
+  assert.deepEqual(save.mock.calls.map(({ arguments: [row] }) => [row.contentId, row.positionMs, row.durationMs]), [
+    [handoff.progressContext.itemId, 2_000, 120_000]
+  ]);
+});

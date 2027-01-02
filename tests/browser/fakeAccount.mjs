@@ -212,7 +212,9 @@ export async function installFakeAccount(
       case "sync_delete_watch_progress": {
         const kind = { sync_delete_library_items: "library", sync_delete_watched_items: "watched" }[operation] || "progress";
         const keys = Array.isArray(body.p_keys) ? body.p_keys : [];
-        set(kind, profileId, get(kind, profileId).filter((row) => !keys.some((key) => matchesKey(row, key))));
+        set(kind, profileId, get(kind, profileId).filter((row) => !keys.some((key) =>
+          typeof key === "string" ? row.progress_key === key : matchesKey(row, key)
+        )));
         return json(null);
       }
       default:

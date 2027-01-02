@@ -40,8 +40,9 @@ async function fixture(t, { record = null } = {}) {
     calls.push([name, args]);
     const key = `${args.p_platform}:${args.p_profile_id}`;
     if (name === PULL) {
+      const answer = rows.has(key) ? [structuredClone(rows.get(key))] : [];
       await f.hooks.read?.();
-      return rows.has(key) ? [structuredClone(rows.get(key))] : [];
+      return answer;
     }
     if (name === SAVE) {
       await f.hooks.beforeSave?.(key);
@@ -197,4 +198,47 @@ test("a profile deleted on another device takes its cached choice along", async 
   await f.sharing.pull(2);
   await ProfileManager.replaceProfiles([{ id: "1", name: "Main" }]);
   assert.equal(f.sharing.choice(2), null);
+});
+
+for (const crossing of ["a newer reply", "an account change"]) {
+  test(`a pending sharing reply is stale after ${crossing}`, async (t) => {
+    const f = await fixture(t, { record: CHOICE });
+    let generation = AuthManager.getSessionGeneration();
+    t.mock.method(AuthManager, "getSessionGeneration", () => generation);
+    const requested = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    f.hooks.read = () => {
+      requested.resolve();
+      return reply.promise;
+    };
+    const pending = f.sharing.pull(2);
+    await requested.promise;
+    f.hooks.read = null;
+    const winner = { ...CHOICE, mode: "off", changeId: "winner" };
+    const sameAccount = crossing === "a newer reply";
+    if (sameAccount) {
+      f.rows.set(`${PLATFORM}:2`, { settings_json: winner, updated_at: "2026-12-28T11:40:02.123456+00:00" });
+      assert.deepEqual((await f.sharing.pull(2)).record, winner);
+    } else {
+      generation += 1;
+    }
+    reply.resolve();
+    assert.equal((await pending).status, "stale");
+    assert.deepEqual(f.sharing.choice(2), sameAccount ? winner : null);
+  });
+}
+
+test("deleting the active profile persists the surviving list and selects the main profile", async (t) => {
+  await fixture(t);
+  await ProfileManager.replaceProfiles([
+    { id: "1", name: "Main" }, { id: "2", name: "Delete me" }, { id: "3", name: "Keep me" }
+  ]);
+  await ProfileManager.setActiveProfile("2");
+
+  assert.equal(await ProfileManager.deleteProfile("2"), true);
+  assert.deepEqual(JSON.parse(localStorage.getItem("profiles")).map(({ id }) => id), ["1", "3"]);
+  assert.deepEqual((await ProfileManager.getProfiles()).map(({ id, name }) => [id, name]), [
+    ["1", "Main"], ["3", "Keep me"]
+  ]);
+  assert.equal(ProfileManager.getActiveProfileId(), "1");
 });
