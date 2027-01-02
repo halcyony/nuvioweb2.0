@@ -70,8 +70,10 @@ for (const place of ["home", "folderDetail"]) test(`the press that brings the ap
   await openSignedInHome(page, { expect });
   if (place === "folderDetail") await page.locator(".home-collection-card").first().tap();
   const card = page.locator(place === "home" ? '#home .home-poster-card[data-item-id="tt2"]' : "#folderDetail .seeall-card").first();
-  await card.scrollIntoViewIfNeeded();
+  // The lists of the page may still arrive and draw it once more.
+  await expect(card).toBeVisible();
   await page.waitForTimeout(1500);
+  await card.scrollIntoViewIfNeeded();
   const box = await card.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.evaluate(() => {
