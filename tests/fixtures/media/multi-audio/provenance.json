@@ -239,6 +239,22 @@
           "language": "fra"
         }
       ]
+    },
+    {
+      "file": "picture-subtitles.mkv",
+      "bytes": 55214,
+      "sha256": "26eb040b34f38ea1ad838893e8cc9f74d36ccdc6cad7a214d9ef9f74629b0803",
+      "generator": "scripts/make-picture-subtitles.mjs and the ffmpeg command line, see README.md",
+      "video": "copied from subtitles.mkv",
+      "audio": [
+        {
+          "codec": "aac",
+          "toneHz": 440,
+          "language": "eng",
+          "title": "English",
+          "default": true
+        }
+      ]
     }
   ]
 }

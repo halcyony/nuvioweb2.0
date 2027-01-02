@@ -23,6 +23,15 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
+// Rows of an add-on that does not answer now are not on the page. They keep
+// their places between the ones that are.
+export function keepUnseenPlaces(saved, shown) {
+  const onPage = new Set(shown);
+  const rest = [...shown];
+  const order = (saved || []).map((key) => (onPage.has(key) ? rest.shift() : key));
+  return [...order, ...rest];
+}
+
 export const CatalogOrderScreen = {
   async mount() {
     if (ExperienceModeStore.isEssential()) {
@@ -132,7 +141,7 @@ export const CatalogOrderScreen = {
     const reordered = [...current];
     const moved = reordered.splice(index, 1)[0];
     reordered.splice(nextIndex, 0, moved);
-    HomeCatalogStore.setOrder(reordered, {
+    HomeCatalogStore.setOrder(keepUnseenPlaces(HomeCatalogStore.get().order, reordered), {
       move: { key, anchorKey: current[nextIndex], after: direction > 0 }
     });
     this.focusRow = nextIndex;

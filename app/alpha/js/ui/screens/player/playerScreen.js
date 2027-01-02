@@ -44,6 +44,8 @@ import { playabilityProbeUrl } from "../../../core/streams/streamPlayability.js"
 import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
 import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
+import { fetchSubtitleFile, sortByRelease } from "../../../core/player/subtitleFile.js";
+import { noteSubtitle } from "../../../core/streams/playbackHistory.js";
 import { MAX_OTHER_SOURCES, findNextCopy, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
 import { combineAbortSignals } from "../../../core/network/combineAbortSignals.js";
 import { selectAutoPlayStream } from "../../../core/streams/streamAutoPlaySelector.js";
@@ -3748,7 +3750,8 @@ export const PlayerScreen = {
       seen.add(key);
       merged.push(subtitle);
     });
-    return merged;
+    const stream = this.streamCandidates?.length ? this.getCurrentStreamCandidate() : null;
+    return sortByRelease(merged, stream?.behaviorHints?.filename || stream?.raw?.behaviorHints?.filename || "");
   },
 
   releaseOfflineSubtitleObjectUrls() {
@@ -4522,6 +4525,7 @@ export const PlayerScreen = {
         <div id="playerGestureFeedback" class="player-gesture-feedback hidden" aria-live="polite"></div>
 
         <div id="playerHtmlSubtitles" class="player-html-subtitles hidden" aria-hidden="true"></div>
+        <div id="playerPictureSubtitles" class="player-picture-subtitles" aria-hidden="true"></div>
 
         <div id="playerSeekOverlay" class="player-seek-overlay hidden">
           <div class="player-seek-overlay-track"><div id="playerSeekFill" class="player-seek-fill"></div></div>
@@ -5799,6 +5803,7 @@ export const PlayerScreen = {
           aspectToast: uiRoot.querySelector("#playerAspectToast"),
           gestureFeedback: uiRoot.querySelector("#playerGestureFeedback"),
           htmlSubtitles: uiRoot.querySelector("#playerHtmlSubtitles"),
+          pictureSubtitles: uiRoot.querySelector("#playerPictureSubtitles"),
           seekOverlay: uiRoot.querySelector("#playerSeekOverlay"),
           seekDirection: uiRoot.querySelector("#playerSeekDirection"),
           seekPreview: uiRoot.querySelector("#playerSeekPreview"),
@@ -11939,57 +11944,6 @@ export const PlayerScreen = {
     return this.applySubtitleAssAlignmentToVtt(`WEBVTT\n\n${normalized}`);
   },
 
-  async resolveSubtitlePlaybackUrl(url, { timeoutMs = 0 } = {}) {
-    const original = String(url || "").trim();
-    if (!original) {
-      return "";
-    }
-    if (/^(blob:|data:)/i.test(original)) {
-      return original;
-    }
-    const effectiveTimeoutMs = Number(timeoutMs) > 0 ? Number(timeoutMs) : 0;
-    const requestController =
-      typeof AbortController === "function" && effectiveTimeoutMs > 0
-        ? new AbortController()
-        : null;
-    let requestTimeoutId = null;
-    try {
-      const requestPromise = fetch(original, {
-        mode: "cors",
-        headers: this.getSubtitleRequestHeaders(),
-        ...(requestController ? { signal: requestController.signal } : {})
-      });
-      const response =
-        effectiveTimeoutMs > 0
-          ? await Promise.race([
-              requestPromise,
-              new Promise((_, reject) => {
-                requestTimeoutId = setTimeout(() => {
-                  try {
-                    requestController?.abort();
-                  } catch (_) {
-                    // Ignore abort failures.
-                  }
-                  reject(new Error("Subtitle request timed out"));
-                }, effectiveTimeoutMs);
-              })
-            ])
-          : await requestPromise;
-      if (!response.ok) {
-        throw new Error(`Subtitle request failed with HTTP ${response.status}`);
-      }
-      const body = await response.text();
-      const contentType = String(response.headers?.get("content-type") || "").toLowerCase();
-      return this.createSubtitleObjectUrl(body, original, contentType);
-    } catch (_) {
-      return original;
-    } finally {
-      if (requestTimeoutId) {
-        clearTimeout(requestTimeoutId);
-      }
-    }
-  },
-
   parseSubtitleTimestamp(value = "") {
     const match = String(value || "")
       .trim()
@@ -12621,7 +12575,7 @@ export const PlayerScreen = {
       const track = entry.track || entry;
       const isForced = isForcedAddonSubtitle(track);
       const display = normalizeSubtitleForDisplay(track);
-      const meta = display.meta;
+      const meta = track.failure ? [t("subtitle_file_failed_short", {}, "Did not load"), display.meta].filter(Boolean).join(" · ") : display.meta;
       options.push({
         id: entry.id,
         languageKey,
@@ -13382,7 +13336,7 @@ export const PlayerScreen = {
     }
 
     const options = this.collectSubtitleOptionItems().filter(
-      (entry) => entry.languageKey !== SUBTITLE_LANGUAGE_OFF_KEY
+      (entry) => entry.languageKey !== SUBTITLE_LANGUAGE_OFF_KEY && !(entry.entry?.track || entry.track)?.failure
     );
     const matchTarget = (entry, target) => this.matchesStartupSubtitleTarget(entry, target);
     const score = (entry) =>
@@ -14050,6 +14004,21 @@ export const PlayerScreen = {
     this.settleSubtitlePointerScrollTransaction(selectionToken);
   },
 
+  // Nothing to show is not a subtitle: say so, and when the choice was the
+  // player's own take the next one.
+  leaveFailedSubtitle(reason) {
+    this.selectedAddonSubtitleId = null;
+    this.selectedSubtitleTrackIndex = -1;
+    this.invalidateTrackDialogCaches();
+    if (!this.subtitleMenuInteracted) {
+      this.startupSubtitlePreferenceApplied = false;
+      if (this.applyStartupSubtitlePreference()) return;
+    }
+    this.showAspectToast(t("subtitle_file_failed", [reason], "This subtitle did not load (%1$s). Try another."), 4000);
+    this.renderControlButtons();
+    this.renderSubtitleDialog();
+  },
+
   async applyFallbackAddonSubtitle(subtitleIndex, selectionToken = this.subtitleSelectionToken) {
     const subtitle = this.subtitles[subtitleIndex];
     if (!subtitle?.url) {
@@ -14079,7 +14048,31 @@ export const PlayerScreen = {
 
     this.clearMountedExternalSubtitleTracks();
 
-    const resolvedSubtitleUrl = await this.resolveSubtitlePlaybackUrl(subtitle.url);
+    let resolvedSubtitleUrl = subtitle.url;
+    if (!/^(blob:|data:)/i.test(subtitle.url)) {
+      try {
+        const file = await fetchSubtitleFile(subtitle.url, { headers: this.getSubtitleRequestHeaders(), language: subtitle.lang });
+        if (!isCurrentSelection()) {
+          this.settleSubtitlePointerScrollTransaction(selectionToken);
+          return;
+        }
+        noteSubtitle({ source: subtitle.addonName, language: subtitle.lang, outcome: `${file.format} ${file.lines} lines` });
+        if (subtitle.failure) {
+          delete subtitle.failure;
+          this.invalidateTrackDialogCaches();
+        }
+        resolvedSubtitleUrl = this.createSubtitleObjectUrl(file.text, "", file.format === "SRT" ? "application/x-subrip" : "text/vtt");
+      } catch (error) {
+        const reason = String(error?.reason || "error");
+        noteSubtitle({ source: subtitle.addonName, language: subtitle.lang, outcome: `failed (${reason})` });
+        subtitle.failure = reason;
+        if (isCurrentSelection()) this.leaveFailedSubtitle(reason);
+        this.settleSubtitlePointerScrollTransaction(selectionToken);
+        return;
+      }
+    } else if (subtitle.embeddedTrackId != null) {
+      noteSubtitle({ source: "In the film", language: subtitle.lang, outcome: subtitle.isPicture ? "pictures" : "text" });
+    }
     if (!isCurrentSelection() || !resolvedSubtitleUrl) {
       this.settleSubtitlePointerScrollTransaction(selectionToken);
       return;
@@ -15590,7 +15583,7 @@ export const PlayerScreen = {
     return false;
   },
 
-  showAspectToast(label) {
+  showAspectToast(label, forMs = 1400) {
     const toast = this.uiRefs?.aspectToast;
     if (!toast) {
       return;
@@ -15605,7 +15598,7 @@ export const PlayerScreen = {
 
     this.aspectToastTimer = setTimeout(() => {
       toast.classList.add("hidden");
-    }, 1400);
+    }, forMs);
   },
 
   applyAspectMode({ showToast = false } = {}) {
@@ -16772,13 +16765,22 @@ export const PlayerScreen = {
       name: track.label || "",
       forced: track.forced,
       addonName: t("player.subtitles.embedded", {}, "In the file"),
+      isPicture: track.codec === "pgs",
       embeddedTrackId: track.id
     }));
   },
 
   mergeEmbeddedSubtitleCandidates({ refresh = true } = {}) {
     const current = (this.subtitles || []).filter((subtitle) => subtitle?.embeddedTrackId == null);
-    this.subtitles = this.mergeSubtitleCandidates(this.embeddedSubtitleCandidates(), current);
+    // The film's own English always fits, so it goes first. In another language
+    // an add-on's text goes before the film's pictures: it may carry a second
+    // language, and its size and look can be set.
+    const later = (subtitle) => subtitle.isPicture && normalizeTrackLanguageCode(subtitle.lang)?.split("-")[0] !== "en";
+    const own = this.embeddedSubtitleCandidates();
+    this.subtitles = this.mergeSubtitleCandidates(
+      [...own.filter((subtitle) => !later(subtitle)), ...current],
+      own.filter(later)
+    );
     if (refresh) this.refreshTrackDialogs();
   },
 
@@ -16798,6 +16800,10 @@ export const PlayerScreen = {
         ? PlayerController.createEmbeddedSubtitleLoader(subtitle.embeddedTrackId)
         : null;
     if (!video || !loader) return;
+    if (loader.pictures) {
+      this.startPictureSubtitleFeed(loader, trackNode, subtitle);
+      return;
+    }
     const BEHIND_SECONDS = 5;
     const AHEAD_SECONDS = 120;
     // A read without an answer must not end the subtitles for good.
@@ -16867,11 +16873,63 @@ export const PlayerScreen = {
     void pump();
   },
 
+  // Blu-ray subtitles are pictures: drawn over the film where the disc puts
+  // them, larger on a small screen.
+  startPictureSubtitleFeed(loader, trackNode, subtitle) {
+    const video = PlayerController.video;
+    const layer = this.uiRefs?.pictureSubtitles;
+    if (!layer) return;
+    const feed = { trackNode, subtitle, shown: new Set(), layer, busy: false, drawn: "" };
+    const draw = async () => {
+      if (feed.busy || this.embeddedSubtitleFeed !== feed) return;
+      feed.busy = true;
+      try {
+        const seconds = Number(video.currentTime || 0) - Number(this.subtitleDelayMs || 0) / 1000;
+        const screen = await loader.pictures.at(seconds);
+        if (this.embeddedSubtitleFeed !== feed) return;
+        const film = video.getBoundingClientRect();
+        const box = layer.getBoundingClientRect();
+        const style = this.subtitleStyleSettings || {};
+        const view = {
+          boxWidth: film.width, boxHeight: film.height, videoWidth: video.videoWidth, videoHeight: video.videoHeight,
+          fit: globalThis.getComputedStyle?.(video)?.objectFit || "contain",
+          size: normalizeSubtitleFontSize(style.fontSize) / 120
+        };
+        const key = `${screen.key}|${screen.parts.length}|${film.left - box.left}|${film.top - box.top}|${Object.values(view).join("|")}`;
+        if (key === feed.drawn) return;
+        feed.drawn = key;
+        const places = loader.place(screen, view);
+        layer.replaceChildren(...places.map((place, index) => {
+          const part = screen.parts[index];
+          const canvas = document.createElement("canvas");
+          canvas.width = part.width;
+          canvas.height = part.height;
+          canvas.getContext("2d").putImageData(new ImageData(part.rgba, part.width, part.height), 0, 0);
+          canvas.style.left = `${film.left - box.left + place.left}px`;
+          canvas.style.top = `${film.top - box.top + place.top}px`;
+          canvas.style.width = `${place.width}px`;
+          canvas.style.height = `${place.height}px`;
+          return canvas;
+        }));
+      } catch (error) {
+        console.warn("Picture subtitle could not be drawn", error);
+      } finally {
+        feed.busy = false;
+      }
+    };
+    feed.timer = setInterval(draw, 100);
+    this.embeddedSubtitleFeed = feed;
+    void draw();
+  },
+
   stopEmbeddedSubtitleFeed() {
     const feed = this.embeddedSubtitleFeed;
     this.embeddedSubtitleFeed = null;
     if (!feed) return;
+    clearInterval(feed.timer);
+    feed.layer?.replaceChildren();
     feed.load?.controller.abort();
+    if (!feed.video) return;
     feed.video?.removeEventListener("timeupdate", feed.onTime);
     feed.video?.removeEventListener("seeked", feed.onTime);
   },

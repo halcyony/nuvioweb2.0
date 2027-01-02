@@ -358,7 +358,11 @@ export const PlayerController = {
   // subtitle picker and loaded a few lines at a time (remux/mkvSubtitles.js).
   noteEmbeddedSubtitles(state, demuxer) {
     if (!demuxer || !state.module?.listTextSubtitleTracks) return;
-    const tracks = state.module.listTextSubtitleTracks(demuxer);
+    const tracks = [
+      ...state.module.listTextSubtitleTracks(demuxer),
+      // Read while the film plays through this reader, and only then.
+      ...(demuxer.pictures ? state.module.listPictureSubtitleTracks(demuxer) : [])
+    ];
     if (!tracks.length) return;
     state.embeddedSubtitles = { demuxer, tracks };
     this.emitVideoEvent("embeddedsubtitleschanged", { count: tracks.length });
@@ -372,6 +376,13 @@ export const PlayerController = {
     const state = this.remuxAudio;
     const embedded = state?.embeddedSubtitles;
     if (!embedded || !state.module?.createEmbeddedSubtitleLoader) return null;
+    if (embedded.tracks.find((track) => track.id === Number(trackId))?.codec === "pgs") {
+      return {
+        demuxer: embedded.demuxer,
+        pictures: state.module.createPictureSubtitleReader(embedded.demuxer.pictures, Number(trackId)),
+        place: state.module.placePictureParts
+      };
+    }
     return state.module.createEmbeddedSubtitleLoader(embedded.demuxer, Number(trackId));
   },
 

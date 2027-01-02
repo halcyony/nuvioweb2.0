@@ -156,6 +156,41 @@ test("an account without subtitles still gets the full English ones from the fil
   await expect.poll(showing, { timeout: 15000 }).toEqual([["en", expect.stringContaining("English line")]]);
 });
 
+test("the film's own picture subtitles are drawn over it, at its edges", async ({ page, context }) => {
+  await context.addInitScript(() => {
+    document.addEventListener("playing", (event) => (event.target.playbackRate = 0.1), true);
+  });
+  await start(page, context, [{ name: "1080p (nzb)", title: "Film 1080p BluRay", url: `${MEDIA}/picture-subtitles.mkv` }]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(0.05);
+  const jump = (seconds) => page.locator("#videoPlayer").evaluate((video, to) => (video.currentTime = to), seconds);
+  const drawn = () =>
+    page.evaluate(() => {
+      const video = document.querySelector("#videoPlayer").getBoundingClientRect();
+      return [...document.querySelectorAll("#playerPictureSubtitles canvas")].map((canvas) => {
+        const box = canvas.getBoundingClientRect();
+        const middle = canvas.getContext("2d").getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data;
+        return {
+          white: Math.min(...middle) > 240,
+          low: box.top > video.top + video.height / 2,
+          inside: box.left >= 0 && box.right <= innerWidth && box.top >= video.top && box.bottom <= video.bottom,
+          large: box.height > 12,
+          size: [canvas.width, canvas.height]
+        };
+      });
+    });
+  const line = { white: true, low: true, inside: true, large: true };
+  // English comes by itself; the Spanish track is there too.
+  await jump(1);
+  await expect.poll(drawn, { timeout: 15000 }).toEqual([{ ...line, size: [600, 60] }]);
+  await jump(2.8);
+  await expect.poll(drawn).toEqual([]);
+  await jump(3.5);
+  await expect.poll(drawn).toEqual([{ ...line, low: false, size: [400, 60] }, { ...line, size: [800, 60] }]);
+  // Back to a line that was read before.
+  await jump(1.5);
+  await expect.poll(drawn).toEqual([{ ...line, size: [600, 60] }]);
+});
+
 test("when no source can play in the page, the player app opens", async ({ page, context }) => {
   const opened = await start(page, context, [
     { name: "1080p [RD]", title: "Film 1080p", url: `${REFUSED}/multi-audio.mkv` }
@@ -265,6 +300,34 @@ test("the subtitle menu names a subtitle add-on that does not answer", async ({ 
   await page.locator("#player").click({ position: { x: 200, y: 200 } });
   await page.locator('#player [data-action="subtitleDialog"]').click({ force: true });
   await expect(page.locator(".player-subtitle-missing")).toContainText("isn't answering");
+});
+
+test("an add-on's ASS subtitle shows its lines, one that does not load says so, and the report tells", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const SUBS = "https://subs.example";
+  const ass = "[Script Info]\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:06.00,Default,,0,0,0,,{\\i1}A line\\Nand more\n";
+  await context.route(`${SUBS}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/manifest.json")
+      return route.fulfill({ headers: cors, json: { id: "example.subs", version: "1.0.0", name: "Subs", types: ["movie"], resources: ["subtitles"], catalogs: [] } });
+    if (pathname === "/gone.srt") return route.fulfill({ status: 404, headers: cors });
+    if (pathname === "/film.ass") return route.fulfill({ headers: cors, contentType: "text/plain", body: ass });
+    return route.fulfill({ headers: cors, json: { subtitles: [
+      { id: "gone", lang: "eng", url: `${SUBS}/gone.srt` }, { id: "ass", lang: "eng", url: `${SUBS}/film.ass` }
+    ] } });
+  });
+  await context.addInitScript(() => {
+    document.addEventListener("playing", (event) => (event.target.playbackRate = 0.1), true);
+  });
+  await start(page, context, [{ name: "1080p (nzb)", title: "Film 1080p WEB-DL AAC", url: `${MEDIA}/multi-audio.mkv` }], { addons: [SUBS] });
+  // The first does not load, so the player takes the next by itself.
+  const showing = () => page.locator("#videoPlayer").evaluate((video) =>
+    [...video.textTracks].filter((track) => track.mode === "showing").map((track) => track.cues?.[0]?.text.replace(/<[^>]*>/g, "")));
+  await expect.poll(showing, { timeout: 20000 }).toEqual(["A line\nand more"]);
+  const report = await copyPlayerReport(page);
+  expect(report).toContain("Subtitle: Subs, eng, failed (HTTP 404)");
+  expect(report).toContain("Subtitle: Subs, eng, ASS 1 lines");
+  expect(report).not.toContain("subs.example");
 });
 
 const FILM = gunzipSync(readFileSync(new URL("../fixtures/media/breaks/film.mkv.gz", import.meta.url)));
