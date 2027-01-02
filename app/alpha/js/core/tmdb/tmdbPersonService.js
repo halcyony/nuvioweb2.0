@@ -28,16 +28,18 @@ export const TmdbPersonService = {
     return Boolean(settings.enabled && settings.useCredits !== false && getEffectiveTmdbApiKey());
   },
 
-  async fetchPerson({ personId, language = null } = {}) {
+  async fetchPerson({ personId, language = null, signal } = {}) {
     const normalizedId = String(personId || "").trim();
     if (!/^\d+$/.test(normalizedId) || !this.isAvailable()) return null;
     const settings = TmdbSettingsStore.get();
     const apiKey = getEffectiveTmdbApiKey();
     const lang = normalizeTmdbLanguageCode(language || settings.language);
     const url = `${getTmdbApiBaseUrl()}/person/${encodeURIComponent(normalizedId)}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(lang)}&append_to_response=combined_credits`;
-    const response = await fetch(url);
-    if (!response.ok) return null;
+    const response = await fetch(url, { signal });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`TMDB person request failed (HTTP ${response.status})`);
     const data = await response.json();
+    if (!data?.id) throw new Error("Invalid TMDB person response");
     const credits = normalizePersonCredits(data?.combined_credits);
     return {
       id: String(data?.id || normalizedId),
