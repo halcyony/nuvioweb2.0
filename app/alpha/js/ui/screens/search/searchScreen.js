@@ -321,6 +321,7 @@ export const SearchScreen = {
     return {
       query: String(this.query || ""),
       mode: String(this.mode || "idle"),
+      searchStatus: this.inputSearchTimer ? "loading" : this.searchStatus,
       rows: Array.isArray(this.rows)
         ? this.rows.map((row, index) => ({
             ...row,
@@ -351,11 +352,12 @@ export const SearchScreen = {
     const hasExplicitQuery = Boolean(incomingQuery);
     const snapshot = restoredState && typeof restoredState === "object" ? restoredState : null;
     this.query = hasExplicitQuery ? incomingQuery : String(snapshot?.query || "").trim();
-    this.mode = hasExplicitQuery
-      ? incomingQuery.length >= 2
+    this.mode = hasExplicitQuery || snapshot?.searchStatus === "loading"
+      ? this.query.length >= 2
         ? "search"
         : "idle"
       : String(snapshot?.mode || (this.query.length >= 2 ? "search" : "idle"));
+    this.searchStatus = snapshot?.searchStatus || null;
     this.rows = Array.isArray(snapshot?.rows)
       ? snapshot.rows.map((row, index) => ({
           ...row,
@@ -501,7 +503,7 @@ export const SearchScreen = {
       this.sidebarFocusIndex = 0;
       this.pillIconOnly = false;
     }
-    this.loadToken = (this.loadToken || 0) + 1;
+    this.lastSubmittedQuery = this.query;
     const hasExplicitQuery = Boolean(String(params.query || "").trim());
     const restoredQuery = String(navigationContext?.restoredState?.query || "").trim();
     const shouldUseRestoredState = Boolean(
@@ -509,11 +511,12 @@ export const SearchScreen = {
       navigationContext?.restoredState &&
       (!hasExplicitQuery || restoredQuery === String(params.query || "").trim())
     );
-    if (shouldUseRestoredState) {
+    const needsSearch = this.mode === "search" && (!this.searchStatus || this.searchStatus === "loading");
+    if (shouldUseRestoredState && !needsSearch) {
       this.render();
       return;
     }
-    this.renderLoading();
+    if (this.mode !== "search") this.renderLoading();
     try {
       await this.reloadRows();
     } catch (err) {
@@ -553,31 +556,39 @@ export const SearchScreen = {
   },
 
   async reloadRows() {
-    const token = this.loadToken;
+    const token = this.loadToken = (this.loadToken || 0) + 1;
+    const updateResults = () => {
+      if (this.shouldPatchResultsWithoutReplacingInput()) {
+        this.renderResultsOnly();
+      } else {
+        this.requestRender();
+      }
+    };
     if (this.mode === "search" && this.query.length >= 2) {
-      this.rows = await this.searchRows(this.query, {
-        token,
-        onFirstResults: (rows) => {
-          if (token !== this.loadToken) return;
-          this.rows = rows;
-          if (this.shouldPatchResultsWithoutReplacingInput()) {
-            this.renderResultsOnly();
-            return;
-          }
-          this.requestRender();
-        }
-      });
-    } else if (this.mode === "discover") {
-      this.rows = await this.loadDiscoverRows();
-    } else {
+      this.searchStatus = "loading";
       this.rows = [];
-    }
-    if (token !== this.loadToken) return;
-    if (this.shouldPatchResultsWithoutReplacingInput()) {
       this.renderResultsOnly();
+      const answered = await this.searchRows(this.query, {
+        token,
+        onResults: (rows) => {
+          this.rows = rows;
+          updateResults();
+        }
+      }).catch((error) => {
+        console.warn("Search failed", error);
+        return false;
+      });
+      if (token !== this.loadToken) return;
+      this.searchStatus = answered ? "answered" : "failed";
+      if (!this.rows.length) updateResults();
       return;
     }
-    this.requestRender();
+
+    const rows = this.mode === "discover" ? await this.loadDiscoverRows() : [];
+    if (token !== this.loadToken) return;
+    this.searchStatus = null;
+    this.rows = rows;
+    updateResults();
   },
 
   shouldPatchResultsWithoutReplacingInput() {
@@ -618,10 +629,7 @@ export const SearchScreen = {
         })
     });
     input.value = this.query || "";
-    input.focus?.();
-    this.focusNode(this.container?.querySelector(".focusable.focused") || null, input);
-    restoreInputSelection(input, selectionSnapshot);
-    this.pendingAutoFocusResults = false;
+    if (document.activeElement === input) restoreInputSelection(input, selectionSnapshot);
   },
 
   async loadDiscoverRows() {
@@ -724,7 +732,7 @@ export const SearchScreen = {
       .filter((row) => row.items.length);
   },
 
-  async searchRows(query, { token = this.loadToken, onFirstResults = null } = {}) {
+  async searchRows(query, { token = this.loadToken, onResults } = {}) {
     const addons = await addonRepository.getInstalledAddons();
     const searchableCatalogs = buildSearchTargets(addons);
     const scheduleIndices = buildSearchScheduleIndices(searchableCatalogs);
@@ -732,7 +740,6 @@ export const SearchScreen = {
     const itemLimit = getSearchResultsPerRow();
     const responses = new Array(searchableCatalogs.length);
     let nextScheduleIndex = 0;
-    let publishedFirstResults = false;
     const runCatalogSearch = async (catalog) => {
       const controller = typeof AbortController === "function" ? new AbortController() : null;
       try {
@@ -765,13 +772,14 @@ export const SearchScreen = {
 
     const buildRows = () =>
       responses
-        .filter(({ result } = {}) => result?.status === "success" && result?.data?.items?.length)
-        .map(({ catalog, result }) => {
+        .map(({ catalog, result }, index) => {
+          if (result?.status !== "success" || !result.data?.items?.length) return null;
           const rawItems = result?.data?.items || [];
           const items = this.layoutPrefs?.hideUnreleasedContent
             ? filterReleasedItems(rawItems)
             : rawItems;
           return {
+            stateKey: buildRowStateKey(catalog, index),
             title: formatCatalogRowTitle(
               catalog.catalogName,
               catalog.addonName,
@@ -794,21 +802,7 @@ export const SearchScreen = {
             items: items.slice(0, itemLimit)
           };
         })
-        .filter((row) => row.items.length);
-
-    const publishFirstResults = () => {
-      if (
-        publishedFirstResults ||
-        token !== this.loadToken ||
-        typeof onFirstResults !== "function"
-      ) {
-        return;
-      }
-      const rows = buildRows();
-      if (!rows.length) return;
-      publishedFirstResults = true;
-      onFirstResults(rows);
-    };
+        .filter((row) => row?.items.length);
 
     const runWorker = async () => {
       while (token === this.loadToken) {
@@ -816,7 +810,8 @@ export const SearchScreen = {
         nextScheduleIndex += 1;
         if (typeof index !== "number") return;
         responses[index] = await runCatalogSearch(searchableCatalogs[index]);
-        publishFirstResults();
+        if (token !== this.loadToken) return;
+        if (responses[index].result?.data?.items?.length) onResults(buildRows());
       }
     };
     const workerCount = Math.min(
@@ -825,12 +820,29 @@ export const SearchScreen = {
     );
     await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
-    return buildRows();
+    return responses.some(({ result }) => result?.status === "success");
   },
 
   renderRows() {
     if (!Array.isArray(this.rows) || !this.rows.length) {
       if (this.mode === "search") {
+        if (this.searchStatus === "loading") {
+          return `
+            <div class="search-empty-state search-empty-state-results search-loading" role="status">
+              ${renderLoadingIndicator()}
+              <span>${escapeHtml(t("discover_loading", {}, "Loading..."))}</span>
+            </div>
+          `;
+        }
+        if (this.searchStatus === "failed") {
+          return `
+            <div class="search-empty-state search-empty-state-results">
+              <h2 role="status">${escapeHtml(t("search_addons_unanswered", {}, "The add-ons did not answer"))}</h2>
+              <button class="${Platform.isBrowser() ? "home-notice-button" : "series-season-btn"} focusable"
+                      type="button" data-action="retrySearch">${escapeHtml(t("action_try_again", {}, "Try again"))}</button>
+            </div>
+          `;
+        }
         return `
           <div class="search-empty-state search-empty-state-results">
             <span class="search-empty-icon material-icons" aria-hidden="true">search</span>
@@ -1019,7 +1031,7 @@ export const SearchScreen = {
     } else {
       this.restoreContentFocus(shouldFocusResults);
     }
-    this.pendingAutoFocusResults = false;
+    if (this.rows.length || this.searchStatus !== "loading") this.pendingAutoFocusResults = false;
   },
 
   bindDesktopSearchShelfInteractions() {
@@ -1312,6 +1324,9 @@ export const SearchScreen = {
     )
       .map((track) => Array.from(track.querySelectorAll(".search-result-card.focusable")))
       .filter((row) => row.length > 0);
+
+    const retry = this.container?.querySelector('[data-action="retrySearch"]');
+    if (retry) rows.push([retry]);
 
     header.forEach((node, index) => {
       node.dataset.navZone = "header";
@@ -1867,7 +1882,7 @@ export const SearchScreen = {
     return false;
   },
 
-  async runSearchFromInput(input, { autoFocusResults = false } = {}) {
+  async runSearchFromInput(input, { autoFocusResults = false, retry = false } = {}) {
     const nextQuery = trimLeadingWhitespace(input?.value || "").trim();
     this.query = nextQuery;
     const nextMode = nextQuery.length >= 2 ? "search" : "idle";
@@ -1876,13 +1891,12 @@ export const SearchScreen = {
       this.captureLiveViewState();
       return;
     }
-    if (this.mode === nextMode && this.lastSubmittedQuery === nextQuery) {
+    if (!retry && this.mode === nextMode && this.lastSubmittedQuery === nextQuery) {
       return;
     }
     this.mode = nextMode;
     this.pendingAutoFocusResults = Boolean(autoFocusResults && nextMode === "search");
     this.lastSubmittedQuery = nextQuery;
-    this.loadToken = (this.loadToken || 0) + 1;
     this.captureLiveViewState();
     await this.reloadRows();
   },
@@ -1903,6 +1917,10 @@ export const SearchScreen = {
       }
     }
     this.query = nextQuery.trim();
+    if (this.searchStatus === "loading" && this.query !== this.lastSubmittedQuery) {
+      this.loadToken += 1;
+      this.lastSubmittedQuery = null;
+    }
     const delay = this.query.length >= 2 ? 320 : 120;
     this.inputSearchTimer = setTimeout(() => {
       this.inputSearchTimer = null;
@@ -1915,10 +1933,7 @@ export const SearchScreen = {
     if (!input || input.__boundSearchListeners) return;
     input.__boundSearchListeners = true;
 
-    input.addEventListener("input", (event) => {
-      this.query = trimLeadingWhitespace(event.target?.value || "");
-      this.scheduleSearchFromInput(input);
-    });
+    input.addEventListener("input", () => this.scheduleSearchFromInput(input));
 
     input.addEventListener("focus", () => {
       const current = this.container?.querySelector(".focusable.focused") || null;
@@ -2026,6 +2041,10 @@ export const SearchScreen = {
     if (action === "openDiscover" && this.layoutPrefs?.discoverLocation === "in_search")
       Router.navigate("discover");
     if (action === "openVoice") this.handleVoiceSearch();
+    if (action === "retrySearch") {
+      this.cancelScheduledInputSearch();
+      void this.runSearchFromInput(this.container?.querySelector("#searchInput"), { retry: true });
+    }
   },
 
   ensureVoiceRecognition() {
@@ -2055,8 +2074,8 @@ export const SearchScreen = {
       this.query = recognized;
       this.mode = this.query.length >= 2 ? "search" : "idle";
       this.pendingAutoFocusResults = this.mode === "search";
-      this.loadToken = (this.loadToken || 0) + 1;
-      this.renderLoading();
+      this.cancelScheduledInputSearch();
+      this.lastSubmittedQuery = this.query;
       await this.reloadRows();
     };
 
@@ -2169,10 +2188,10 @@ export const SearchScreen = {
       return;
     }
     const code = Number(event?.keyCode || 0);
-    const discoverButton = event?.target?.closest?.('[data-action="openDiscover"]');
-    if (code === 13 && discoverButton) {
+    const button = event?.target?.closest?.('[data-action="openDiscover"], [data-action="retrySearch"]');
+    if (code === 13 && button) {
       event.preventDefault?.();
-      this.activateActionNode(discoverButton);
+      this.activateActionNode(button);
       return;
     }
     if (this.suppressHoldMenuEnterUntilKeyUp && code === 13) {
@@ -2272,8 +2291,10 @@ export const SearchScreen = {
       action === "openDiscover" ||
       action === "openVoice" ||
       action === "openDetail" ||
-      action === "openCatalogSeeAll"
+      action === "openCatalogSeeAll" ||
+      action === "retrySearch"
     ) {
+      if (action === "retrySearch") event.preventDefault?.();
       this.activateActionNode(current);
     }
     if (action === "searchInput") {
@@ -2306,6 +2327,7 @@ export const SearchScreen = {
   },
 
   cleanup() {
+    this.loadToken = (this.loadToken || 0) + 1;
     this.desktopMediaHoverPreview?.destroy();
     this.desktopMediaHoverPreview = null;
     this.browserCardTouchIntentCleanup?.();

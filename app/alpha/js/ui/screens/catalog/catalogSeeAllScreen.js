@@ -33,6 +33,7 @@ import {
 } from "../../components/desktopMediaPreviewData.js";
 
 const POSTER_HOLD_DELAY_MS = 650;
+const LIST_RETRY_AFTER_MS = 10_000;
 
 // How many pages in a row may bring nothing new before the list has ended.
 const MAX_REPEATED_PAGES = 3;
@@ -166,6 +167,7 @@ export const CatalogSeeAllScreen = {
       items: Array.isArray(this.items) ? [...this.items] : [],
       nextSkip: Number(this.nextSkip || 0),
       hasMore: Boolean(this.hasMore),
+      retryAt: this.retryAt,
       lastFocusedKey: this.lastFocusedKey ? String(this.lastFocusedKey) : null,
       savedScrollTop: Number(this.savedScrollTop || 0)
     };
@@ -188,6 +190,7 @@ export const CatalogSeeAllScreen = {
       : [...snapshotItems];
     this.nextSkip = Number(snapshot.nextSkip || 0);
     this.hasMore = Boolean(snapshot.hasMore);
+    this.retryAt = Number(snapshot.retryAt || 0);
     this.lastFocusedKey = snapshot.lastFocusedKey ? String(snapshot.lastFocusedKey) : null;
     this.savedScrollTop = Number(snapshot.savedScrollTop || 0);
     this.pendingRestoreFocus = true;
@@ -214,6 +217,7 @@ export const CatalogSeeAllScreen = {
     this.nextSkip = initialItems.length;
     this.loading = false;
     this.hasMore = true;
+    this.retryAt = 0;
     this.lastFocusedKey = this.items[0]?.id ? `item:${this.items[0].id}` : null;
     this.pendingRestoreFocus = false;
     this.preserveViewportOnNextRender = false;
@@ -240,6 +244,7 @@ export const CatalogSeeAllScreen = {
     ) {
       this.loading = false;
       this.render();
+      if (this.retryAt) this.fillScreen(Math.max(0, this.retryAt - Date.now()));
       return;
     }
 
@@ -252,7 +257,7 @@ export const CatalogSeeAllScreen = {
   },
 
   async loadNextPage({ preserveViewport = false } = {}) {
-    if (this.loading || !this.hasMore) {
+    if (!this.canLoadNextPage()) {
       return;
     }
     const descriptor = this.params || {};
@@ -262,12 +267,12 @@ export const CatalogSeeAllScreen = {
       return;
     }
     this.loading = true;
+    this.retryAt = 0;
     this.captureViewState();
     this.pendingRestoreFocus = true;
     this.preserveViewportOnNextRender = Boolean(preserveViewport);
-    if (!preserveViewport) {
-      this.render();
-    }
+    if (preserveViewport) this.updatePageStatus();
+    else this.render();
     const token = this.loadToken;
     const skip = Math.max(0, Number(this.nextSkip || 0));
     const result = await catalogRepository.getCatalog({
@@ -280,15 +285,15 @@ export const CatalogSeeAllScreen = {
       skip,
       extraArgs: descriptor.extraArgs || {},
       supportsSkip: true
-    });
+    }).catch(() => null);
     if (token !== this.loadToken) {
       return;
     }
-    if (result.status !== "success") {
-      this.loading = false;
-      this.hasMore = false;
-      this.preserveViewportOnNextRender = false;
-      this.render();
+    this.loading = false;
+    if (result?.status !== "success") {
+      this.retryAt = Date.now() + LIST_RETRY_AFTER_MS;
+      this.updatePageStatus();
+      this.fillScreen(LIST_RETRY_AFTER_MS);
       return;
     }
     const rawIncoming = Array.isArray(result?.data?.items) ? result.data.items : [];
@@ -310,10 +315,10 @@ export const CatalogSeeAllScreen = {
       this.nextSkip = skip + rawIncoming.length;
     }
     this.hasMore = rawIncoming.length > 0;
-    this.loading = false;
     this.pendingRestoreFocus = true;
     this.preserveViewportOnNextRender = Boolean(preserveViewport && addedCount > 0);
     if (!preserveViewport || !this.appendCards(shownBefore)) this.render();
+    else this.updatePageStatus();
     // A page can add nothing to scroll to: every title was here already, or is
     // not out yet and hidden. Only the first kind means the list has ended.
     const newlySeen = rawIncoming.filter((item) => item?.id && !this.receivedIds.has(item.id));
@@ -345,8 +350,12 @@ export const CatalogSeeAllScreen = {
     }
   },
 
+  canLoadNextPage() {
+    return !this.loading && this.hasMore && Date.now() >= this.retryAt;
+  },
+
   shouldAutoLoadMore(index) {
-    if (this.loading || !this.hasMore) {
+    if (!this.canLoadNextPage()) {
       return false;
     }
     const remaining = this.items.length - 1 - Number(index || 0);
@@ -354,7 +363,7 @@ export const CatalogSeeAllScreen = {
   },
 
   shouldAutoLoadMoreFromScroll(shell) {
-    if (!(shell instanceof HTMLElement) || this.loading || !this.hasMore) {
+    if (!(shell instanceof HTMLElement) || !this.canLoadNextPage()) {
       return false;
     }
     // In a browser the screen scrolls, not the shell inside it. The end of the
@@ -776,7 +785,7 @@ export const CatalogSeeAllScreen = {
   // scrolled is not redrawn under the finger.
   appendCards(start) {
     const grid = this.container?.querySelector(".seeall-grid");
-    if (!grid || grid.querySelectorAll(".seeall-card").length !== start) return false;
+    if (!grid || grid.querySelectorAll(".seeall-card").length !== start || !this.items.length) return false;
     if (!start) grid.innerHTML = "";
     grid.insertAdjacentHTML(
       "beforeend",
@@ -791,12 +800,26 @@ export const CatalogSeeAllScreen = {
     return true;
   },
 
+  renderPageStatus() {
+    if (this.loading) {
+      return `${renderLoadingIndicator()}<span class="sr-only">${escapeHtml(t("discover_loading", {}, "Loading..."))}</span>`;
+    }
+    return this.retryAt ? escapeHtml(t("catalog_see_all_retrying", {}, "Trying again…")) : "";
+  },
+
+  updatePageStatus() {
+    const status = this.container?.querySelector(".seeall-page-status");
+    if (status) status.innerHTML = this.renderPageStatus();
+  },
+
   render() {
     const descriptor = this.params || {};
     const title = descriptor.catalogName || "Catalog";
     const cards = this.items.length
       ? this.items.map((item, index) => this.renderCard(item, index)).join("")
-      : `<div class="seeall-empty">${escapeHtml(t("catalog_see_all_empty_title", {}, "No items available"))}</div>`;
+      : this.loading || this.retryAt
+        ? ""
+        : `<div class="seeall-empty">${escapeHtml(t("catalog_see_all_empty_title", {}, "No items available"))}</div>`;
 
     this.container.innerHTML = `
       <div class="seeall-shell">
@@ -814,16 +837,7 @@ export const CatalogSeeAllScreen = {
         <section class="seeall-grid">
           ${cards}
         </section>
-        ${
-          this.loading
-            ? `
-          <div class="seeall-loading">
-            ${renderLoadingIndicator()}
-            <span>${escapeHtml(t("discover_loading", {}, "Loading..."))}</span>
-          </div>
-        `
-            : ""
-        }
+        <div class="seeall-loading seeall-page-status" role="status">${this.renderPageStatus()}</div>
       </div>
     `;
 
@@ -868,11 +882,11 @@ export const CatalogSeeAllScreen = {
 
   // A page of 20 can end above the bottom of a large screen, where there is
   // nothing to scroll and so nothing that would ask for more.
-  fillScreen() {
+  fillScreen(delay = 120) {
     const token = this.loadToken;
     setTimeout(() => {
       if (token === this.loadToken) this.loadMoreNearEnd();
-    }, 120);
+    }, delay);
   },
 
   loadMoreNearEnd() {

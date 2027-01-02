@@ -19,6 +19,7 @@ import { bindMediaContextMenu } from "../../components/mediaContextActions.js";
 
 const IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w780";
 const POSTER_HOLD_DELAY_MS = 650;
+const PERSON_LOAD_TIMEOUT_MS = 20_000;
 
 function t(key, params = {}, fallback = key) {
   return I18n.t(key, params, { fallback });
@@ -83,9 +84,10 @@ export const CastDetailScreen = {
   async mount(params = {}) {
     this.container = document.getElementById("castDetail");
     ScreenUtils.show(this.container);
+    const token = this.loadToken = (this.loadToken || 0) + 1;
     this.sidebarProfile = Platform.isBrowser() ? await getSidebarProfileState().catch(() => null) : null;
+    if (token !== this.loadToken) return;
     this.params = params || {};
-    this.loadToken = (this.loadToken || 0) + 1;
     this.person = null;
     this.credits = [];
     this.posterOptionsController = null;
@@ -93,11 +95,10 @@ export const CastDetailScreen = {
     this.pendingPosterHoldTarget = null;
     this.pendingPosterHoldTimer = null;
 
-    this.renderLoading();
     await this.loadCastDetails();
   },
 
-  async getPersonIdFromName(name) {
+  async getPersonIdFromName(name, signal) {
     const settings = TmdbSettingsStore.get();
     const apiKey = getEffectiveTmdbApiKey();
     if (!apiKey || !name) {
@@ -105,7 +106,7 @@ export const CastDetailScreen = {
     }
     const language = settings.language || "en-US";
     const url = `${getTmdbApiBaseUrl()}/search/person?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}&query=${encodeURIComponent(name)}`;
-    const response = await fetch(url);
+    const response = await fetch(url, { signal });
     if (!response.ok) {
       return null;
     }
@@ -115,7 +116,15 @@ export const CastDetailScreen = {
   },
 
   async loadCastDetails() {
-    const token = this.loadToken;
+    const token = this.loadToken = (this.loadToken || 0) + 1;
+    this.loadController?.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.loadController = controller;
+    const timer = setTimeout(() => controller.abort(), PERSON_LOAD_TIMEOUT_MS);
+    const notFound = t("cast_person_not_found", {}, "Person profile not found.");
+    const failed = () => this.renderError(t("cast_person_load_failed", {}, "This page did not load"), { retry: true });
+    this.renderLoading();
     try {
       if (Platform.isBrowser()) {
         const personId = String(this.params?.castId || this.params?.personId || "").trim();
@@ -123,10 +132,10 @@ export const CastDetailScreen = {
           this.renderError("Person details are unavailable.");
           return;
         }
-        const person = await TmdbPersonService.fetchPerson({ personId });
+        const person = await TmdbPersonService.fetchPerson({ personId, signal });
         if (token !== this.loadToken) return;
         if (!person?.id) {
-          this.renderError("Person profile not found.");
+          this.renderError(notFound);
           return;
         }
         this.person = person;
@@ -143,18 +152,24 @@ export const CastDetailScreen = {
       }
       let personId = String(this.params?.castId || "").trim();
       if (!personId || !/^\d+$/.test(personId)) {
-        personId = await this.getPersonIdFromName(this.params?.castName || "");
+        personId = await this.getPersonIdFromName(this.params?.castName || "", signal);
+        if (token !== this.loadToken) return;
       }
       if (!personId) {
-        this.renderError("Cast profile not found.");
+        failed();
         return;
       }
 
       const language = settings.language || "en-US";
       const url = `${getTmdbApiBaseUrl()}/person/${encodeURIComponent(personId)}?api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}&append_to_response=combined_credits,images`;
-      const response = await fetch(url);
+      const response = await fetch(url, { signal });
+      if (token !== this.loadToken) return;
+      if (response.status === 404) {
+        this.renderError(notFound);
+        return;
+      }
       if (!response.ok) {
-        this.renderError("Failed to load cast details.");
+        failed();
         return;
       }
       const person = await response.json();
@@ -189,8 +204,12 @@ export const CastDetailScreen = {
 
       this.render();
     } catch (error) {
-      console.warn("Cast detail load failed", error);
-      this.renderError("Failed to load cast details.");
+      if (token !== this.loadToken) return;
+      if (!signal.aborted) console.warn("Cast detail load failed", error);
+      failed();
+    } finally {
+      clearTimeout(timer);
+      if (this.loadController === controller) this.loadController = null;
     }
   },
 
@@ -199,7 +218,7 @@ export const CastDetailScreen = {
       this.container.innerHTML = `
         <div class="browser-person-detail-shell">
           ${renderDesktopNavigation({ selectedRoute: "", profile: this.sidebarProfile })}
-          <div class="browser-person-detail-status">${renderLoadingIndicator()}<span>Loading person details…</span></div>
+          <div class="browser-person-detail-status" role="status">${renderLoadingIndicator()}<span>Loading person details…</span></div>
         </div>
       `;
       bindDesktopNavigationEvents(this.container);
@@ -215,27 +234,34 @@ export const CastDetailScreen = {
     `;
   },
 
-  renderError(message) {
+  renderError(message, { retry = false } = {}) {
+    const retryButton = retry ? `
+      <button class="${Platform.isBrowser() ? "home-notice-button" : "series-season-btn"} focusable"
+              type="button" data-action="retryCast">${escapeHtml(t("action_try_again", {}, "Try again"))}</button>
+    ` : "";
     if (Platform.isBrowser()) {
       this.container.innerHTML = `
         <div class="browser-person-detail-shell">
           ${renderDesktopNavigation({ selectedRoute: "", profile: this.sidebarProfile })}
-          <div class="browser-person-detail-status is-error"><p>${escapeHtml(message)}</p><button class="detail-desktop-back-button focusable" type="button" data-action="back" aria-label="${escapeAttribute(t("common.back", {}, "Back"))}"><span class="material-icons" aria-hidden="true">chevron_left</span></button></div>
+          <div class="browser-person-detail-status is-error"><p role="status">${escapeHtml(message)}</p>${retryButton}<button class="detail-desktop-back-button focusable" type="button" data-action="back" aria-label="${escapeAttribute(t("common.back", {}, "Back"))}"><span class="material-icons" aria-hidden="true">chevron_left</span></button></div>
         </div>
       `;
       ScreenUtils.indexFocusables(this.container);
+      if (retry) ScreenUtils.setInitialFocus(this.container, '[data-action="retryCast"]');
       this.bindBrowserPersonActions();
       bindDesktopNavigationEvents(this.container);
       return;
     }
     this.container.innerHTML = `
       <div class="cast-detail-shell">
-        <div class="cast-detail-error">${message}</div>
+        <div class="cast-detail-error" role="status">${escapeHtml(message)}</div>
+        ${retryButton}
         <button class="cast-detail-back focusable" data-action="back">Back</button>
       </div>
     `;
     ScreenUtils.indexFocusables(this.container);
     ScreenUtils.setInitialFocus(this.container);
+    this.bindBrowserPersonActions();
   },
 
   getCreditSections() {
@@ -395,6 +421,8 @@ export const CastDetailScreen = {
       if (!(target instanceof HTMLElement) || !this.container.contains(target)) return;
       if (target.dataset.action === "back") {
         Router.back();
+      } else if (target.dataset.action === "retryCast") {
+        void this.loadCastDetails();
       } else if (target.dataset.action === "openDetail") {
         this.openDetailFromNode(target);
       } else {
@@ -603,6 +631,11 @@ export const CastDetailScreen = {
       Router.back();
       return;
     }
+    if (action === "retryCast") {
+      event?.preventDefault?.();
+      void this.loadCastDetails();
+      return;
+    }
     if (action === "openDetail") {
       this.openDetailFromNode(current);
     }
@@ -628,6 +661,7 @@ export const CastDetailScreen = {
     this.mediaContextMenuCleanup?.();
     this.mediaContextMenuCleanup = null;
     this.loadToken = (this.loadToken || 0) + 1;
+    this.loadController?.abort();
     this.cancelPendingPosterHold();
     this.posterOptionsController?.destroy?.({ restoreFocus: false });
     this.posterOptionsController = null;
