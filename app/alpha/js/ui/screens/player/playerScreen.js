@@ -44,6 +44,8 @@ import { playabilityProbeUrl } from "../../../core/streams/streamPlayability.js"
 import { matchStreamBadges } from "../../../core/streams/streamBadgeRules.js";
 import { hasReleaseToken } from "../../../core/streams/releaseToken.js";
 import { rememberFailedCopy, withoutFailedCopies } from "../../../core/streams/failedCopies.js";
+import { fetchSubtitleFile, sortByRelease } from "../../../core/player/subtitleFile.js";
+import { noteSubtitle } from "../../../core/streams/playbackHistory.js";
 import { MAX_OTHER_SOURCES, findNextCopy, isAnotherTitle, isUsenetSource } from "../../../core/streams/playHere.js";
 import { combineAbortSignals } from "../../../core/network/combineAbortSignals.js";
 import { selectAutoPlayStream } from "../../../core/streams/streamAutoPlaySelector.js";
@@ -3748,7 +3750,8 @@ export const PlayerScreen = {
       seen.add(key);
       merged.push(subtitle);
     });
-    return merged;
+    const stream = this.streamCandidates?.length ? this.getCurrentStreamCandidate() : null;
+    return sortByRelease(merged, stream?.behaviorHints?.filename || stream?.raw?.behaviorHints?.filename || "");
   },
 
   releaseOfflineSubtitleObjectUrls() {
@@ -11941,57 +11944,6 @@ export const PlayerScreen = {
     return this.applySubtitleAssAlignmentToVtt(`WEBVTT\n\n${normalized}`);
   },
 
-  async resolveSubtitlePlaybackUrl(url, { timeoutMs = 0 } = {}) {
-    const original = String(url || "").trim();
-    if (!original) {
-      return "";
-    }
-    if (/^(blob:|data:)/i.test(original)) {
-      return original;
-    }
-    const effectiveTimeoutMs = Number(timeoutMs) > 0 ? Number(timeoutMs) : 0;
-    const requestController =
-      typeof AbortController === "function" && effectiveTimeoutMs > 0
-        ? new AbortController()
-        : null;
-    let requestTimeoutId = null;
-    try {
-      const requestPromise = fetch(original, {
-        mode: "cors",
-        headers: this.getSubtitleRequestHeaders(),
-        ...(requestController ? { signal: requestController.signal } : {})
-      });
-      const response =
-        effectiveTimeoutMs > 0
-          ? await Promise.race([
-              requestPromise,
-              new Promise((_, reject) => {
-                requestTimeoutId = setTimeout(() => {
-                  try {
-                    requestController?.abort();
-                  } catch (_) {
-                    // Ignore abort failures.
-                  }
-                  reject(new Error("Subtitle request timed out"));
-                }, effectiveTimeoutMs);
-              })
-            ])
-          : await requestPromise;
-      if (!response.ok) {
-        throw new Error(`Subtitle request failed with HTTP ${response.status}`);
-      }
-      const body = await response.text();
-      const contentType = String(response.headers?.get("content-type") || "").toLowerCase();
-      return this.createSubtitleObjectUrl(body, original, contentType);
-    } catch (_) {
-      return original;
-    } finally {
-      if (requestTimeoutId) {
-        clearTimeout(requestTimeoutId);
-      }
-    }
-  },
-
   parseSubtitleTimestamp(value = "") {
     const match = String(value || "")
       .trim()
@@ -12623,7 +12575,7 @@ export const PlayerScreen = {
       const track = entry.track || entry;
       const isForced = isForcedAddonSubtitle(track);
       const display = normalizeSubtitleForDisplay(track);
-      const meta = display.meta;
+      const meta = track.failure ? [t("subtitle_file_failed_short", {}, "Did not load"), display.meta].filter(Boolean).join(" · ") : display.meta;
       options.push({
         id: entry.id,
         languageKey,
@@ -13384,7 +13336,7 @@ export const PlayerScreen = {
     }
 
     const options = this.collectSubtitleOptionItems().filter(
-      (entry) => entry.languageKey !== SUBTITLE_LANGUAGE_OFF_KEY
+      (entry) => entry.languageKey !== SUBTITLE_LANGUAGE_OFF_KEY && !(entry.entry?.track || entry.track)?.failure
     );
     const matchTarget = (entry, target) => this.matchesStartupSubtitleTarget(entry, target);
     const score = (entry) =>
@@ -14052,6 +14004,21 @@ export const PlayerScreen = {
     this.settleSubtitlePointerScrollTransaction(selectionToken);
   },
 
+  // Nothing to show is not a subtitle: say so, and when the choice was the
+  // player's own take the next one.
+  leaveFailedSubtitle(reason) {
+    this.selectedAddonSubtitleId = null;
+    this.selectedSubtitleTrackIndex = -1;
+    this.invalidateTrackDialogCaches();
+    if (!this.subtitleMenuInteracted) {
+      this.startupSubtitlePreferenceApplied = false;
+      if (this.applyStartupSubtitlePreference()) return;
+    }
+    this.showAspectToast(t("subtitle_file_failed", [reason], "This subtitle did not load (%1$s). Try another."), 4000);
+    this.renderControlButtons();
+    this.renderSubtitleDialog();
+  },
+
   async applyFallbackAddonSubtitle(subtitleIndex, selectionToken = this.subtitleSelectionToken) {
     const subtitle = this.subtitles[subtitleIndex];
     if (!subtitle?.url) {
@@ -14081,7 +14048,31 @@ export const PlayerScreen = {
 
     this.clearMountedExternalSubtitleTracks();
 
-    const resolvedSubtitleUrl = await this.resolveSubtitlePlaybackUrl(subtitle.url);
+    let resolvedSubtitleUrl = subtitle.url;
+    if (!/^(blob:|data:)/i.test(subtitle.url)) {
+      try {
+        const file = await fetchSubtitleFile(subtitle.url, { headers: this.getSubtitleRequestHeaders(), language: subtitle.lang });
+        if (!isCurrentSelection()) {
+          this.settleSubtitlePointerScrollTransaction(selectionToken);
+          return;
+        }
+        noteSubtitle({ source: subtitle.addonName, language: subtitle.lang, outcome: `${file.format} ${file.lines} lines` });
+        if (subtitle.failure) {
+          delete subtitle.failure;
+          this.invalidateTrackDialogCaches();
+        }
+        resolvedSubtitleUrl = this.createSubtitleObjectUrl(file.text, "", file.format === "SRT" ? "application/x-subrip" : "text/vtt");
+      } catch (error) {
+        const reason = String(error?.reason || "error");
+        noteSubtitle({ source: subtitle.addonName, language: subtitle.lang, outcome: `failed (${reason})` });
+        subtitle.failure = reason;
+        if (isCurrentSelection()) this.leaveFailedSubtitle(reason);
+        this.settleSubtitlePointerScrollTransaction(selectionToken);
+        return;
+      }
+    } else if (subtitle.embeddedTrackId != null) {
+      noteSubtitle({ source: "In the film", language: subtitle.lang, outcome: subtitle.isPicture ? "pictures" : "text" });
+    }
     if (!isCurrentSelection() || !resolvedSubtitleUrl) {
       this.settleSubtitlePointerScrollTransaction(selectionToken);
       return;
@@ -15592,7 +15583,7 @@ export const PlayerScreen = {
     return false;
   },
 
-  showAspectToast(label) {
+  showAspectToast(label, forMs = 1400) {
     const toast = this.uiRefs?.aspectToast;
     if (!toast) {
       return;
@@ -15607,7 +15598,7 @@ export const PlayerScreen = {
 
     this.aspectToastTimer = setTimeout(() => {
       toast.classList.add("hidden");
-    }, 1400);
+    }, forMs);
   },
 
   applyAspectMode({ showToast = false } = {}) {

@@ -3231,6 +3231,8 @@
     <string name="stream_not_here_link">This source can\'t be read by a web page, so it needs a player app.</string>
     <string name="playback_copy_report">Copy report</string>
     <string name="playback_report_copied">Playback report copied</string>
+    <string name="subtitle_file_failed">This subtitle did not load (%1$s). Try another.</string>
+    <string name="subtitle_file_failed_short">Did not load</string>
     <string name="playback_report_copy_failed">Could not copy the playback report</string>
     <string name="player_next_copy">This copy stopped working. Trying another ({{number}} of {{most}})…</string>
     <string name="stream_not_delivered">The server didn\'t deliver these files ({{count}} tried). A player app gets the same answer; try again later or pick another.</string>
