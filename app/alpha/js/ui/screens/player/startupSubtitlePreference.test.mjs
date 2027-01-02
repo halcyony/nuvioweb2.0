@@ -109,7 +109,8 @@ test("a pending Portuguese add-on track cannot mount on the next copy", async (t
   PlayerController.video = { appendChild: () => { mounted++; } };
   globalThis.document = { createElement: () => ({ setAttribute() {}, addEventListener() {} }) };
   let deliverSubtitle;
-  const pendingUrl = new Promise((resolve) => { deliverSubtitle = resolve; });
+  const pendingFile = new Promise((resolve) => { deliverSubtitle = resolve; });
+  t.mock.method(globalThis, "fetch", () => pendingFile);
   Object.assign(screen, {
     activePlaybackUrl: "fixture:test-first",
     subtitleSelectionToken: 1,
@@ -117,14 +118,14 @@ test("a pending Portuguese add-on track cannot mount on the next copy", async (t
     externalTrackNodes: [],
     getTextTracks: () => [],
     clearMountedExternalSubtitleTracks() {},
-    resolveSubtitlePlaybackUrl: () => pendingUrl,
+    getSubtitleRequestHeaders: () => ({}),
     settleSubtitlePointerScrollTransaction() {},
     renderControlButtons() {},
     renderSubtitleDialog() {}
   });
   const mounting = screen.applyFallbackAddonSubtitle(0);
   screen.activePlaybackUrl = "fixture:test-second";
-  deliverSubtitle("fixture:subtitle");
+  deliverSubtitle(new Response("1\n00:00:01,000 --> 00:00:02,000\nA line\n"));
   await mounting;
   assert.equal(mounted, 0);
   assert.equal(screen.selectedAddonSubtitleId, undefined);

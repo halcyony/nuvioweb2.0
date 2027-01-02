@@ -302,6 +302,34 @@ test("the subtitle menu names a subtitle add-on that does not answer", async ({ 
   await expect(page.locator(".player-subtitle-missing")).toContainText("isn't answering");
 });
 
+test("an add-on's ASS subtitle shows its lines, one that does not load says so, and the report tells", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const SUBS = "https://subs.example";
+  const ass = "[Script Info]\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:06.00,Default,,0,0,0,,{\\i1}A line\\Nand more\n";
+  await context.route(`${SUBS}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/manifest.json")
+      return route.fulfill({ headers: cors, json: { id: "example.subs", version: "1.0.0", name: "Subs", types: ["movie"], resources: ["subtitles"], catalogs: [] } });
+    if (pathname === "/gone.srt") return route.fulfill({ status: 404, headers: cors });
+    if (pathname === "/film.ass") return route.fulfill({ headers: cors, contentType: "text/plain", body: ass });
+    return route.fulfill({ headers: cors, json: { subtitles: [
+      { id: "gone", lang: "eng", url: `${SUBS}/gone.srt` }, { id: "ass", lang: "eng", url: `${SUBS}/film.ass` }
+    ] } });
+  });
+  await context.addInitScript(() => {
+    document.addEventListener("playing", (event) => (event.target.playbackRate = 0.1), true);
+  });
+  await start(page, context, [{ name: "1080p (nzb)", title: "Film 1080p WEB-DL AAC", url: `${MEDIA}/multi-audio.mkv` }], { addons: [SUBS] });
+  // The first does not load, so the player takes the next by itself.
+  const showing = () => page.locator("#videoPlayer").evaluate((video) =>
+    [...video.textTracks].filter((track) => track.mode === "showing").map((track) => track.cues?.[0]?.text.replace(/<[^>]*>/g, "")));
+  await expect.poll(showing, { timeout: 20000 }).toEqual(["A line\nand more"]);
+  const report = await copyPlayerReport(page);
+  expect(report).toContain("Subtitle: Subs, eng, failed (HTTP 404)");
+  expect(report).toContain("Subtitle: Subs, eng, ASS 1 lines");
+  expect(report).not.toContain("subs.example");
+});
+
 const FILM = gunzipSync(readFileSync(new URL("../fixtures/media/breaks/film.mkv.gz", import.meta.url)));
 // The index at the very end stays readable; only film data goes missing.
 const isMissing = (start, end) => end > FILM.length * 0.6 && start < FILM.length * 0.98;

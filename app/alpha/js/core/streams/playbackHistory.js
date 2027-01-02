@@ -27,7 +27,7 @@ function save(history) {
   try {
     const used = new Set(history.steps.map((step) => step.copy));
     const sources = [...history.sources.values()].filter((source) => used.has(source.number));
-    history.storage?.setItem(STORAGE_KEY, JSON.stringify({ steps: history.steps, sources, result: history.result, progress: history.progress }));
+    history.storage?.setItem(STORAGE_KEY, JSON.stringify({ steps: history.steps, sources, result: history.result, progress: history.progress, subtitles: history.subtitles }));
   } catch {
     // Diagnostics stay available in memory if storage is restricted.
   }
@@ -81,6 +81,19 @@ export function notePlaybackStep(url, stage, outcome = "trying") {
   save(active);
 }
 
+const plain = (value) => String(value || "").replace(/[^\p{L}\p{N} .+'()-]/gu, "").trim().slice(0, 40);
+
+/** One line for each subtitle that was picked: where from, and what became of it. Never its address. */
+export function noteSubtitle({ source, language, outcome }) {
+  if (!active) return;
+  const line = [plain(source), plain(language), plain(outcome)].filter(Boolean).join(", ");
+  active.subtitles ??= [];
+  if (!line || active.subtitles.at(-1) === line) return;
+  active.subtitles.push(line);
+  if (active.subtitles.length > 8) active.subtitles.shift();
+  save(active);
+}
+
 const PROGRESS = ["seconds", "megabytes", "speed", "needs", "reads", "retries", "waiting", "video", "audio", "videoFrom", "audioFrom", "appended", "restarts", "position", "ready"];
 
 /** Follows a film in the page player: `describe` gives numbers, asked again when a report is made. */
@@ -120,6 +133,8 @@ function progressLines(progress) {
 function httpStatus(value) {
   return Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
 }
+
+const plainLine = (value) => String(value).split(",").map(plain).filter(Boolean).join(", ");
 
 export async function tracePlaybackRead(url, stage, run) {
   const step = createStep(url, stage);
@@ -211,5 +226,6 @@ export function playbackHistoryLines(runtime = globalThis) {
     else if (result.outcome === "playing") lines.push(`Playing now: copy ${result.copy} in the page`);
     else if (result.outcome === "failed") lines.push(`Playback failed: copy ${result.copy}`);
   }
-  return ["", "Last playback attempt in this tab", ...lines, ...progressLines(history.progress)];
+  return ["", "Last playback attempt in this tab", ...lines, ...progressLines(history.progress),
+    ...(Array.isArray(history.subtitles) ? history.subtitles.map((line) => `Subtitle: ${plainLine(line)}`) : [])];
 }
