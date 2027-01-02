@@ -14057,6 +14057,10 @@ export const PlayerScreen = {
           return;
         }
         noteSubtitle({ source: subtitle.addonName, language: subtitle.lang, outcome: `${file.format} ${file.lines} lines` });
+        if (subtitle.failure) {
+          delete subtitle.failure;
+          this.invalidateTrackDialogCaches();
+        }
         resolvedSubtitleUrl = this.createSubtitleObjectUrl(file.text, "", file.format === "SRT" ? "application/x-subrip" : "text/vtt");
       } catch (error) {
         const reason = String(error?.reason || "error");

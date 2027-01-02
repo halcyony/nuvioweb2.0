@@ -53,6 +53,9 @@ test("packed files open", async () => {
     assert.deepEqual(await openSubtitleBytes(data), { text: SRT, format: "SRT", lines: 2 });
   }
   await assert.rejects(openSubtitleBytes(zip("read-me.txt", "no")), { reason: "packed" });
+  for (const huge of [new Uint8Array(gzipSync(Buffer.alloc(21e6, 65))), zip("film.srt", Buffer.alloc(21e6, 65))]) {
+    await assert.rejects(openSubtitleBytes(huge), { reason: "too large" });
+  }
 });
 
 test("older encodings follow the language, damaged UTF-8 stays UTF-8", () => {

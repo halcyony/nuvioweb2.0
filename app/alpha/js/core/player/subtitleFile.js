@@ -15,9 +15,21 @@ class SubtitleFileError extends Error {
 async function unpack(bytes, format) {
   if (typeof DecompressionStream !== "function") throw new SubtitleFileError("packed");
   try {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
-  } catch {
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format)).getReader();
+    const parts = [];
+    let size = 0;
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      size += part.value.length;
+      // A small file can unpack to one that fills the memory.
+      if (size > MAX_BYTES) {
+        reader.cancel().catch(() => {});
+        throw new SubtitleFileError("too large");
+      }
+      parts.push(part.value);
+    }
+    return new Uint8Array(await new Blob(parts).arrayBuffer());
+  } catch (error) {
+    if (error instanceof SubtitleFileError) throw error;
     throw new SubtitleFileError("packed");
   }
 }
