@@ -100,6 +100,7 @@
     <string name="auth_notice_trakt_logged_out">You have been signed out of Trakt. Please reconnect.</string>
     <string name="error_generic">An error occurred</string>
     <string name="action_retry">Retry</string>
+    <string name="action_try_again">Try again</string>
     <string name="error_state_generic_issue">Something went wrong.</string>
     <string name="error_state_possible_fix">Possible fix: %1$s</string>
     <string name="error_state_fix_retry_soon">retry in a moment.</string>
@@ -1618,6 +1619,9 @@
     <string name="detail_episodes_not_loaded">The episodes did not load. Press Play to try again.</string>
     <string name="list_loading">Loading…</string>
     <string name="list_not_loaded">This list did not load. Go back and open it again.</string>
+    <string name="cast_person_not_found">Person profile not found.</string>
+    <string name="cast_person_load_failed">This page did not load</string>
+    <string name="catalog_see_all_retrying">Trying again…</string>
     <string name="episodes_panel_no_episodes">No episodes available</string>
     <string name="episodes_panel_title">Episodes</string>
     <string name="episodes_panel_streams_title">Streams</string>
@@ -1740,6 +1744,7 @@
     <string name="search_voice_failed">Voice recognition failed. Try again.</string>
     <string name="search_voice_unavailable">Voice search is unavailable on this device.</string>
     <string name="search_no_results_title">No Results</string>
+    <string name="search_addons_unanswered">The add-ons did not answer</string>
     <string name="search_no_results_subtitle">Try searching with different keywords</string>
     <string name="search_error_no_catalogs">No searchable catalogs found in installed addons</string>
     <string name="library_syncing">Syncing Trakt library\u2026</string>
