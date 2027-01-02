@@ -40,7 +40,7 @@ const TRUEHD_CODECS = new Set(["mlpa"]);
 const ENCODE_UNITS = 1024;
 // Sound further behind its own time than this has a gap in front.
 const GAP_SECONDS = 0.03;
-const LONGEST_GAP_SECONDS = 600;
+const LONGEST_GAP_SECONDS = 120;
 // A track of which nothing could be read for this long is a broken copy.
 const UNREADABLE_SECONDS = 3;
 // Tracks the demuxers flag for these reasons can't be read at all.
@@ -397,7 +397,7 @@ export async function createTranscodingWriter(
       return;
     }
     if (anchorMicros === null) {
-      const late = startsAt !== null && time - startsAt > 0.5;
+      const late = startsAt !== null && time - startsAt > 0.5 && time - startsAt < LONGEST_GAP_SECONDS;
       anchorMicros = Math.max(0, Math.round((late ? startsAt : time) * 1e6));
       sentFrames = 0;
     }
