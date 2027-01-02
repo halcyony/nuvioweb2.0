@@ -132,6 +132,10 @@ function getBrowserPullRefreshHandler(routeName, screen) {
   }
 }
 
+// These may hand over to another screen while they mount, which then takes
+// their place in the history.
+const COMMITS_WHEN_MOUNTED = new Set(["stream", "player"]);
+const EARLY_COMMIT_MS = 300;
 const NON_BACKSTACK_ROUTES = new Set([
   "profileSelection",
   "authQrSignIn",
@@ -1238,7 +1242,47 @@ export const Router = {
       previousRoute
     });
 
-    await Screen.mount(this.currentParams, navigationContext);
+    let committed = false;
+    const commitHistory = () => {
+      if (committed) return;
+      committed = true;
+      if (window?.history && typeof window.history.pushState === "function") {
+        if (!this.historyInitialized) {
+          this.browserHistoryIndex = getNuvioHistoryIndex(window.history.state) ?? 0;
+          this.browserHistoryProvenance = null;
+          const state = this.createBrowserHistoryState();
+          this.writeBrowserHistory("replace", state);
+          this.historyInitialized = true;
+        } else if (!fromHistory) {
+          if (!options?.pushHistory && (replaceHistory || NON_BACKSTACK_ROUTES.has(previousRoute))) {
+            RouteStateStore.clearByHistoryEntry(this.browserHistoryIndex);
+            const state = this.createBrowserHistoryState();
+            this.writeBrowserHistory("replace", state);
+          } else {
+            const previousIndex = this.browserHistoryIndex;
+            this.browserHistoryIndex = Math.max(0, Number(this.browserHistoryIndex || 0)) + 1;
+            this.browserHistoryProvenance = this.createBrowserHistoryProvenance(
+              previousIndex,
+              options?.historyPreviousRoute || previousRoute
+            );
+            const state = this.createBrowserHistoryState();
+            this.writeBrowserHistory("push", state);
+          }
+        }
+      }
+    };
+    // Back may be pressed while a screen still waits for its add-ons. Without an
+    // entry of its own that Back would skip the page before it, or leave the app.
+    const earlyCommit = !fromHistory && !replaceHistory && this.historyInitialized && !COMMITS_WHEN_MOUNTED.has(routeName)
+      ? setTimeout(() => {
+          if (this.latestNavigation === navigationToken && this.current === routeName && this.currentParams === targetParams) commitHistory();
+        }, EARLY_COMMIT_MS)
+      : null;
+    try {
+      await Screen.mount(this.currentParams, navigationContext);
+    } finally {
+      clearTimeout(earlyCommit);
+    }
     this.reassertTopLayerChrome(routeName);
     logRouterPerf("navigate", {
       ms: Number((routerPerfNow() - navigationStart).toFixed(2)),
@@ -1270,30 +1314,7 @@ export const Router = {
       bootGuard.ready();
     }
 
-    if (window?.history && typeof window.history.pushState === "function") {
-      if (!this.historyInitialized) {
-        this.browserHistoryIndex = getNuvioHistoryIndex(window.history.state) ?? 0;
-        this.browserHistoryProvenance = null;
-        const state = this.createBrowserHistoryState();
-        this.writeBrowserHistory("replace", state);
-        this.historyInitialized = true;
-      } else if (!fromHistory) {
-        if (!options?.pushHistory && (replaceHistory || NON_BACKSTACK_ROUTES.has(previousRoute))) {
-          RouteStateStore.clearByHistoryEntry(this.browserHistoryIndex);
-          const state = this.createBrowserHistoryState();
-          this.writeBrowserHistory("replace", state);
-        } else {
-          const previousIndex = this.browserHistoryIndex;
-          this.browserHistoryIndex = Math.max(0, Number(this.browserHistoryIndex || 0)) + 1;
-          this.browserHistoryProvenance = this.createBrowserHistoryProvenance(
-            previousIndex,
-            options?.historyPreviousRoute || previousRoute
-          );
-          const state = this.createBrowserHistoryState();
-          this.writeBrowserHistory("push", state);
-        }
-      }
-    }
+    commitHistory();
 
     // Screens that must immediately replace their own committed route (for
     // example Continue Watching's transient Detail) run only after Router has

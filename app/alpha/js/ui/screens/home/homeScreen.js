@@ -1,3 +1,4 @@
+import { drawAfterPress } from "../../../core/input/pressGuard.js";
 import { imageFallbackAttribute } from "../../imageFallback.js";
 import { showLibraryStorageError } from "../../components/libraryStorageError.js";
 import { playbackCompletionPreparation } from "../../../data/repository/playbackCompletionPreparation.js";
@@ -3970,14 +3971,14 @@ export const HomeScreen = {
     if (this.homeRenderFrame) {
       return;
     }
-    this.homeRenderFrame = requestAnimationFrame(() => {
+    this.homeRenderFrame = requestAnimationFrame(() => drawAfterPress(() => {
       this.homeRenderFrame = null;
       if (!this.container || Router.getCurrent() !== "home") {
         this.deferredRenderPending = true;
         return;
       }
       this.render();
-    });
+    }));
   },
 
   requestBackgroundRender() {

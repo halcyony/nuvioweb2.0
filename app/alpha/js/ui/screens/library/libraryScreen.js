@@ -1,3 +1,4 @@
+import { drawAfterPress } from "../../../core/input/pressGuard.js";
 import { savedLibraryRepository } from "../../../data/repository/savedLibraryRepository.js";
 import { Router } from "../../navigation/router.js";
 import { ensureSpatialFocusVisible, ScreenUtils } from "../../navigation/screen.js";
@@ -385,13 +386,13 @@ export const LibraryScreen = {
     if (this.renderFrame) {
       return;
     }
-    this.renderFrame = requestAnimationFrame(() => {
+    this.renderFrame = requestAnimationFrame(() => drawAfterPress(() => {
       this.renderFrame = null;
       if (!this.container || Router.getCurrent() !== "library") {
         return;
       }
       this.render();
-    });
+    }));
   },
 
   handleControllerChange(state = null, change = null) {

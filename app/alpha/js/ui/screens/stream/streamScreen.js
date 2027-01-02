@@ -1,3 +1,4 @@
+import { drawAfterPress } from "../../../core/input/pressGuard.js";
 import { Router } from "../../navigation/router.js";
 import { subtitleReleaseName } from "../../../domain/model/subtitle.js";
 import { ScreenUtils } from "../../navigation/screen.js";
@@ -493,13 +494,13 @@ export const StreamScreen = {
     if (this.renderFrame) {
       return;
     }
-    this.renderFrame = requestAnimationFrame(() => {
+    this.renderFrame = requestAnimationFrame(() => drawAfterPress(() => {
       this.renderFrame = null;
       if (!this.container || Router.getCurrent() !== "stream") {
         return;
       }
       this.render();
-    });
+    }));
   },
 
   applyAddonLogos(streams = []) {
