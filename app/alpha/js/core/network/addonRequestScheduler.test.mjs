@@ -198,3 +198,36 @@ test("parses Retry-After seconds and HTTP dates", () => {
   assert.equal(parseRetryAfterMs("soon", now), null);
   assert.equal(parseRetryAfterMs(null, now), null);
 });
+
+test("silent requests give up their place, then end, and the host works again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const host = createFakeHost();
+  const scheduler = createAddonRequestScheduler({ fetchImpl: host.fetch });
+  const silent = Array.from({ length: 4 }, (_, i) => scheduler.fetch(`https://addon.example/meta/movie/${i}.json`).catch((error) => error.message));
+  const sources = scheduler.fetch("https://addon.example/stream/movie/5.json").catch((error) => error.message);
+  await settle();
+  assert.deepEqual([host.calls.length, host.inFlight], [4, 4]);
+
+  t.mock.timers.tick(6000);
+  await settle();
+  assert.equal(host.calls.length, 5, "the next one is asked although nothing was answered");
+  t.mock.timers.tick(14000);
+  assert.deepEqual(await Promise.all(silent), Array(4).fill("The add-on did not answer"));
+  // Sources may take an add-on much longer.
+  t.mock.timers.tick(30000);
+  await settle();
+  assert.equal(host.inFlight, 1);
+  host.pending[0].respond();
+  assert.equal((await sources).status, 200);
+  assert.deepEqual(scheduler.snapshot("https://addon.example/"), { active: 0, queued: 0 });
+});
+
+test("a screen can still drop a request while its answer is being read", async () => {
+  let seen;
+  const scheduler = createAddonRequestScheduler({ fetchImpl: async (_url, init) => ((seen = init.signal), new Response("{}")) });
+  const controller = new AbortController();
+  await scheduler.fetch("https://addon.example/a.json", { signal: controller.signal });
+  assert.equal(seen.aborted, false);
+  controller.abort();
+  assert.equal(seen.aborted, true);
+});

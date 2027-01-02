@@ -15,7 +15,13 @@ export const ADDON_REQUEST_DEFAULTS = Object.freeze({
   maxDelayMs: 8000,
   // A host asking us to come back later than this is treated as a failure
   // now rather than leaving a screen spinning.
-  maxRetryAfterMs: 30000
+  maxRetryAfterMs: 30000,
+  // A silent request gives its place in the line to the next one after this,
+  // so that four of them don't hold up everything else on the host.
+  placeMs: 6000,
+  // And it ends. Looking for sources takes some add-ons much longer.
+  answerMs: 20000,
+  sourcesAnswerMs: 60000
 });
 
 function abortError(signal) {
@@ -153,11 +159,26 @@ export function createAddonRequestScheduler(options = {}) {
     const signal = init?.signal || null;
     for (let attempt = 0; ; attempt += 1) {
       await acquire(key, signal);
+      let held = true;
+      const giveUpPlace = () => {
+        if (held) release(key);
+        held = false;
+      };
+      const limit = new AbortController();
+      const stop = () => limit.abort(abortError(signal));
+      if (signal?.aborted) stop();
+      // Stays while the body is read: a screen may still drop it then.
+      signal?.addEventListener?.("abort", stop, { once: true });
+      const waitMs = /\/stream\//.test(String(url)) ? config.sourcesAnswerMs : config.answerMs;
+      const placeTimer = setTimeout(giveUpPlace, config.placeMs);
+      const answerTimer = setTimeout(() => limit.abort(new Error("The add-on did not answer")), waitMs);
       let response;
       try {
-        response = await fetchImpl(url, init);
+        response = await fetchImpl(url, { ...init, signal: limit.signal });
       } finally {
-        release(key);
+        clearTimeout(placeTimer);
+        clearTimeout(answerTimer);
+        giveUpPlace();
       }
       if (!RETRYABLE_STATUSES.has(response?.status) || attempt >= config.maxRetries) {
         return response;
