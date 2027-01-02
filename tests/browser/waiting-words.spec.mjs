@@ -3,7 +3,7 @@ import { installFakeAccount, openSignedInHome } from "./fakeAccount.mjs";
 
 const addon = "https://waiting.example.invalid";
 const headers = { "access-control-allow-origin": "*" };
-const films = Array.from({ length: 24 }, (_, index) => ({
+const films = Array.from({ length: 36 }, (_, index) => ({
   id: `tt9600${String(index).padStart(3, "0")}`,
   name: `Fixture Film ${index + 1}`,
   type: "movie"
@@ -170,21 +170,18 @@ test("See All keeps its cards and retries the same page after the cooldown", asy
       await reply.promise;
       return refuse(route);
     }
-    const index = Number(skip);
-    // Search's shelf can show fewer cards than the add-on sent.
-    const nextPage = index < films.length ? films.slice(index) : [];
-    if (skips.length === 2) nextPage.push({ ...films[0], id: "tt9700001", name: "Recovered Film" });
-    return json(route, { metas: nextPage });
+    return json(route, {
+      metas: skips.length === 2 ? [{ ...films[0], id: "tt9700001", name: "Recovered Film" }] : []
+    });
   });
 
-  const input = await openSearch(page);
-  await input.fill("film");
-  await page.locator("#search .search-seeall-card").tap();
+  await openSignedInHome(page, { expect });
+  await page.locator("#home .home-seeall-card").tap();
   const screen = page.locator("#catalogSeeAll");
   const cards = screen.locator(".seeall-card");
   const bottom = () => screen.evaluate(node => node.scrollTo({ top: node.scrollHeight, behavior: "instant" }));
   await expect(cards.first()).toBeVisible();
-  const count = await cards.count();
+  await expect(cards).toHaveCount(films.length);
   await cards.first().evaluate(node => { node.dataset.originalCard = "true"; });
   await page.clock.install();
   await bottom();
@@ -193,7 +190,7 @@ test("See All keeps its cards and retries the same page after the cooldown", asy
   await page.screenshot({ path: testInfo.outputPath("see-all-loading.png") });
   reply.resolve();
   await expect(screen.getByText("Trying again…")).toBeVisible();
-  await expect(cards).toHaveCount(count);
+  await expect(cards).toHaveCount(films.length);
   await expect(cards.first()).toHaveAttribute("data-original-card", "true");
   await page.screenshot({ path: testInfo.outputPath("see-all-retry.png") });
   await screen.evaluate(node => node.scrollTo({ top: 0, behavior: "instant" }));
