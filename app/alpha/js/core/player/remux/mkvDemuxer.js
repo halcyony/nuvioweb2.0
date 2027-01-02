@@ -620,6 +620,8 @@ async function* readClusters(demuxer, { trackIds, startTime, signal, readAhead }
               const data = track.headerStrip ? concat(track.headerStrip, frame) : frame.slice();
               list.push({ data, pts: pts + index * step, sync: track.kind === "audio" || (block.keyframe && index === 0) });
             });
+          } else if (block && demuxer.pictures?.has(block.trackNumber)) {
+            demuxer.pictures.add(block.trackNumber, (clusterTimecode + block.timecode) / demuxer.timescale, block.frames[0]);
           }
         }
         position = dataEnd;

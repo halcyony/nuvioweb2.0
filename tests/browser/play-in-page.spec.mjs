@@ -156,6 +156,41 @@ test("an account without subtitles still gets the full English ones from the fil
   await expect.poll(showing, { timeout: 15000 }).toEqual([["en", expect.stringContaining("English line")]]);
 });
 
+test("the film's own picture subtitles are drawn over it, at its edges", async ({ page, context }) => {
+  await context.addInitScript(() => {
+    document.addEventListener("playing", (event) => (event.target.playbackRate = 0.1), true);
+  });
+  await start(page, context, [{ name: "1080p (nzb)", title: "Film 1080p BluRay", url: `${MEDIA}/picture-subtitles.mkv` }]);
+  await expect.poll(async () => (await player(page)).time, { timeout: 20000 }).toBeGreaterThan(0.05);
+  const jump = (seconds) => page.locator("#videoPlayer").evaluate((video, to) => (video.currentTime = to), seconds);
+  const drawn = () =>
+    page.evaluate(() => {
+      const video = document.querySelector("#videoPlayer").getBoundingClientRect();
+      return [...document.querySelectorAll("#playerPictureSubtitles canvas")].map((canvas) => {
+        const box = canvas.getBoundingClientRect();
+        const middle = canvas.getContext("2d").getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data;
+        return {
+          white: Math.min(...middle) > 240,
+          low: box.top > video.top + video.height / 2,
+          inside: box.left >= 0 && box.right <= innerWidth && box.top >= video.top && box.bottom <= video.bottom,
+          large: box.height > 12,
+          size: [canvas.width, canvas.height]
+        };
+      });
+    });
+  const line = { white: true, low: true, inside: true, large: true };
+  // English comes by itself; the Spanish track is there too.
+  await jump(1);
+  await expect.poll(drawn, { timeout: 15000 }).toEqual([{ ...line, size: [600, 60] }]);
+  await jump(2.8);
+  await expect.poll(drawn).toEqual([]);
+  await jump(3.5);
+  await expect.poll(drawn).toEqual([{ ...line, low: false, size: [400, 60] }, { ...line, size: [800, 60] }]);
+  // Back to a line that was read before.
+  await jump(1.5);
+  await expect.poll(drawn).toEqual([{ ...line, size: [600, 60] }]);
+});
+
 test("when no source can play in the page, the player app opens", async ({ page, context }) => {
   const opened = await start(page, context, [
     { name: "1080p [RD]", title: "Film 1080p", url: `${REFUSED}/multi-audio.mkv` }
