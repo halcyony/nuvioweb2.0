@@ -71,7 +71,7 @@ test("a finger on the time bar moves the place by as much as it moves itself", a
   expect(await jumps()).toBe(0);
   await send("touchEnd");
   await expect.poll(async () => (await place()) / duration).toBeCloseTo(before + 0.4, 1);
-  expect(await jumps()).toBe(1);
+  await expect.poll(jumps).toBe(1);
 
   // And back, starting somewhere else.
   await showControls();
@@ -79,5 +79,5 @@ test("a finger on the time bar moves the place by as much as it moves itself", a
   for (let step = 1; step <= 10; step += 1) await send("touchMove", box.x + box.width * (0.4 - 0.03 * step));
   await send("touchEnd");
   await expect.poll(async () => (await place()) / duration).toBeCloseTo(before + 0.1, 1);
-  expect(await jumps()).toBe(2);
+  await expect.poll(jumps).toBe(2);
 });
