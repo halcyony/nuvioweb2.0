@@ -69,6 +69,13 @@ test("a line whose end was never read goes away by itself", async () => {
   const at = reader([[10, composition({ parts: [part(1, 0, 0)] }), colors(0, [1, ...WHITE]), object(1, 2, 2, two), END]]).at;
   assert.equal((await at(29)).parts.length, 1);
   assert.equal((await at(31)).parts.length, 0);
+  const line = (time) => [time, composition({ parts: [part(1, 0, 0)] }), colors(0, [1, ...WHITE]), object(1, 2, 2, two), END];
+  const end = (time) => [time, composition({ state: 0 }), END];
+  const long = reader([line(10), end(40)]).at;
+  assert.deepEqual([(await long(31)).parts.length, (await long(40)).parts.length], [1, 0], "a long caption with a known end stays");
+  // The end of another line, or another line, read after a jump.
+  assert.equal((await reader([line(10), end(900)]).at(31)).parts.length, 0);
+  assert.equal((await reader([line(10), line(40)]).at(31)).parts.length, 0);
 });
 
 test("what cannot be read shows nothing", async () => {

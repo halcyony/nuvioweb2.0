@@ -203,6 +203,8 @@ test("foreign, expired and cross-profile return state cannot initiate collection
     profileId: "1"
   });
   rt.__NUVIO_ENV__.NUVIO_ENABLE_EXTERNAL_RETURN_BRIDGE = "false";
+  // Somebody else opening the app first leaves it for the one who watched.
+  assert.equal(readPendingExternalPlaybackHandoff({ runtime: rt, profileId: "2" }), null);
   const restored = readPendingExternalPlaybackHandoff({ runtime: rt, profileId: "1" });
   assert.equal(restored.automatic, false);
   assert.equal(restored.manualPromptEligible, true);
