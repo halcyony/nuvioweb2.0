@@ -14,7 +14,7 @@ import { inferTags, pickFor, plainTitle, readPickLists, seedsFromHistory, titleK
 
 const STORE_KEY = "personalPicks";
 const IDS_KEY = "personalPicksIds";
-const VERSION = 2;
+const VERSION = 3;
 const ROW_LENGTH = 18;
 const MAX_SEEDS = 40;
 const MAX_SAVED_SEEDS = 15;
@@ -73,6 +73,7 @@ async function syncWithAccount(owner, { force = false } = {}) {
 
 const nameOf = (title) => title.typed || title.name;
 const kind = (type) => (String(type) === "movie" ? "movie" : "series");
+const isFamilyGenre = (name) => name === "Family" || name === "Kids";
 
 const isSame = (title, type, id) =>
   title.type === kind(type) && (title.page === String(id) || `tmdb:${title.id}` === String(id) ||
@@ -128,11 +129,16 @@ const fromTmdb = (type, item) => ({
   tags: []
 });
 
+function knownTmdbId({ id, type }, ids) {
+  const raw = String(id || "");
+  return /^tmdb:(?:movie:|tv:|series:)?(\d+)/.exec(raw)?.[1] || (/^\d+$/.test(raw) ? raw : ids[`${kind(type)}:${raw}`]);
+}
+
 /** History ids are IMDb ones, TMDB ones or those of an anime site. */
 async function resolveTitle(entry, library, ids, ask) {
   const type = kind(entry.type);
   const raw = String(entry.id || "");
-  let id = /^tmdb:(?:movie:|tv:|series:)?(\d+)/.exec(raw)?.[1] || (/^\d+$/.test(raw) ? raw : ids[`${type}:${raw}`]);
+  let id = knownTmdbId(entry, ids);
   if (!id && /^tt\d+/.test(raw)) {
     const found = await ask(`find/${raw.split(":")[0]}`, { external_source: "imdb_id" });
     id = (type === "movie" ? found?.movie_results : found?.tv_results)?.[0]?.id;
@@ -193,41 +199,58 @@ async function build(history, taste, ask) {
   // One or two titles say too little to choose rows by.
   const weight = signals.entries.reduce((sum, entry) => sum + Math.max(0, entry.weight), 0);
   const rated = ratedIn(taste);
-  if (rated.reduce((sum, entry) => sum + Math.max(0, entry.weight), weight) < ENOUGH) return [];
+  if (rated.reduce((sum, entry) => sum + Math.max(0, entry.weight), weight) < ENOUGH) return { rows: [] };
   const library = await loadLibrary();
   const ids = LocalStore.get(IDS_KEY, {}) || {};
   const known = (title) => library.byKey.get(title.key) || title;
   const { entries, seenNames } = signals;
-  const seenEntries = entries.filter((entry) => !entry.saved);
+  const scoredEntries = entries.filter((entry) => !entry.saved && entry.weight > 0);
   const savedEntries = entries.filter((entry) => entry.saved);
-  // Older titles past the limit are still recognised by their names below.
-  const resolved = (await inTurns([...seenEntries.slice(0, 150), ...savedEntries.slice(0, 50)], async (entry) => ({ ...entry, title: await resolveTitle(entry, library, ids, ask) }))).filter((entry) => entry.title);
+  // Starts and older entries still count as seen by ID or name below.
+  const resolved = (await inTurns([...scoredEntries.slice(0, 150), ...savedEntries.slice(0, 50)], async (entry) => ({ ...entry, title: await resolveTitle(entry, library, ids, ask) }))).filter((entry) => entry.title);
   LocalStore.set(IDS_KEY, ids);
   const said = new Set(rated.map((entry) => entry.title.key));
   const seeds = [
     ...rated.map(({ title, weight: counts }) => ({ title: known(title), weight: counts, rated: true })),
-    ...resolved.filter((entry) => !entry.saved && entry.weight && !said.has(entry.title.key)).slice(0, MAX_SEEDS),
+    ...resolved.filter((entry) => !entry.saved && !said.has(entry.title.key)).slice(0, MAX_SEEDS),
     ...resolved.filter((entry) => entry.saved && !said.has(entry.title.key)).slice(0, MAX_SAVED_SEEDS)
   ];
-  if (!seeds.some((seed) => seed.weight > 0)) return [];
+  if (!seeds.some((seed) => seed.weight > 0)) return { rows: [] };
   const extra = new Map();
+  const likedGenres = new Map();
   const asked = [...seeds].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, ASKED_SEEDS + rated.length);
   await inTurns([...new Set([...asked, ...seeds.filter((seed) => !seed.title.tags.length)])], async (seed) => {
     const { type, id } = seed.title;
-    const found = await ask(`${type === "movie" ? "movie" : "tv"}/${id}/recommendations`);
+    const path = `${type === "movie" ? "movie" : "tv"}/${id}`;
+    let found;
+    if (!seed.saved && seed.weight > 0) {
+      // Get the seed's genres in the same request as its recommendations.
+      const detail = await ask(path, { append_to_response: "recommendations" });
+      likedGenres.set(seed.title.key, (detail?.genres || []).some(({ name }) => isFamilyGenre(name)));
+      found = detail?.recommendations;
+    } else {
+      found = await ask(`${path}/recommendations`);
+    }
     const alike = (found?.results || []).map((item) => fromTmdb(type, item));
     seed.suggested = alike.map((title) => title.key);
     alike.filter((title) => title.votes >= 300 && title.score >= 7 && !library.byKey.has(title.key)).forEach((title) => extra.set(title.key, title));
     if (!seed.title.tags.length) seed.title = { ...seed.title, tags: inferTags(alike, library) };
   });
+  const familyOnly = [...likedGenres.values()].filter(Boolean).length > likedGenres.size / 2;
   const seen = new Set([...said, ...resolved.map((entry) => entry.title.key)]);
+  const historyIds = new Set(entries.map(({ type, id }) => titleKey(type, id)));
+  entries.forEach((entry) => {
+    const id = knownTmdbId(entry, ids);
+    if (id) seen.add(titleKey(entry.type, id));
+  });
   [...library.byKey.values(), ...extra.values()].forEach((title) => {
     if (seenNames.has(`${title.type}:${plainTitle(title.name)}`)) seen.add(title.key);
   });
   const wanted = (type, some = seeds, skip = seen) => pickFor({ seeds: some, type, library, extra: [...extra.values()], seen: skip, limit: ROW_LENGTH }).map((pick) => pick.title);
 
   // One title a day has its own row, taken from what was liked most lately.
-  const liked = seeds.filter((seed) => !seed.saved && seed.weight > 0 && seed.title.name && seed.title.tags.length);
+  const liked = seeds.filter((seed) => !seed.saved && seed.weight > 0 &&
+    (seed.title.type === "movie" || seed.weight >= 0.6) && seed.title.name && seed.title.tags.length);
   const lately = liked.filter((seed) => !seed.rated).slice(0, 7);
   const turn = (lately.length ? lately : liked)[Math.floor((Date.now() + 8 * 3600000) / DAY) % (lately.length || liked.length || 1)];
   const because = turn ? wanted(turn.title.type, [turn, ...seeds.filter((seed) => seed.weight < 0)]).slice(0, 12) : [];
@@ -239,10 +262,12 @@ async function build(history, taste, ask) {
   ];
   const cards = await inTurns(rows.flatMap((row) => row.titles), (title) => cardFor(title, ask));
   let at = 0;
-  return rows.map(({ titles, ...row }) => {
-    const items = cards.slice(at, (at += titles.length)).filter(Boolean);
+  const visibleRows = rows.map(({ titles, ...row }) => {
+    const items = cards.slice(at, (at += titles.length)).filter((card) => card &&
+      !historyIds.has(titleKey(card.type, card.id)) && (!familyOnly || card.genres.some(isFamilyGenre)));
     return { ...row, items };
   }).filter((row) => row.items.length >= 3);
+  return { rows: visibleRows, familyOnly };
 }
 
 export const PersonalPicks = {
@@ -322,7 +347,10 @@ export const PersonalPicks = {
   },
 
   /** What was worked out last; may be a day old. */
-  savedRows: () => (PersonalPicks.isOn() ? mine().rows || [] : []),
+  savedRows: () => {
+    const taste = mine();
+    return taste.on !== false && taste.signature?.startsWith(`[${VERSION},`) ? taste.rows || [] : [];
+  },
 
   /** Works the rows out again when something changed. Resolves to true when they are new. */
   async refresh() {
@@ -341,12 +369,12 @@ export const PersonalPicks = {
       if (owner !== profileId() || session !== AuthManager.getSessionGeneration()) return false;
       const signature = signatureOf(history, taste);
       if (taste.signature === signature) return false;
-      const rows = await build(history, taste, ask);
+      const { rows, familyOnly } = await build(history, taste, ask);
       if (owner !== profileId() || session !== AuthManager.getSessionGeneration() ||
           signature !== signatureOf(history, mine(owner))) return false;
-      // Without a connection there is nothing to show: keep yesterday's rows and try again.
-      if (!rows.length && (taste.rows || []).length) return false;
-      save({ rows, signature: rows.length ? signature : "" }, owner);
+      // Keep current-version rows during an outage, unless the Family/Kids filter emptied them.
+      if (!rows.length && !familyOnly && PersonalPicks.savedRows().length) return false;
+      save({ rows, signature: rows.length || familyOnly ? signature : "" }, owner);
       return true;
     })().finally(() => {
       if (running?.task === task) running = null;
