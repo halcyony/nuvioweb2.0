@@ -340,10 +340,10 @@ async function refreshProfilesAfterOwnerVerification(startupRoute) {
   ]);
   if (!AuthManager.isSessionCurrent(generation)) return;
   const profileId = String(ProfileManager.getActiveProfileId());
-  const newlyLocked = pins?.[profileId] === true &&
-    (previousPins[profileId] !== true || lockWaitingForPlayer === profileId);
+  const waiting = lockWaitingForPlayer === profileId;
+  const newlyLocked = pins === null ? waiting : pins[profileId] === true && (previousPins[profileId] !== true || waiting);
   // A film isn't torn away: the PIN is asked for once it is closed.
-  lockWaitingForPlayer = newlyLocked && Router.getCurrent() === "player" ? profileId : null;
+  lockWaitingForPlayer = newlyLocked && (pins === null || Router.getCurrent() === "player") ? profileId : null;
   if (pins === null || lockWaitingForPlayer) {
     // A PIN set on another device must still reach this one.
     setTimeout(() => {
@@ -460,6 +460,8 @@ async function bootstrapApp() {
     if (state === AuthState.LOADING) {
       startupPinGate = false;
       if (detail?.ownerChanged) {
+        // A film of the account before must not be saved into this one.
+        void PlayerController.stop({ flushProgress: false, allowCloudSync: false });
         hasSelectedProfileThisSession = false;
         concealedAccountScreen = Router.getCurrentScreen()?.container;
         if (concealedAccountScreen) concealedAccountScreen.style.visibility = "hidden";

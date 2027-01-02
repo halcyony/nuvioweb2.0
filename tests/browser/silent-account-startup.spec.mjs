@@ -181,3 +181,80 @@ test("a PIN list that could not be read is asked for again", async ({ context, p
   await page.clock.fastForward(61000);
   await expect(page.getByRole("textbox", { name: "4-digit PIN" })).toBeVisible();
 });
+
+const MEDIA = `${provider}/media/multi-audio/multi-audio.mp4`;
+const FILM_ADDON = "https://film.example";
+
+// A returning device plays a film while the account still has to answer.
+async function playWhileUnverified(context, page) {
+  const film = { id: "tt9000077", type: "movie", name: "Own Film", description: "A film." };
+  const account = await installAccount(context, { addons: [FILM_ADDON], startsByItself: true });
+  await context.route(`${FILM_ADDON}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    return route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: pathname === "/manifest.json"
+        ? { id: "example.film", version: "1.0.0", name: "Film", types: ["movie"], idPrefixes: ["tt"], resources: ["catalog", "meta", "stream"], catalogs: [{ type: "movie", id: "films", name: "Films" }] }
+        : pathname.startsWith("/catalog/") ? { metas: [film] }
+        : pathname.startsWith("/meta/") ? { meta: film }
+        : { streams: [{ name: "1080p", title: "Film 1080p WEB-DL AAC", url: MEDIA }] }
+    });
+  });
+  await context.addInitScript(() => {
+    document.addEventListener("playing", (event) => {
+      event.target.playbackRate = 0.07;
+      // Long enough to be worth a place in Continue Watching.
+      Object.defineProperty(event.target, "duration", { configurable: true, get: () => 6000 });
+    }, true);
+  });
+  const card = page.locator(`#home .home-poster-card[data-item-id="${film.id}"]`).first();
+  await openSignedInHome(page, { expect });
+  await expect(card).toBeVisible();
+  const { promise: answer, resolve: release } = Promise.withResolvers();
+  let owner = null;
+  await context.route(rpc("get_sync_owner"), async (route) => {
+    await answer;
+    await (owner ? route.fulfill({ json: owner }) : route.fallback());
+  });
+  await page.clock.install();
+  await page.reload({ waitUntil: "commit" });
+  await expect(card).toBeVisible({ timeout: 12000 });
+  await card.click();
+  await page.locator('button[data-action="playDefault"]').click();
+  await expect.poll(() => page.locator("#videoPlayer").evaluate((video) => video.currentTime), { timeout: 20000 }).toBeGreaterThan(0.1);
+  return { account, release: (other = null) => { owner = other; release(); } };
+}
+
+test("a film of the account before is not saved into the one that turns out to be signed in", async ({ context, page }) => {
+  test.setTimeout(60000);
+  const { account, release } = await playWhileUnverified(context, page);
+  account.setProfiles([{ profile_index: 1, name: "Other account", is_primary: true }]);
+  account.store.set("addons:1", []);
+  release("fixture-other-owner");
+  await expect(page.locator('#profileSelection [data-profile-id="1"]')).toContainText("Other account");
+  await page.clock.fastForward(30000);
+  expect(await page.evaluate(() => localStorage.getItem("watchProgressItems") || "")).not.toContain("tt9000077");
+  expect(await page.locator("#videoPlayer").evaluate((video) => video.paused || !video.currentSrc)).toBe(true);
+});
+
+test("a PIN found during a film is asked for after it, also when a later reading fails", async ({ context, page }) => {
+  test.setTimeout(60000);
+  const { account, release } = await playWhileUnverified(context, page);
+  account.store.set("profile-locks", [{ profile_index: 1, pin_enabled: true }]);
+  let reads = 0;
+  await context.route(rpc("sync_pull_profile_locks"), (route) => (++reads === 2 ? route.fulfill({ status: 503, json: { message: "busy" } }) : route.fallback()));
+  const pin = page.getByRole("textbox", { name: "4-digit PIN" });
+  release();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("profileLockStates") || "{}")["1"])).toBe(true);
+  await page.clock.fastForward(61000);
+  await expect.poll(() => reads).toBe(2);
+  await expect(pin).toHaveCount(0);
+  await expect(page.locator("#player")).toBeVisible();
+  await page.goBack();
+  await expect(page.locator("#player")).toBeHidden();
+  // The failed reading sets the next one a minute later.
+  await expect(async () => {
+    await page.clock.fastForward(61000);
+    await expect(pin).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 20000 });
+});
