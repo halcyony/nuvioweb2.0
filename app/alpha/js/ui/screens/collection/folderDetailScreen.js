@@ -1180,6 +1180,9 @@ export const FolderDetailScreen = {
       this.rebuildAllTab();
       this.render();
     }
+    // Titles of a silent list that came while the next one was still asked.
+    const cameLate = [];
+    let running = true;
     try {
       // A tab may hold several lists, one after the other (see tileTabs.js).
       const sources = tab.sources || [tab.source];
@@ -1190,16 +1193,19 @@ export const FolderDetailScreen = {
       for (;;) {
         nextPage = first ? 1 : Math.max(1, Number(tab.page || 1) + 1);
         const asked = fetchSourceItems(sources[step], nextPage, first ? 0 : Number(tab.received || 0));
-        // The next list of this tab may well answer, so a silent one is not
-        // waited for long. What it says later still goes to the top.
+        // The next list of this tab may well answer, so one that is silent from
+        // the start is not waited for long. What it says later goes to the top.
         if (step + 1 < sources.length) {
-          result = await Promise.race([
-            asked.catch(() => ({ items: [] })),
-            new Promise((resolve) => setTimeout(resolve, SILENT_LIST_MS, null))
-          ]);
+          const answer = asked.catch(() => ({ items: [] }));
+          result = first
+            ? await Promise.race([answer, new Promise((resolve) => setTimeout(resolve, SILENT_LIST_MS, null))])
+            : await answer;
           if (!result) {
             result = { items: [] };
-            if (first) void asked.then((late) => this.takeInLateList(tab.key, folder, late), () => {});
+            void asked.then((late) => {
+              if (running) cameLate.push(...(late?.items || []).filter((item) => item.id));
+              else this.takeInLateList(tab.key, folder, late);
+            }, () => {});
           }
         } else {
           result = await asked;
@@ -1210,7 +1216,7 @@ export const FolderDetailScreen = {
         first = true;
       }
       if (this.folder !== folder) return;
-      const existing = append ? this.tabs[tabIndex].items || [] : [];
+      const existing = append ? this.tabs[tabIndex].items || [] : cameLate.splice(0);
       const seen = new Set(existing.map((item) => `${item.type}:${item.id}`));
       const incoming = (result.items || []).filter((item) => {
         const key = `${item.type}:${item.id}`;
@@ -1220,12 +1226,13 @@ export const FolderDetailScreen = {
         seen.add(key);
         return true;
       });
+      running = false;
       // A page of the wider list can be all titles the picks already had.
       const emptyPages = incoming.length ? 0 : Number(tab.emptyPages || 0) + 1;
       const goesOn = Boolean(result.hasMore && (incoming.length || (step > 0 && emptyPages < 4)));
       this.tabs[tabIndex] = {
         ...this.tabs[tabIndex],
-        items: append ? [...existing, ...incoming] : incoming,
+        items: [...existing, ...incoming],
         step,
         emptyPages,
         startsNext: !goesOn && step + 1 < sources.length,
@@ -1239,9 +1246,11 @@ export const FolderDetailScreen = {
         this.heroItem = this.tabs[tabIndex].items[0] || null;
       }
     } catch (error) {
+      running = false;
       if (this.folder !== folder) return;
       this.tabs[tabIndex] = {
         ...this.tabs[tabIndex],
+        ...(cameLate.length ? { items: cameLate } : {}),
         loading: false,
         error: String(error?.message || "Could not load source")
       };

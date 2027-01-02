@@ -165,8 +165,10 @@ class MetaRepository {
       }
     }
     // Neither wait for a question that was never answered.
-    for (const key of this.inFlightMetaAll.keys()) {
-      if (key.endsWith(`:${normalizedId}`)) this.inFlightMetaAll.delete(key);
+    for (const pending of [this.inFlightMetaAll, this.inFlightMeta]) {
+      for (const key of pending.keys()) {
+        if (key.endsWith(`:${normalizedId}`)) pending.delete(key);
+      }
     }
   }
 
