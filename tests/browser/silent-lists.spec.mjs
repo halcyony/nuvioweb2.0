@@ -61,6 +61,32 @@ test("a title that is pressed while another list arrives opens all the same", as
   await expect.poll(() => page.evaluate(() => window.__NUVIO_CURRENT_ROUTE__)).toBe("detail");
 });
 
+for (const place of ["home", "folderDetail"]) test(`the press that brings the app to the front counts, ${place}`, async ({ page, context }) => {
+  await installFakeAccount(context, { addons: [ADDON] });
+  await context.route(`${ADDON}/**`, (route) => route.fulfill({ headers, json: route.request().url().endsWith("/manifest.json")
+    ? { id: "example.lists", version: "1.0.0", name: "Lists", types: ["movie"], idPrefixes: ["tt"], resources: ["catalog"], catalogs: [{ type: "movie", id: "wide", name: "Wide" }] }
+    : { metas: [film("tt2", "A Wide Film")] } }));
+  await context.route("**/rest/v1/rpc/sync_pull_collections", (route) => route.fulfill({ json: [{ collections_json: [{ id: "c", title: "Tiles", showAllTab: false, folders: [{ id: "f", title: "Drama", tileShape: "LANDSCAPE", sources: [{ provider: "addon", addonId: "example.lists", addonBaseUrl: ADDON, type: "movie", catalogId: "wide", title: "Wide" }] }] }] }] }));
+  await openSignedInHome(page, { expect });
+  if (place === "folderDetail") await page.locator(".home-collection-card").first().tap();
+  const card = page.locator(place === "home" ? '#home .home-poster-card[data-item-id="tt2"]' : "#folderDetail .seeall-card").first();
+  // The lists of the page may still arrive and draw it once more.
+  await expect(card).toBeVisible();
+  await page.waitForTimeout(1500);
+  await card.scrollIntoViewIfNeeded();
+  const box = await card.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("blur"));
+    window.addEventListener("mousedown", () => window.dispatchEvent(new Event("focus")), { once: true });
+  });
+  await card.evaluate((node) => { node.dataset.pressed = "yes"; });
+  await page.mouse.down();
+  expect(await page.locator('[data-pressed="yes"]').count()).toBe(1);
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.__NUVIO_CURRENT_ROUTE__)).toBe("detail");
+});
+
 test("a source that is pressed while another add-on answers is the one that starts", async ({ page, context }) => {
   let answer = () => {};
   const held = new Promise((resolve) => (answer = resolve));
