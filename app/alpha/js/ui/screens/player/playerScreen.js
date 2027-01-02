@@ -5056,7 +5056,8 @@ export const PlayerScreen = {
         }
         if (activePointer.dragging) {
           event.preventDefault?.();
-          this.seekProgressFromPointer(event, activePointer.shell);
+          if (activePointer.touch) this.scrubProgressByTouch(deltaX, activePointer);
+          else this.seekProgressFromPointer(event, activePointer.shell);
         }
         return;
       }
@@ -5082,6 +5083,8 @@ export const PlayerScreen = {
         startX: Number(event.clientX || 0),
         startY: Number(event.clientY || 0),
         shell,
+        touch: event.pointerType === "touch",
+        fromSeconds: this.seekPreviewSeconds ?? this.getPlaybackCurrentSeconds(),
         dragging: false
       };
       try {
@@ -5097,9 +5100,13 @@ export const PlayerScreen = {
       if (!activePointer || Number(event.pointerId) !== Number(activePointer.pointerId)) {
         return;
       }
-      if (activePointer.dragging && !cancelled) {
+      if (activePointer.touch && activePointer.dragging && cancelled) this.cancelSeekPreview({ commit: false });
+      if (activePointer.touch || (activePointer.dragging && !cancelled)) {
         event.preventDefault?.();
-        this.seekProgressFromPointer(event, activePointer.shell);
+        if (!activePointer.touch) this.seekProgressFromPointer(event, activePointer.shell);
+        else if (activePointer.dragging && !cancelled) this.commitSeekPreview();
+        // A tap with a finger only shows the controls: on a phone it is too easy
+        // to lose the place that way.
         // Only the native click emitted by this completed drag is ignored. A
         // normal progress click still reaches onPointerActivate below.
         this.desktopSuppressProgressClick = true;
@@ -5109,7 +5116,7 @@ export const PlayerScreen = {
         this.desktopProgressClickSuppressTimer = setTimeout(() => {
           this.desktopSuppressProgressClick = false;
           this.desktopProgressClickSuppressTimer = null;
-        }, 0);
+        }, activePointer.touch ? 400 : 0);
       }
       try {
         activePointer.shell.releasePointerCapture?.(event.pointerId);
@@ -10453,7 +10460,7 @@ export const PlayerScreen = {
     const duration = this.getPlaybackDurationSeconds();
     const effectiveProgressSeconds =
       this.controlsVisible &&
-      this.controlFocusZone === "progress" &&
+      (this.controlFocusZone === "progress" || this.desktopProgressPointer?.dragging) &&
       this.seekPreviewSeconds != null
         ? Number(this.seekPreviewSeconds)
         : current;
@@ -17177,6 +17184,25 @@ export const PlayerScreen = {
       this.episodePanelIndex = Number(episodeNode.dataset.episodeIndex || 0);
       this.episodePanelFocusZone = "episodes";
     }
+  },
+
+  // A finger moves the place by as much as it moves itself, wherever it starts
+  // on the bar. The film jumps once, when the finger lets go.
+  scrubProgressByTouch(deltaX, { shell, fromSeconds }) {
+    const width = shell?.getBoundingClientRect?.().width;
+    const duration = this.getPlaybackDurationSeconds();
+    if (!(width > 0) || !(duration > 0) || !Number.isFinite(duration) || !Number.isFinite(fromSeconds)) return;
+    if (this.seekCommitTimer) {
+      clearTimeout(this.seekCommitTimer);
+      this.seekCommitTimer = null;
+    }
+    const next = clamp(fromSeconds + (deltaX / width) * duration, 0, duration);
+    this.seekPreviewDirection = next < fromSeconds ? -1 : 1;
+    this.seekPreviewSeconds = next;
+    this.seekOverlayVisible = !this.controlsVisible;
+    this.renderSeekOverlay();
+    this.updateUiTick();
+    this.resetControlsAutoHide();
   },
 
   seekProgressFromPointer(event, target) {
