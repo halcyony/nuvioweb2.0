@@ -60,12 +60,14 @@ export const SupabaseApi = {
     });
   },
 
-  select(table, query = "", useSession = true) {
+  select(table, query = "", useSession = true, { expectedSessionGeneration, signal } = {}) {
     const suffix = query ? `?${query}` : "";
     return request(`${SUPABASE_URL}/rest/v1/${table}${suffix}`, {
       method: "GET",
       headers: buildHeaders({}, useSession),
-      includeSessionAuth: useSession
+      includeSessionAuth: useSession,
+      expectedSessionGeneration,
+      signal
     });
   },
 

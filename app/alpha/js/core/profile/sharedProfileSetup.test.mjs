@@ -21,6 +21,11 @@ import { ProfileSharing } from "./profileSharing.js";
 import { ProfileSelectionScreen } from "./profileSelectionScreen.js";
 import { ThemeManager } from "../../ui/theme/themeManager.js";
 
+const accountProfiles = [
+  { profile_index: 1, name: "Main" },
+  { profile_index: 2, name: "Second", uses_primary_addons: true, uses_primary_plugins: true }
+];
+
 async function installAccount(t) {
   const storage = new Map();
   globalThis.localStorage = {
@@ -153,6 +158,7 @@ test("creating a profile with sharing stores the choice and copies look, player 
   await installAccount(t);
   let saved;
   const rpc = t.mock.method(SupabaseApi, "rpc", async (name, args) => {
+    if (name === "sync_pull_profiles") return accountProfiles;
     if (name === "sync_push_profile_settings_blob_guarded") {
       assert.equal(args.p_profile_id, 3);
       assert.equal(args.p_platform, "web_profile_sharing");
@@ -191,8 +197,8 @@ test("creating a profile with sharing stores the choice and copies look, player 
   assert.equal(PlayerSettingsStore.getForProfile("3").subtitleLanguage, "fr");
   assert.equal(TraktAuthStore.isAuthenticated("3"), false);
   assert.equal(SimklAuthStore.isAuthenticated("3"), false);
-  assert.deepEqual(rpc.mock.calls.map(({ arguments: [name] }) => name).slice(0, 5), [
-    "sync_push_profiles", "sync_pull_profile_settings_blob", "sync_push_profile_settings_blob_guarded",
+  assert.deepEqual(rpc.mock.calls.map(({ arguments: [name] }) => name).slice(0, 6), [
+    "sync_pull_profiles", "sync_push_profiles", "sync_pull_profile_settings_blob", "sync_push_profile_settings_blob_guarded",
     "sync_pull_profile_settings_blob", "sync_patch_profile"
   ]);
   PlayerSettingsStore.setForProfile("3", { subtitleStyle: { preferredLanguage: "de" } }, { silentSync: true });
@@ -233,6 +239,7 @@ test("editing profile details or saving again leaves the sharing choice alone", 
 
 test("creating a profile with sharing off leaves its sharing choice unset", async (t) => {
   await installAccount(t);
+  t.mock.method(SupabaseApi, "rpc", async (name) => name === "sync_pull_profiles" ? accountProfiles : []);
   t.mock.method(ProfileSharing, "pull", async () => ({ status: "missing" }));
   const save = t.mock.method(ProfileSharing, "save", async () => ({ status: "saved" }));
   t.mock.method(ProfileSyncService, "push", async () => true);

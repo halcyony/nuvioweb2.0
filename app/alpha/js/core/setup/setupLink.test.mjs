@@ -74,6 +74,14 @@ test("a setup comes out of its link as it went in", async () => {
   assert.equal(findSetupData("https://tv.example.invalid/#/settings"), "");
 });
 
+test("pasted setup data ends at punctuation", () => {
+  const data = "zAb019-_";
+  const link = buildSetupLink("https://tv.example.invalid", data);
+  for (const suffix of ['.', ')', ']', '"', "'"]) {
+    assert.equal(findSetupData(`Try this: ${link}${suffix}`), data);
+  }
+});
+
 test("browsers without built-in compression write and read the same links", async () => {
   const modern = await encodeSetupData(setup);
   const { CompressionStream: Compress, DecompressionStream: Decompress } = globalThis;

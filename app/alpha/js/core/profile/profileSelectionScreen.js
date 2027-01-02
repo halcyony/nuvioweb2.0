@@ -432,16 +432,23 @@ export const ProfileSelectionScreen = {
       : (
           await Promise.all([ProfileSyncService.pull(), ProfileSyncService.pullProfileLockStates()])
         )[1];
-    this.profiles = await ProfileManager.getProfiles();
-    await this.hydrateBrowserAvatarUrls();
     this.profilePinEnabled = profilePinEnabled;
+    // A phone that was used before knows its profiles, also without internet.
+    this.profilesUnavailable = AuthManager.isAuthenticated && !ProfileSyncService.hasReadProfiles() && !ProfileManager.hasEverSelectedProfile();
+    this.profiles = this.profilesUnavailable ? [] : await ProfileManager.getProfiles();
+    await this.hydrateBrowserAvatarUrls();
     this.lastProfileFocusKey = `profile:${this.activeProfileId || "1"}`;
     globalThis.NuvioBootGuard?.stage?.("Loading profile avatars");
     // Avatar artwork is optional. Do not delay the local-first picker; the
     // catalog still warms in the background for later use.
     this.render();
+    if (this.profilesUnavailable) return;
+    this.warmProfileAvatars();
     const restartProfile = this.getProfileById(params?.restartProfileId);
     if (restartProfile && this.isProfilePinEnabled(restartProfile.id)) this.openPinOverlay("unlock", restartProfile);
+  },
+
+  warmProfileAvatars() {
     void this.hydrateBrowserAvatarUrls({ allowNetwork: true }).then(() => {
       if (Router.getCurrentScreen() === this) this.render();
     });
@@ -525,6 +532,10 @@ export const ProfileSelectionScreen = {
   },
 
   render() {
+    if (this.profilesUnavailable) {
+      this.renderProfileLoadError();
+      return;
+    }
     const visibleProfiles = this.getVisibleProfiles();
     const isDesktopBrowser = true;
     const canAddProfile = visibleProfiles.length < MAX_PROFILES;
@@ -627,6 +638,46 @@ export const ProfileSelectionScreen = {
     this.focusNativePinInput();
   },
 
+  renderProfileLoadError() {
+    this.container.innerHTML = `
+      <div class="profile-screen">
+        <div class="profile-main-layer">
+          <p class="profile-subtitle" role="alert">${escapeHtml(t("profile_list_not_loaded"))}</p>
+          <div class="profile-selection-actions">
+            <button class="profile-action-pill focusable" type="button" data-action="retry-profiles">
+              ${escapeHtml(t("profile_list_retry"))}
+            </button>
+          </div>
+          ${this.renderSignOutAction()}
+        </div>
+      </div>
+    `;
+    const retry = this.container.querySelector("[data-action='retry-profiles']");
+    retry.addEventListener("click", async () => {
+      retry.disabled = true;
+      const [profiles, pins] = await Promise.all([
+        ProfileSyncService.pull(),
+        ProfileSyncService.pullProfileLockStates()
+      ]);
+      if (!retry.isConnected) return;
+      if (profiles === null) {
+        retry.disabled = false;
+        retry.focus();
+        return;
+      }
+      this.profilePinEnabled = pins;
+      this.profiles = await ProfileManager.getProfiles();
+      if (!retry.isConnected) return;
+      this.profilesUnavailable = false;
+      this.render();
+      this.warmProfileAvatars();
+    });
+    this.container.querySelector("[data-action='sign-out']")?.addEventListener("click", () => {
+      void this.signOutFromProfiles();
+    });
+    retry.focus();
+  },
+
   // The app's sign-out listener resets navigation and opens the start screen;
   // a second navigation from here would only race it.
   async signOutFromProfiles() {
@@ -678,12 +729,6 @@ export const ProfileSelectionScreen = {
            <span>${escapeHtml(t("profile_add_new", {}, "Add Profile"))}</span>
          </button>`
       : "";
-    const signOutAction = AuthManager.isAuthenticated
-      ? `<button class="profile-signout-button focusable" type="button" data-action="sign-out">
-           <span class="material-icons" aria-hidden="true">logout</span>
-           <span>${escapeHtml(t("account_sign_out", {}, "Sign Out"))}</span>
-         </button>`
-      : "";
     return `
       <div class="profile-selection-actions">
         ${addAction}
@@ -692,8 +737,17 @@ export const ProfileSelectionScreen = {
           <span>${escapeHtml(t("profile_manage_short", {}, "Manage"))}</span>
         </button>
       </div>
-      ${signOutAction}
+      ${this.renderSignOutAction()}
     `;
+  },
+
+  renderSignOutAction() {
+    return AuthManager.isAuthenticated
+      ? `<button class="profile-signout-button focusable" type="button" data-action="sign-out">
+           <span class="material-icons" aria-hidden="true">logout</span>
+           <span>${escapeHtml(t("account_sign_out", {}, "Sign Out"))}</span>
+         </button>`
+      : "";
   },
 
   renderAddProfileCard() {
@@ -2260,11 +2314,7 @@ export const ProfileSelectionScreen = {
 
     const editorState = this.editorState;
     const trimmedName = String(editorState.name || "").trim();
-    const focusProfileId =
-      editorState.mode === "edit"
-        ? editorState.profileId
-        : String(ProfileManager.getNextProfileIndex(this.getVisibleProfiles()) || "");
-
+    let focusProfileId = editorState.profileId;
     const originalMode = editorState.mode;
     const explicitChoice = originalMode === "create"
       ? editorState.shareSetupChanged && editorState.shareSetup
@@ -2282,6 +2332,16 @@ export const ProfileSelectionScreen = {
         avatarUrl: editorState.selectedAvatarId !== editorState.baseAvatarId ? null : editorState.originalAvatarUrl
       };
       if (originalMode === "create") {
+        const generation = AuthManager.getSessionGeneration();
+        const fresh = await ProfileSyncService.pull();
+        if (this.editorState !== editorState || !AuthManager.isSessionCurrent(generation)) return;
+        if (fresh === null) {
+          editorState.sharingNotice = "profile_list_not_loaded";
+          return;
+        }
+        this.profiles = await ProfileManager.getProfiles();
+        focusProfileId = String(ProfileManager.getNextProfileIndex(this.profiles) || "");
+        if (!AuthManager.isSessionCurrent(generation)) return;
         if (!await ProfileManager.createProfile(fields)) throw new Error("Profile creation failed");
         editorState.mode = "edit";
         editorState.profileId = focusProfileId;
@@ -2736,6 +2796,7 @@ export const ProfileSelectionScreen = {
 
   cleanup() {
     this._destroyDialogs();
+    this.editorState = null;
     this.cancelPendingProfileHold();
     this.suppressHoldMenuEnterUntilKeyUp = false;
     this.focusedNode = null;

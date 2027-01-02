@@ -409,6 +409,9 @@
     <string name="account_signin_welcome_sub">Sign in to sync your library, progress, and settings across devices.</string>
     <string name="account_signin_email_placeholder">you@example.com</string>
     <string name="account_signin_password_placeholder">Enter your password</string>
+    <string name="account_signin_opening">Opening your account</string>
+    <string name="account_signin_working">Signing in…</string>
+    <string name="account_error_signin_timeout">Sign-in timed out. Try again.</string>
     <string name="account_signin_divider">or</string>
     <string name="account_signin_qr_action">Sign in with QR</string>
     <string name="account_signin_guest_action">Continue without account</string>
@@ -1399,6 +1402,8 @@
     <string name="profile_sharing_saved">Sharing saved</string>
     <string name="profile_sharing_done">Done</string>
     <string name="profile_sharing_profile_saved">Profile saved</string>
+    <string name="profile_list_not_loaded">Profiles did not load.</string>
+    <string name="profile_list_retry">Try again</string>
     <string name="profile_sharing_failed">Could not confirm the save. Your last confirmed setup is still in use.</string>
     <string name="profile_sharing_unavailable">Sharing could not be saved. Your last confirmed setup is still in use.</string>
     <string name="profile_sharing_unread">Could not check sharing. Try again when you are connected.</string>
