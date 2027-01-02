@@ -956,3 +956,39 @@ test("a delete that fails is tried again rather than forgotten", async () => {
   assert.equal(await a.run((service) => service.push()), true);
   assert.equal(cloud.progress.has("tt1375666"), false);
 });
+
+test("a progress pull that spans a profile switch leaves both profiles untouched", async (t) => {
+  const cloud = createCloud();
+  const device = await createDevice("profile-switch", cloud);
+  const { ProfileManager } = await import("./profileManager.js");
+  const { SupabaseApi } = await import("../../data/remote/supabase/supabaseApi.js");
+  const { watchProgressRepository } = await import("../../data/repository/watchProgressRepository.js");
+  const request = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  t.mock.method(SupabaseApi, "rpc", (name, args) => {
+    request.resolve([name, args]);
+    return response.promise;
+  });
+  await device.run(async (service) => {
+    await ProfileManager.replaceProfiles([{ id: "1", name: "One" }, { id: "2", name: "Two" }]);
+    await ProfileManager.setActiveProfile("2");
+    const newRow = { ...movie(0.4), contentId: "new-profile-film" };
+    await watchProgressRepository.replaceAll([newRow]);
+    const newProfileBefore = await watchProgressRepository.getAll();
+    assert.deepEqual(newProfileBefore.map(({ contentId }) => contentId), [newRow.contentId]);
+    await ProfileManager.setActiveProfile("1");
+
+    const pending = service.pull({ requireFresh: true });
+    assert.deepEqual(await request.promise, ["sync_pull_watch_progress", { p_profile_id: 1 }]);
+    await ProfileManager.setActiveProfile("2");
+    response.resolve([{
+      content_id: "old-profile-film", content_type: "movie", profile_id: 1,
+      position: 45_000, duration: 120_000, last_watched: Date.now()
+    }]);
+
+    assert.equal(await pending, null);
+    assert.deepEqual(await watchProgressRepository.getAll(), newProfileBefore);
+    await ProfileManager.setActiveProfile("1");
+    assert.deepEqual(await watchProgressRepository.getAll(), []);
+  });
+});

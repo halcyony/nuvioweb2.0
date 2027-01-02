@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { PlayerController } from "../../../core/player/playerController.js";
+import { MAX_OTHER_SOURCES } from "../../../core/streams/playHere.js";
 import { LocalStore } from "../../../core/storage/localStore.js";
 import { PlayerSettingsStore } from "../../../data/local/playerSettingsStore.js";
 import { PlayerScreen } from "./playerScreen.js";
@@ -79,11 +80,15 @@ test("manual source choice after the recovery deadline keeps the detached positi
   assert.equal(player.getCurrentTimeSeconds(), 0);
 });
 
-async function checkCopySearch(t, { nextPosition, pauseAfterStart }) {
-  const fixture = await readFile(new URL("../../../../../../tests/fixtures/media/multi-audio/multi-audio.mkv", import.meta.url));
+function enableMediaSource(t) {
   const oldMediaSource = Object.getOwnPropertyDescriptor(globalThis, "MediaSource");
   Object.defineProperty(globalThis, "MediaSource", { configurable: true, value: { isTypeSupported: () => true } });
   t.after(() => oldMediaSource ? Object.defineProperty(globalThis, "MediaSource", oldMediaSource) : delete globalThis.MediaSource);
+}
+
+async function checkCopySearch(t, { nextPosition, pauseAfterStart }) {
+  const fixture = await readFile(new URL("../../../../../../tests/fixtures/media/multi-audio/multi-audio.mkv", import.meta.url));
+  enableMediaSource(t);
   t.mock.method(PlayerSettingsStore, "get", () => ({ webStartsByItself: true, defaultPlayer: "internal" }));
   t.mock.method(LocalStore, "get", (_key, fallback) => fallback);
   t.mock.method(LocalStore, "set", () => {});
@@ -290,4 +295,32 @@ test("presses while nothing has loaded never end the restore of the place", (t) 
   assert.equal(video.currentTime, 620);
   screen.attemptPendingPlaybackRestore({ force: true });
   assert.equal(screen.pendingPlaybackRestore, null);
+});
+
+test("the player gives up after its copy budget even if 12 alternatives fail", { timeout: 5000 }, async (t) => {
+  t.mock.method(PlayerSettingsStore, "get", () => ({ webStartsByItself: true, defaultPlayer: "internal" }));
+  t.mock.method(LocalStore, "get", (_key, fallback) => fallback);
+  t.mock.method(LocalStore, "set", () => {});
+  t.mock.method(PlayerController, "beginPlaybackRecovery", () => new AbortController().signal);
+  enableMediaSource(t);
+  const alternatives = Array.from({ length: 12 }, (_, index) => ({
+    title: "Usenet 1080p AAC",
+    url: `https://example.invalid/failing-copy-${index}.mkv`
+  }));
+  const probes = new Set();
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "./nuvio.env.js") return new Response("fixture");
+    probes.add(String(url));
+    return new Response(null, { status: 404 });
+  });
+  const gaveUp = Promise.withResolvers();
+  const screen = createScreen({ copiesTried: 0, streamCandidates: [copies[0], ...alternatives] });
+  const play = t.mock.method(screen, "playStreamCandidate", () => { gaveUp.resolve("played"); });
+
+  assert.equal(screen.tryNextCopy(() => gaveUp.resolve("failed")), true);
+  assert.equal(await gaveUp.promise, "failed");
+  assert.equal(screen.copiesTried, MAX_OTHER_SOURCES);
+  assert.equal(probes.size, MAX_OTHER_SOURCES);
+  assert.equal(play.mock.callCount(), 0);
+  assert.equal(screen.tryNextCopy(), false);
 });
